@@ -66,7 +66,7 @@
 .schedule-booking-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .schedule-booking-actions button { min-height: 32px; padding: 5px 7px; font-size: 0.7rem; }
 
-.schedule-empty { margin: 16px 0 0; padding: 17px; border: 1px dashed #c7d4df; border-radius: 10px; color: #657b8d; background: #f8fafb; text-align: center; }
+.schedule-empty { margin: 16px 0 0; padding: 17px; border: 1px dashed #c7d4df; border-radius: 10px; color: #526579; background: #f8fafb; text-align: center; }
 .schedule-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px 16px; }
 .schedule-form label { display: flex; min-width: 0; flex-direction: column; gap: 7px; color: #304c65; font-size: 0.83rem; font-weight: 700; }
 .schedule-form input, .schedule-form select { width: 100%; min-height: 44px; box-sizing: border-box; padding: 10px 11px; border: 1px solid #bdccd8; border-radius: 8px; color: #1a344b; background: #fff; font: inherit; font-size: 0.9rem; }
