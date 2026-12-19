@@ -19,6 +19,12 @@ class Credentials(BaseModel):
     password: str = Field(min_length=10, max_length=256)
 
 
+class NewAccount(Credentials):
+    name: str = Field(min_length=1)
+    role: Literal["manager", "staff", "instructor", "student"]
+    student_id: int | None = None
+
+
 def public(a):
     return dict(id=a.id, name=a.name, email=a.email, role=a.role, active=a.active)
 
@@ -43,6 +49,39 @@ def login(data: Credentials, db: DatabaseSession):
             {"sub": str(account.id), "exp": expires}, signing_key(), algorithm="HS256"
         ),
     )
+
+
+@router.get("/accounts")
+def accounts(db: DatabaseSession, user: CurrentUser):
+    staff(user, True)
+    return [public(a) for a in db.scalars(select(Account).order_by(Account.id))]
+
+
+@router.post("/accounts")
+def add(data: NewAccount, db: DatabaseSession, user: CurrentUser):
+    staff(user, True)
+    if data.role == "student":
+        a = db.get(Account, data.student_id) if data.student_id else None
+        if not a or a.role != "student" or a.email or not db.get(Student, a.id):
+            raise HTTPException(422, "Select a converted student without a login.")
+    else:
+        a = Account(name=data.name, role=data.role)
+    a.email = data.email.lower()
+    a.password_hash = passwords.hash(data.password)
+    db.add(a)
+    db.commit()
+    return public(a)
+
+
+@router.patch("/accounts/{account_id}")
+def toggle(account_id: int, active: bool, db: DatabaseSession, user: CurrentUser):
+    staff(user, True)
+    account = db.get(Account, account_id)
+    if not account or account_id == user.id:
+        raise HTTPException(422, "Choose another account.")
+    account.active = active
+    db.commit()
+    return public(account)
 
 
 if __name__ == "__main__":
