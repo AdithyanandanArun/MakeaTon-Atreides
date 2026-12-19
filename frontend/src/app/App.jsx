@@ -1,7 +1,14 @@
-/* Compose the browser router. Shared layout and public routes live in routes.jsx. */
+/* Compose auth context and browser router. Shared layout and feature routes live in routes.jsx. */
 import { BrowserRouter } from 'react-router-dom';
+import { AuthProvider } from '../context/AuthContext.jsx';
 import { AppRoutes } from './routes.jsx';
 
 export function App() {
-  return <BrowserRouter><AppRoutes /></BrowserRouter>;
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </AuthProvider>
+  );
 }
