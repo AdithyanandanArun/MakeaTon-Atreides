@@ -44,10 +44,11 @@ export function RtoApplicationsPage() {
     {documents?.missing.length > 0 && <p className="my-3">Pending verification · {documents.missing.join(', ')}</p>}
     {error && <p className="my-3" role="alert">{error}</p>}
     <form className="auth-form my-6 max-w-md" onSubmit={event => submit(
-      event, path, 'POST', values => ({ category: values.get('category'), kind: 'learner' }),
+      event, path, 'POST', values => ({ category: values.get('category'), kind: values.get('kind') }),
     )}>
       <label>Category<select name="category"><option value="two_wheeler">Two-wheeler</option><option value="four_wheeler">Four-wheeler</option></select></label>
-      <button disabled={pending}>Prepare learner application</button>
+      <label>Licence type<select name="kind"><option value="learner">Learner licence</option><option value="driving">Driving licence</option></select></label>
+      <button disabled={pending}>Prepare application</button>
     </form>
     <div className="grid gap-4">
       {applications.map(application => <article key={application.id} className="rounded border border-slate-200 bg-white p-4">
@@ -70,15 +71,16 @@ function ApplicationAction({ application, path, documents, pending, submit }) {
   }
   if (['submitted', 'failed'].includes(status)) {
     return <form className="auth-form mt-4" onSubmit={event => submit(event, `${path}/appointments`, 'POST',
-      values => ({ starts_at: new Date(values.get('starts_at')).toISOString(), location: values.get('location') }))}>
+      values => ({ starts_at: new Date(values.get('starts_at')).toISOString(), location: values.get('location'), booking_id: Number(values.get('booking_id')) || null }))}>
       <label>Appointment date and time<input type="datetime-local" name="starts_at" required /></label>
       <label>Test location<input name="location" maxLength={180} required /></label>
+      {application.kind === 'driving' && <label>Fleet test reservation ID<input name="booking_id" type="number" min="1" required /></label>}
       <button disabled={pending}>Record appointment</button>
     </form>;
   }
   if (status === 'scheduled') {
     return <form className="auth-form mt-4" onSubmit={event => submit(event, `${path}/result`, 'PUT',
-      values => ({ outcome: values.get('outcome'), failure_reason: values.get('reason').trim() || null }))}>
+      values => ({ attempt_number: application.attempts.at(-1).number, outcome: values.get('outcome'), failure_reason: values.get('reason').trim() || null }))}>
       <label>Outcome<select name="outcome"><option value="passed">Passed</option><option value="failed">Failed</option></select></label>
       <label>Failure reason<input name="reason" maxLength={500} /></label>
       <button disabled={pending}>Record result</button>

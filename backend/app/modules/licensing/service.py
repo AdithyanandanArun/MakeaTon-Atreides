@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.integrations import operations
 from app.modules.documents import service as documents
 from app.modules.documents.models import DocumentKind
 from app.modules.identity.models import Account
@@ -33,6 +34,8 @@ def require_registration(db: Session, student_id: int, category: str) -> Registr
 def evidence_for(db: Session, student_id: int, kind: str):
     verified = documents.verified_documents(db, student_id)
     required = list(documents.APPLICATION_PROOFS)
+    if kind == LicenceKind.DRIVING:
+        required.append(DocumentKind.LEARNER_LICENCE)
     missing = [item for item in required if item not in verified]
     if missing:
         raise HTTPException(409, "Verify these documents first: " + ", ".join(missing))
@@ -41,14 +44,14 @@ def evidence_for(db: Session, student_id: int, kind: str):
 
 def prepare(db: Session, student: Student, data: PrepareApplication) -> Application:
     documents.lock_student(db, student.id)
-    require_registration(db, student.id, data.category)
-    if data.kind != LicenceKind.LEARNER:
-        raise HTTPException(422, "Use learner licence preparation.")
+    registration = require_registration(db, student.id, data.category)
     application = db.scalar(select(Application).filter_by(
         student_id=student.id, category=data.category, kind=data.kind,
     ))
     if application is not None:
         return application
+    if data.kind == LicenceKind.DRIVING:
+        require_driving_readiness(db, registration)
     verified = evidence_for(db, student.id, data.kind)
     application = Application(student_id=student.id, category=data.category, kind=data.kind)
     db.add(application)
@@ -56,6 +59,22 @@ def prepare(db: Session, student: Student, data: PrepareApplication) -> Applicat
     db.add_all([ApplicationEvidence(application_id=application.id, document_id=item.id) for item in verified])
     db.commit()
     return application
+
+
+def require_driving_readiness(db: Session, registration: Registration, *, on: date | None = None) -> None:
+    eligibility = practical_eligibility(db, registration.student_id, registration.category, on=on)
+    if not eligibility.eligible:
+        raise HTTPException(409, eligibility.reason)
+    operations.require_available(db, operations.courses.name)
+    lessons = db.scalar(select(operations.courses.c.lesson_count).where(
+        operations.courses.c.id == registration.course_id,
+    ))
+    if lessons is None:
+        raise HTTPException(409, "Assign a course with a lesson requirement before preparing a driving test.")
+    if operations.completed_practical_count(db, registration.student_id, registration.category) < lessons:
+        raise HTTPException(409, "Complete the assigned course's practical lessons before the driving test.")
+    if not operations.recommended_for_test(db, registration.student_id, registration.category):
+        raise HTTPException(409, "An instructor must mark this category ready for the driving test.")
 
 
 def get_application(db: Session, student_id: int, application_id: int, *, lock: bool = False) -> Application:
@@ -90,11 +109,27 @@ def schedule(db: Session, application: Application, data: Appointment) -> None:
         raise HTTPException(409, "A test appointment is already recorded.")
     if application.status not in {"submitted", "failed"}:
         raise HTTPException(409, "Submit the application or record a failed result before scheduling.")
-    if data.booking_id is not None:
+    if previous is not None and data.starts_at <= previous.starts_at:
+        raise HTTPException(409, "A retest must follow the previous attempt.")
+    reservation = None
+    if application.kind == LicenceKind.DRIVING:
+        registration = require_registration(db, application.student_id, application.category)
+        require_driving_readiness(db, registration, on=data.starts_at.date())
+        if data.booking_id is None:
+            raise HTTPException(422, "A driving test requires a vehicle and instructor reservation.")
+        reservation = operations.test_booking(
+            db, data.booking_id, application.student_id, application.category, data.starts_at,
+        )
+        if db.scalar(select(TestAttempt.id).filter_by(booking_id=data.booking_id)) is not None:
+            raise HTTPException(409, "This reservation already belongs to a test attempt.")
+    elif data.booking_id is not None:
         raise HTTPException(422, "Learner licence tests do not use a fleet reservation.")
     db.add(TestAttempt(
         application_id=application.id, number=(previous.number + 1 if previous else 1),
         starts_at=data.starts_at, location=data.location,
+        booking_id=reservation["id"] if reservation else None,
+        vehicle_id=reservation["vehicle_id"] if reservation else None,
+        instructor_id=reservation["instructor_id"] if reservation else None,
     ))
     application.status = "scheduled"
     db.commit()
@@ -102,10 +137,12 @@ def schedule(db: Session, application: Application, data: Appointment) -> None:
 
 def record_result(db: Session, application: Application, data: Result) -> None:
     attempt = latest_attempt(db, application)
+    if attempt is None or attempt.number != data.attempt_number:
+        raise HTTPException(409, "Select the latest test attempt before recording a result.")
     reason = data.failure_reason if data.outcome == "failed" else None
-    if attempt and attempt.outcome == data.outcome and attempt.failure_reason == reason:
+    if attempt.outcome == data.outcome and attempt.failure_reason == reason:
         return
-    if attempt is None or application.status != "scheduled":
+    if application.status != "scheduled":
         raise HTTPException(409, "An open test appointment is required.")
     if attempt.starts_at > datetime.now(UTC):
         raise HTTPException(409, "Record the result after the scheduled test begins.")

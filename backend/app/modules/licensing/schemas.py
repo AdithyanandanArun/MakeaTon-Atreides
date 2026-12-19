@@ -28,6 +28,7 @@ class Appointment(BaseModel):
 
 
 class Result(BaseModel):
+    attempt_number: int = Field(gt=0)
     outcome: Literal["passed", "failed"]
     failure_reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
 
@@ -47,7 +48,7 @@ class VerifyLicence(BaseModel):
     @model_validator(mode="after")
     def validate_dates(self):
         if self.valid_until <= self.valid_from:
-            raise ValueError("The licence suspension or expiry date must follow the start date.")
+            raise ValueError("The licence expiry date must follow the start date.")
         return self
 
 
