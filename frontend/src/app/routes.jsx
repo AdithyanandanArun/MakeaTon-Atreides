@@ -7,6 +7,9 @@ import { AccountPage } from '../features/auth/AccountPage.jsx';
 import { AccountAdministrationPage } from '../features/auth/AccountAdministrationPage.jsx';
 import { NavLink, Outlet, Route, Routes } from 'react-router-dom';
 
+import { EnrolmentPage } from '../features/students/EnrolmentPage.jsx';
+import { StudentRecordsPage } from '../features/students/StudentRecordsPage.jsx';
+
 function Layout() {
   return <div className="min-h-screen">
     <header className="border-b border-slate-200 bg-white px-6 py-5">
@@ -60,6 +63,8 @@ export function AppRoutes() {
     <Route path="sign-up" element={<StudentSignupPage />} />
     <Route path="account" element={<AccountPage />} />
     <Route path="accounts" element={<AccountAdministrationPage />} />
+    <Route path="enrolment" element={<EnrolmentPage />} />
+    <Route path="students" element={<StudentRecordsPage />} />
     <Route path="*" element={<section><h1 className="text-3xl font-bold">Page not found</h1><p className="mt-4">Use the navigation to return to the overview.</p></section>} />
   </Route></Routes>;
 }

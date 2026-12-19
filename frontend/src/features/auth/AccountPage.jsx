@@ -49,6 +49,9 @@ export function AccountPage() {
       <p>{account.email}</p>
       <p className="capitalize">{account.role.replaceAll('_', ' ')}</p>
       {account.role === 'administrator' && <Link className="my-4 block underline" to="/accounts">Manage accounts</Link>}
+      {account.role === 'student' && <Link className="my-4 block underline" to="/enrolment">Training registration</Link>}
+      {['administrator', 'manager', 'technical_staff'].includes(account.role) &&
+        <Link className="my-4 block underline" to="/students">Student records</Link>}
       <button className="my-4 underline" onClick={() => endSession('POST', '/api/v1/auth/logout')} disabled={pending}>Sign out</button>
       <h2 className="mb-3 text-xl font-semibold">Change password</h2>
       <form className="auth-form" onSubmit={submitPassword}>

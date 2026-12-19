@@ -1,2 +1,103 @@
-/* Give authorized staff access to enrolment, course assignment and registration approval. */
-export {};
+import { useEffect, useState } from 'react';
+import { apiRequest } from '../../api/client.js';
+import { RegistrationSummary } from './EnrolmentPage.jsx';
+
+export function StudentRecordsPage() {
+  const [query, setQuery] = useState({ search: '', page: 1 });
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams(query);
+    apiRequest(`/api/v1/students?${params}`, { signal: controller.signal }).then(setResult)
+      .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, [query]);
+
+  function saveRecord(record) {
+    setSelected(record);
+    setResult(current => ({ ...current, items: current.items.map(item => item.id === record.id ? record : item) }));
+  }
+
+  return <section>
+    <h1 className="mb-6 text-3xl font-bold">Student records</h1>
+    <form className="auth-form mb-5 max-w-lg" onSubmit={event => {
+      event.preventDefault();
+      setError('');
+      setQuery({ search: new FormData(event.currentTarget).get('search'), page: 1 });
+    }}>
+      <label>Search by name, email, or phone<input name="search" maxLength={120} /></label>
+      <button>Search</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {result && <>
+      <ul className="grid gap-2">
+        {result.items.map(item => <li key={item.id}><button className="underline" onClick={() => setSelected(item)}>{item.display_name} · {item.phone}</button></li>)}
+      </ul>
+      {result.total === 0 && <p>No student records found.</p>}
+      <div className="my-4 flex gap-4">
+        <button disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Previous</button>
+        <span>Page {result.page}</span>
+        <button disabled={result.page * result.page_size >= result.total} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Next</button>
+      </div>
+    </>}
+    {selected && <section className="mt-8 max-w-xl">
+      <h2 className="mb-4 text-xl font-semibold">{selected.display_name}</h2>
+      <RegistrationSummary record={selected} />
+      {selected.registrations.filter(row => ['submitted', 'trial_requested'].includes(row.status))
+        .map(row => <ReviewForm key={row.id} studentId={selected.id} row={row} onSave={saveRecord} />)}
+    </section>}
+  </section>;
+}
+
+function ReviewForm({ studentId, row, onSave }) {
+  const [courses, setCourses] = useState([]);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const isTrial = row.status === 'trial_requested';
+
+  useEffect(() => {
+    if (isTrial) return;
+    const controller = new AbortController();
+    apiRequest(`/api/v1/students/course-options?category=${row.category}`, { signal: controller.signal })
+      .then(setCourses).catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, [isTrial, row.category]);
+
+  async function submit(event) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget, event.nativeEvent.submitter);
+    const body = isTrial ? { booking_id: Number(values.get('booking')) } : {
+      status: values.get('status'), course_id: Number(values.get('course')) || null,
+      reason: values.get('reason').trim() || null,
+    };
+    setPending(true);
+    setError('');
+    try {
+      onSave(await apiRequest(`/api/v1/students/${studentId}/registrations/${row.id}/${isTrial ? 'convert' : 'review'}`,
+        { method: 'POST', body }));
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <form className="auth-form my-4 rounded border border-slate-200 p-4" onSubmit={submit}>
+    <h3 className="font-semibold capitalize">{row.category.replaceAll('_', ' ')} review</h3>
+    {isTrial ? <>
+      <label>Completed trial booking ID<input name="booking" type="number" min="1" required /></label>
+      <button disabled={pending}>Convert trial to enrolment</button>
+    </> : <>
+      <label>Course<select name="course"><option value="">Select a course</option>
+        {courses.map(course => <option key={course.id} value={course.id}>{course.name}</option>)}
+      </select></label>
+      <label>Rejection reason<input name="reason" maxLength={500} /></label>
+      <button disabled={pending || !courses.length} name="status" value="approved">Approve</button>
+      <button disabled={pending} name="status" value="rejected">Reject</button>
+    </>}
+    {error && <p role="alert">{error}</p>}
+  </form>;
+}

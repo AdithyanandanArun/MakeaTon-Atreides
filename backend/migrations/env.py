@@ -10,6 +10,8 @@ from app.core.config import get_settings
 from app.db.base import Base
 from app.modules.identity import models as identity_models  # noqa: F401
 
+from app.modules.students import models as student_models  # noqa: F401
+
 config = context.config
 target_metadata = Base.metadata
 
