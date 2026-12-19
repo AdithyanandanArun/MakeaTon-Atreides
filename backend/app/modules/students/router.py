@@ -17,7 +17,7 @@ from app.modules.identity.models import Account, OperationsAccount, Role
 from app.modules.identity.schemas import InvitationIssued
 from app.modules.students import admission, service, signatures
 from app.modules.students.setup import router as setup_router
-from app.modules.students.models import Category, Student
+from app.modules.students.models import Category, Registration, RegistrationEvent, Student
 from app.modules.students.schemas import (
     ActivationInvitationInput,
     AdmissionInput,
@@ -169,6 +169,30 @@ def enrolment_signature_image(student_id: int, signature_id: int, db: DatabaseSe
         raise HTTPException(404, "Student profile not found.")
     return Response(signatures.image_for(db, actor, student, signature_id), media_type="image/png",
                     headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/{student_id}/registrations/{registration_id}/trial")
+def trial_booking(student_id: int, registration_id: int, db: DatabaseSession, actor: RegistrationStaff):
+    """Prefer the latest completed trial, otherwise show the next active booking."""
+    record = db.scalar(select(Registration).filter_by(id=registration_id, student_id=student_id))
+    if not record or record.status != "trial_requested":
+        raise HTTPException(409, "Refresh the registration before scheduling a trial.")
+    requested = db.scalar(select(func.max(RegistrationEvent.occurred_at)).filter_by(
+        registration_id=registration_id, status="trial_requested",
+    ))
+    b = operations.bookings.c
+    query = select(b.id, b.status, b.start_at, b.end_at).where(
+        b.student_id == student_id, b.category == record.category, b.kind == "trial",
+    )
+    if requested:
+        query = query.where(b.end_at >= requested)
+    completed = db.execute(query.where(b.status == "completed").order_by(
+        b.start_at.desc(), b.id.desc()).limit(1)).mappings().first()
+    if completed:
+        return dict(completed)
+    active = db.execute(query.where(b.status.in_(("confirmed", "attended"))).order_by(
+        b.start_at, b.id).limit(1)).mappings().first()
+    return dict(active) if active else None
 
 
 @router.post("/{student_id}/registrations/{registration_id}/convert", response_model=StudentRecord)

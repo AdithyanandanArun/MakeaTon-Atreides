@@ -492,3 +492,35 @@ def test_shared_phone_never_merges_learners_silently(clients):
     assert manager.post(f"{API}/students/admissions", json={
         "name": "Third", "phone": shared, "path": "direct", "categories": ["two_wheeler"],
     }).status_code == 409
+
+
+def test_trial_lookup_tracks_only_matching_bookings(clients):
+    manager = clients.staff(Role.MANAGER)
+    student = admit(manager, "Trial Learner", path="trial", categories=["two_wheeler", "four_wheeler"])["student"]
+    paths = {r["category"]: f"{API}/students/{student['id']}/registrations/{r['id']}" for r in student["registrations"]}
+    path = paths["two_wheeler"] + "/trial"
+    assert manager.get(path).json() is None
+    assert clients.staff(Role.STUDENT).get(path).status_code == 403
+    vehicle = make_vehicle("two_wheeler")
+    start = datetime.now(UTC) + timedelta(days=1)
+    with SessionLocal() as db:
+        booking = Booking(student_id=student["id"], vehicle_id=vehicle, category="two_wheeler",
+                          kind="trial", status="confirmed", start_at=start, end_at=start + timedelta(minutes=30))
+        db.add(booking)
+        db.commit()
+        booking_id = booking.id
+        assert checked(manager.get(path))["id"] == booking_id
+        assert manager.get(paths["four_wheeler"] + "/trial").json() is None
+        for status in ("cancelled", "no_show", "attended", "completed"):
+            booking.status = status
+            db.commit()
+            found = checked(manager.get(path))
+            if status in ("cancelled", "no_show"):
+                assert found is None
+            else:
+                assert found["status"] == status
+    converted = checked(manager.post(paths["two_wheeler"] + "/convert", json={"booking_id": booking_id}))
+    assert {r["category"]: r["status"] for r in converted["registrations"]} == {
+        "two_wheeler": "submitted", "four_wheeler": "trial_requested",
+    }
+    assert manager.get(path).status_code == 409
