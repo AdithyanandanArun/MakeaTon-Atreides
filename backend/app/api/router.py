@@ -5,6 +5,7 @@ from app.api.contracts import ErrorResponse
 from app.modules.identity import api as identity
 from app.modules.courses import api as courses
 from app.modules.routes import api as routes
+from app.modules.instructors import api as instructors
 
 api_router = APIRouter(
     responses={
@@ -16,5 +17,6 @@ for module in (
     identity,
     courses,
     routes,
+    instructors,
 ):
     api_router.include_router(module.router)

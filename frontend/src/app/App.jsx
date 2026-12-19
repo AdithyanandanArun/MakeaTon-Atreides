@@ -4,15 +4,17 @@ import Catalog, { label } from "./Catalog";
 
 const pages = {
   courses: Catalog,
+  instructors: Catalog,
   routes: Catalog,
 };
 const roles = {
   manager: Object.keys(pages),
   staff: [
     "courses",
+    "instructors",
     "routes",
   ],
-  student: ["courses", "routes"],
+  student: ["courses", "routes", "instructors"],
   instructor: ["routes", "courses"],
 };
 export function App() {

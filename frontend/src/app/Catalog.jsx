@@ -24,6 +24,16 @@ const definitions = {
     difficulty: ["beginner", "intermediate", "advanced"],
     active: "Active",
   },
+  instructors: {
+    id: "Instructor account ID",
+    qualifications: "Qualifications",
+    categories: "Vehicle types",
+    weekdays: "Working days",
+    opens: "Start (IST)",
+    closes: "End (IST)",
+    leave: "Leave dates (YYYY-MM-DD)",
+    active: "Available",
+  },
 };
 const multi = ["leave", "checkpoints", "pickups", "dropoffs"];
 const numbers = [
@@ -178,6 +188,43 @@ export default function Catalog({ page, request, user }) {
           <button type="button" className="quiet" onClick={() => setEdit(null)}>
             Cancel
           </button>
+        </form>
+      )}
+      {page === "instructors" && admin && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const f = new FormData(e.target);
+            try {
+              await request(
+                "/instructors/allocation/" +
+                  f.get("student") +
+                  "?instructor_id=" +
+                  f.get("teacher"),
+                { method: "PUT" },
+              );
+              set("Allocation saved");
+              load();
+            } catch (err) {
+              set(err.message);
+            }
+          }}
+        >
+          <label>
+            Student ID
+            <input name="student" required type="number" />
+          </label>
+          <label>
+            Instructor
+            <select name="teacher" required>
+              {rows.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button>Assign student</button>
         </form>
       )}
       <div className="cards">
