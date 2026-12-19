@@ -2,12 +2,14 @@ import { useState, useCallback } from "react";
 import { apiRequest } from "../api/client";
 import Catalog, { label } from "./Catalog";
 import Enquiries from "../features/enquiries/EnquiriesPage";
+import Billing from "../features/billing/BillingPage";
 
 const pages = {
   enquiries: Enquiries,
   courses: Catalog,
   instructors: Catalog,
   routes: Catalog,
+  billing: Billing,
 };
 const roles = {
   manager: Object.keys(pages),
@@ -16,8 +18,9 @@ const roles = {
     "courses",
     "instructors",
     "routes",
+    "billing",
   ],
-  student: ["courses", "routes", "instructors"],
+  student: ["courses", "routes", "instructors", "billing"],
   instructor: ["routes", "courses"],
 };
 export function App() {
