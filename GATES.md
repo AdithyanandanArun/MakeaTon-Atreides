@@ -1,5 +1,7 @@
 # FirstGear V2 verification
 
+[Additional requirements, verification and rollout limits](docs/qa/delivery/README.md)
+
 This is a local integration snapshot. Use the [setup and test commands](README.md) and the [deployment runbook](docs/V2-operations.md) to reproduce it.
 
 ## Verified locally

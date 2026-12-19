@@ -1,0 +1,481 @@
+# Delivery file index
+
+Changes from 328d786. The endpoint list includes existing routes in edited files so reviewers can trace reused behavior.
+
+## Code and regression files
+
+- [Dockerfile](../../../Dockerfile)
+- [backend/app/api/dependencies.py](../../../backend/app/api/dependencies.py)
+- [backend/app/api/router.py](../../../backend/app/api/router.py)
+- [backend/app/modules/assessments/models.py](../../../backend/app/modules/assessments/models.py)
+- [backend/app/modules/assessments/router.py](../../../backend/app/modules/assessments/router.py)
+- [backend/app/modules/assessments/schemas.py](../../../backend/app/modules/assessments/schemas.py)
+- [backend/app/modules/automation/__init__.py](../../../backend/app/modules/automation/__init__.py)
+- [backend/app/modules/automation/models.py](../../../backend/app/modules/automation/models.py)
+- [backend/app/modules/automation/provider.py](../../../backend/app/modules/automation/provider.py)
+- [backend/app/modules/automation/router.py](../../../backend/app/modules/automation/router.py)
+- [backend/app/modules/automation/service.py](../../../backend/app/modules/automation/service.py)
+- [backend/app/modules/billing/api.py](../../../backend/app/modules/billing/api.py)
+- [backend/app/modules/billing/gateway.py](../../../backend/app/modules/billing/gateway.py)
+- [backend/app/modules/billing/models.py](../../../backend/app/modules/billing/models.py)
+- [backend/app/modules/billing/schemas.py](../../../backend/app/modules/billing/schemas.py)
+- [backend/app/modules/billing/service.py](../../../backend/app/modules/billing/service.py)
+- [backend/app/modules/dashboard/router.py](../../../backend/app/modules/dashboard/router.py)
+- [backend/app/modules/dashboard/timeline.py](../../../backend/app/modules/dashboard/timeline.py)
+- [backend/app/modules/documents/models.py](../../../backend/app/modules/documents/models.py)
+- [backend/app/modules/documents/router.py](../../../backend/app/modules/documents/router.py)
+- [backend/app/modules/documents/service.py](../../../backend/app/modules/documents/service.py)
+- [backend/app/modules/enquiries/api.py](../../../backend/app/modules/enquiries/api.py)
+- [backend/app/modules/enquiries/models.py](../../../backend/app/modules/enquiries/models.py)
+- [backend/app/modules/enquiries/providers.py](../../../backend/app/modules/enquiries/providers.py)
+- [backend/app/modules/enquiries/schemas.py](../../../backend/app/modules/enquiries/schemas.py)
+- [backend/app/modules/enquiries/service.py](../../../backend/app/modules/enquiries/service.py)
+- [backend/app/modules/fleet/api.py](../../../backend/app/modules/fleet/api.py)
+- [backend/app/modules/fleet/operations.py](../../../backend/app/modules/fleet/operations.py)
+- [backend/app/modules/fleet/plus.py](../../../backend/app/modules/fleet/plus.py)
+- [backend/app/modules/identity/models.py](../../../backend/app/modules/identity/models.py)
+- [backend/app/modules/identity/router.py](../../../backend/app/modules/identity/router.py)
+- [backend/app/modules/identity/schemas.py](../../../backend/app/modules/identity/schemas.py)
+- [backend/app/modules/identity/service.py](../../../backend/app/modules/identity/service.py)
+- [backend/app/modules/identity/temporary.py](../../../backend/app/modules/identity/temporary.py)
+- [backend/app/modules/instructors/api.py](../../../backend/app/modules/instructors/api.py)
+- [backend/app/modules/instructors/matching.py](../../../backend/app/modules/instructors/matching.py)
+- [backend/app/modules/instructors/models.py](../../../backend/app/modules/instructors/models.py)
+- [backend/app/modules/licensing/router.py](../../../backend/app/modules/licensing/router.py)
+- [backend/app/modules/licensing/service.py](../../../backend/app/modules/licensing/service.py)
+- [backend/app/modules/notifications/jobs.py](../../../backend/app/modules/notifications/jobs.py)
+- [backend/app/modules/notifications/worker.py](../../../backend/app/modules/notifications/worker.py)
+- [backend/app/modules/operations/__init__.py](../../../backend/app/modules/operations/__init__.py)
+- [backend/app/modules/operations/router.py](../../../backend/app/modules/operations/router.py)
+- [backend/app/modules/recovery/__init__.py](../../../backend/app/modules/recovery/__init__.py)
+- [backend/app/modules/recovery/models.py](../../../backend/app/modules/recovery/models.py)
+- [backend/app/modules/recovery/router.py](../../../backend/app/modules/recovery/router.py)
+- [backend/app/modules/reports/api.py](../../../backend/app/modules/reports/api.py)
+- [backend/app/modules/reports/models.py](../../../backend/app/modules/reports/models.py)
+- [backend/app/modules/reports/service.py](../../../backend/app/modules/reports/service.py)
+- [backend/app/modules/reports/staffpay.py](../../../backend/app/modules/reports/staffpay.py)
+- [backend/app/modules/routes/api.py](../../../backend/app/modules/routes/api.py)
+- [backend/app/modules/routes/models.py](../../../backend/app/modules/routes/models.py)
+- [backend/app/modules/routes/service.py](../../../backend/app/modules/routes/service.py)
+- [backend/app/modules/scheduling/api.py](../../../backend/app/modules/scheduling/api.py)
+- [backend/app/modules/scheduling/calendar.py](../../../backend/app/modules/scheduling/calendar.py)
+- [backend/app/modules/scheduling/models.py](../../../backend/app/modules/scheduling/models.py)
+- [backend/app/modules/scheduling/physical.py](../../../backend/app/modules/scheduling/physical.py)
+- [backend/app/modules/scheduling/policy.py](../../../backend/app/modules/scheduling/policy.py)
+- [backend/app/modules/scheduling/preferences.py](../../../backend/app/modules/scheduling/preferences.py)
+- [backend/app/modules/scheduling/replay.py](../../../backend/app/modules/scheduling/replay.py)
+- [backend/app/modules/scheduling/schemas.py](../../../backend/app/modules/scheduling/schemas.py)
+- [backend/app/modules/scheduling/service.py](../../../backend/app/modules/scheduling/service.py)
+- [backend/app/modules/students/signatures.py](../../../backend/app/modules/students/signatures.py)
+- [backend/migrations/env.py](../../../backend/migrations/env.py)
+- [backend/migrations/versions/v3_authplus.py](../../../backend/migrations/versions/v3_authplus.py)
+- [backend/migrations/versions/v3_autobook.py](../../../backend/migrations/versions/v3_autobook.py)
+- [backend/migrations/versions/v3_catalogue.py](../../../backend/migrations/versions/v3_catalogue.py)
+- [backend/migrations/versions/v3_checkout.py](../../../backend/migrations/versions/v3_checkout.py)
+- [backend/migrations/versions/v3_coaching.py](../../../backend/migrations/versions/v3_coaching.py)
+- [backend/migrations/versions/v3_delivery.py](../../../backend/migrations/versions/v3_delivery.py)
+- [backend/migrations/versions/v3_fleetplus.py](../../../backend/migrations/versions/v3_fleetplus.py)
+- [backend/migrations/versions/v3_groups.py](../../../backend/migrations/versions/v3_groups.py)
+- [backend/migrations/versions/v3_homeverify.py](../../../backend/migrations/versions/v3_homeverify.py)
+- [backend/migrations/versions/v3_intakev3.py](../../../backend/migrations/versions/v3_intakev3.py)
+- [backend/migrations/versions/v3_jobs.py](../../../backend/migrations/versions/v3_jobs.py)
+- [backend/migrations/versions/v3_matching.py](../../../backend/migrations/versions/v3_matching.py)
+- [backend/migrations/versions/v3_milestones.py](../../../backend/migrations/versions/v3_milestones.py)
+- [backend/migrations/versions/v3_operations.py](../../../backend/migrations/versions/v3_operations.py)
+- [backend/migrations/versions/v3_payplus.py](../../../backend/migrations/versions/v3_payplus.py)
+- [backend/migrations/versions/v3_physical.py](../../../backend/migrations/versions/v3_physical.py)
+- [backend/migrations/versions/v3_policy.py](../../../backend/migrations/versions/v3_policy.py)
+- [backend/migrations/versions/v3_proofs.py](../../../backend/migrations/versions/v3_proofs.py)
+- [backend/migrations/versions/v3_recovery.py](../../../backend/migrations/versions/v3_recovery.py)
+- [backend/migrations/versions/v3_replay.py](../../../backend/migrations/versions/v3_replay.py)
+- [backend/migrations/versions/v3_routeplus.py](../../../backend/migrations/versions/v3_routeplus.py)
+- [backend/requirements.txt](../../../backend/requirements.txt)
+- [backend/tests/test_audit_alerts.py](../../../backend/tests/test_audit_alerts.py)
+- [backend/tests/test_audit_booking.py](../../../backend/tests/test_audit_booking.py)
+- [backend/tests/test_audit_returning.py](../../../backend/tests/test_audit_returning.py)
+- [backend/tests/test_auth_temporary_password.py](../../../backend/tests/test_auth_temporary_password.py)
+- [backend/tests/test_automation.py](../../../backend/tests/test_automation.py)
+- [backend/tests/test_billing_course_bridge.py](../../../backend/tests/test_billing_course_bridge.py)
+- [backend/tests/test_billing_milestones.py](../../../backend/tests/test_billing_milestones.py)
+- [backend/tests/test_booking_replay.py](../../../backend/tests/test_booking_replay.py)
+- [backend/tests/test_calladapter.py](../../../backend/tests/test_calladapter.py)
+- [backend/tests/test_catalogue_migration.py](../../../backend/tests/test_catalogue_migration.py)
+- [backend/tests/test_checkout.py](../../../backend/tests/test_checkout.py)
+- [backend/tests/test_coaching.py](../../../backend/tests/test_coaching.py)
+- [backend/tests/test_dashboard_timeline.py](../../../backend/tests/test_dashboard_timeline.py)
+- [backend/tests/test_finance_v2.py](../../../backend/tests/test_finance_v2.py)
+- [backend/tests/test_fleetplus.py](../../../backend/tests/test_fleetplus.py)
+- [backend/tests/test_groups.py](../../../backend/tests/test_groups.py)
+- [backend/tests/test_homeverify.py](../../../backend/tests/test_homeverify.py)
+- [backend/tests/test_instructor_matching.py](../../../backend/tests/test_instructor_matching.py)
+- [backend/tests/test_intakev3_enquiries.py](../../../backend/tests/test_intakev3_enquiries.py)
+- [backend/tests/test_monday_peak.py](../../../backend/tests/test_monday_peak.py)
+- [backend/tests/test_notification_jobs.py](../../../backend/tests/test_notification_jobs.py)
+- [backend/tests/test_operations_postgres.py](../../../backend/tests/test_operations_postgres.py)
+- [backend/tests/test_payplus.py](../../../backend/tests/test_payplus.py)
+- [backend/tests/test_physical_reservations.py](../../../backend/tests/test_physical_reservations.py)
+- [backend/tests/test_proofs.py](../../../backend/tests/test_proofs.py)
+- [backend/tests/test_recovery.py](../../../backend/tests/test_recovery.py)
+- [backend/tests/test_reports.py](../../../backend/tests/test_reports.py)
+- [backend/tests/test_routeplus.py](../../../backend/tests/test_routeplus.py)
+- [backend/tests/test_scheduling.py](../../../backend/tests/test_scheduling.py)
+- [backend/tests/test_scheduling_v2.py](../../../backend/tests/test_scheduling_v2.py)
+- [backend/tests/test_school_pilot.py](../../../backend/tests/test_school_pilot.py)
+- [backend/tests/test_school_policy.py](../../../backend/tests/test_school_policy.py)
+- [backend/tests/test_seats_cancellation_policy.py](../../../backend/tests/test_seats_cancellation_policy.py)
+- [backend/tests/test_today_operations.py](../../../backend/tests/test_today_operations.py)
+- [backend/tests/test_v2_licensing.py](../../../backend/tests/test_v2_licensing.py)
+- [frontend/public/sw.js](../../../frontend/public/sw.js)
+- [frontend/src/api/client.js](../../../frontend/src/api/client.js)
+- [frontend/src/app/App.jsx](../../../frontend/src/app/App.jsx)
+- [frontend/src/app/Automation.jsx](../../../frontend/src/app/Automation.jsx)
+- [frontend/src/app/Catalog.jsx](../../../frontend/src/app/Catalog.jsx)
+- [frontend/src/app/Checkout.jsx](../../../frontend/src/app/Checkout.jsx)
+- [frontend/src/app/Connection.jsx](../../../frontend/src/app/Connection.jsx)
+- [frontend/src/app/Family.jsx](../../../frontend/src/app/Family.jsx)
+- [frontend/src/app/FleetPlus.jsx](../../../frontend/src/app/FleetPlus.jsx)
+- [frontend/src/app/Garage.jsx](../../../frontend/src/app/Garage.jsx)
+- [frontend/src/app/LessonRecord.jsx](../../../frontend/src/app/LessonRecord.jsx)
+- [frontend/src/app/Matching.jsx](../../../frontend/src/app/Matching.jsx)
+- [frontend/src/app/Operations.jsx](../../../frontend/src/app/Operations.jsx)
+- [frontend/src/app/Recovery.jsx](../../../frontend/src/app/Recovery.jsx)
+- [frontend/src/app/SchoolPolicy.jsx](../../../frontend/src/app/SchoolPolicy.jsx)
+- [frontend/src/app/Today.jsx](../../../frontend/src/app/Today.jsx)
+- [frontend/src/app/routes.jsx](../../../frontend/src/app/routes.jsx)
+- [frontend/src/context/AuthContext.jsx](../../../frontend/src/context/AuthContext.jsx)
+- [frontend/src/features/assessments/LessonAssessmentPage.jsx](../../../frontend/src/features/assessments/LessonAssessmentPage.jsx)
+- [frontend/src/features/auth/AccountPage.jsx](../../../frontend/src/features/auth/AccountPage.jsx)
+- [frontend/src/features/auth/ChangeTemporaryPasswordPage.jsx](../../../frontend/src/features/auth/ChangeTemporaryPasswordPage.jsx)
+- [frontend/src/features/auth/SignInPage.jsx](../../../frontend/src/features/auth/SignInPage.jsx)
+- [frontend/src/features/billing/BillingPage.jsx](../../../frontend/src/features/billing/BillingPage.jsx)
+- [frontend/src/features/dashboard/StudentDashboardPage.jsx](../../../frontend/src/features/dashboard/StudentDashboardPage.jsx)
+- [frontend/src/features/dashboard/StudentTimeline.jsx](../../../frontend/src/features/dashboard/StudentTimeline.jsx)
+- [frontend/src/features/dashboard/dashboardApi.js](../../../frontend/src/features/dashboard/dashboardApi.js)
+- [frontend/src/features/documents/StudentDocumentsPage.jsx](../../../frontend/src/features/documents/StudentDocumentsPage.jsx)
+- [frontend/src/features/enquiries/EnquiriesPage.jsx](../../../frontend/src/features/enquiries/EnquiriesPage.jsx)
+- [frontend/src/features/enquiries/EnquiryHistory.jsx](../../../frontend/src/features/enquiries/EnquiryHistory.jsx)
+- [frontend/src/features/enquiries/EnquiryImport.jsx](../../../frontend/src/features/enquiries/EnquiryImport.jsx)
+- [frontend/src/features/enquiries/importRecords.js](../../../frontend/src/features/enquiries/importRecords.js)
+- [frontend/src/features/licensing/LicenceApplicationsPage.jsx](../../../frontend/src/features/licensing/LicenceApplicationsPage.jsx)
+- [frontend/src/features/licensing/RtoApplicationsPage.jsx](../../../frontend/src/features/licensing/RtoApplicationsPage.jsx)
+- [frontend/src/features/reports/PayrollPanel.jsx](../../../frontend/src/features/reports/PayrollPanel.jsx)
+- [frontend/src/features/reports/PunchPanel.jsx](../../../frontend/src/features/reports/PunchPanel.jsx)
+- [frontend/src/features/reports/ReportsPage.jsx](../../../frontend/src/features/reports/ReportsPage.jsx)
+- [frontend/src/features/routes/RoutePlus.jsx](../../../frontend/src/features/routes/RoutePlus.jsx)
+- [frontend/src/features/scheduling/OpenLessons.jsx](../../../frontend/src/features/scheduling/OpenLessons.jsx)
+- [frontend/src/features/scheduling/SchedulingPage.jsx](../../../frontend/src/features/scheduling/SchedulingPage.jsx)
+- [frontend/tests/delivery.mjs](../../../frontend/tests/delivery.mjs)
+- [frontend/tests/intakev3_import.mjs](../../../frontend/tests/intakev3_import.mjs)
+- [frontend/tests/matrix.mjs](../../../frontend/tests/matrix.mjs)
+- [frontend/tests/move.mjs](../../../frontend/tests/move.mjs)
+- [frontend/tests/session.mjs](../../../frontend/tests/session.mjs)
+
+## Application API routes including unchanged dependencies
+
+- `POST /api/v1/assessments/lessons`
+- `PATCH /api/v1/assessments/lessons/{assessment_id}/feedback`
+- `POST /api/v1/assessments/lessons/{assessment_id}/handoffs`
+- `GET /api/v1/assessments/parent/children/{student_id}/progress`
+- `GET /api/v1/assessments/rubrics`
+- `POST /api/v1/assessments/rubrics`
+- `GET /api/v1/assessments/students/{student_id}/handoffs`
+- `GET /api/v1/assessments/students/{student_id}/lessons`
+- `GET /api/v1/assessments/students/{student_id}/mastery`
+- `POST /api/v1/assessments/students/{student_id}/readiness`
+- `GET /api/v1/assessments/students/{student_id}/readiness`
+- `GET /api/v1/audit`
+- `PUT /api/v1/audit/instructor-links/{account_id}`
+- `GET /api/v1/auth/accounts`
+- `POST /api/v1/auth/accounts`
+- `PUT /api/v1/auth/accounts/{account_id}`
+- `GET /api/v1/auth/directory`
+- `PATCH /api/v1/auth/directory/{account_id}`
+- `GET /api/v1/auth/invitations/{token}`
+- `POST /api/v1/auth/invitations/{token}/activate`
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/logout`
+- `GET /api/v1/auth/me`
+- `GET /api/v1/auth/me/booking-preferences`
+- `PUT /api/v1/auth/me/booking-preferences`
+- `PUT /api/v1/auth/password`
+- `POST /api/v1/auth/signup`
+- `POST /api/v1/auth/students/{student_id}/temporary-password`
+- `GET /api/v1/auth/technical-staff`
+- `POST /api/v1/auth/technical-staff`
+- `PATCH /api/v1/auth/technical-staff/{account_id}`
+- `GET /api/v1/automation/bookings`
+- `POST /api/v1/automation/bookings/{auto_booking_id}/action`
+- `PUT /api/v1/automation/bookings/{auto_booking_id}/call`
+- `POST /api/v1/automation/calls/{call_id}/outcome`
+- `GET /api/v1/automation/me`
+- `PUT /api/v1/automation/me`
+- `GET /api/v1/automation/students`
+- `PUT /api/v1/automation/students/{student_id}`
+- `POST /api/v1/billing/checkout/orders`
+- `POST /api/v1/billing/checkout/orders/{order_id}/confirm`
+- `POST /api/v1/billing/checkout/reconcile`
+- `POST /api/v1/billing/checkout/webhooks/razorpay`
+- `POST /api/v1/billing/credits/adjustments`
+- `POST /api/v1/billing/invoices`
+- `GET /api/v1/billing/invoices`
+- `GET /api/v1/billing/invoices/{invoice_id}`
+- `POST /api/v1/billing/invoices/{invoice_id}/adjustments`
+- `GET /api/v1/billing/invoices/{invoice_id}/document.pdf`
+- `POST /api/v1/billing/invoices/{invoice_id}/payments`
+- `POST /api/v1/billing/invoices/{invoice_id}/refunds`
+- `GET /api/v1/billing/overview`
+- `GET /api/v1/billing/payments`
+- `GET /api/v1/billing/payments/{payment_id}/receipt`
+- `GET /api/v1/billing/payments/{payment_id}/receipt.pdf`
+- `GET /api/v1/billing/reconciliation`
+- `GET /api/v1/billing/settings`
+- `PUT /api/v1/billing/settings`
+- `GET /api/v1/billing/summary`
+- `GET /api/v1/courses`
+- `POST /api/v1/courses`
+- `POST /api/v1/courses/enrolments`
+- `GET /api/v1/courses/enrolments`
+- `GET /api/v1/courses/enrolments/{enrolment_id}`
+- `PUT /api/v1/courses/{course_id}`
+- `GET /api/v1/courses/{course_id}/eligibility`
+- `GET /api/v1/courses/{course_id}/versions`
+- `GET /api/v1/dashboard`
+- `GET /api/v1/dashboard/instructor`
+- `GET /api/v1/dashboard/instructor/students/{student_id}/handover`
+- `GET /api/v1/dashboard/instructors/{instructor_id}`
+- `GET /api/v1/dashboard/student`
+- `GET /api/v1/dashboard/students/{student_id}/journey`
+- `PUT /api/v1/dashboard/students/{student_id}/lifecycle`
+- `GET /api/v1/dashboard/students/{student_id}/progress-report`
+- `GET /api/v1/dashboard/students/{student_id}/summary`
+- `GET /api/v1/dashboard/students/{student_id}/timeline`
+- `GET /api/v1/enquiries`
+- `POST /api/v1/enquiries`
+- `GET /api/v1/enquiries/conversions/by-source`
+- `GET /api/v1/enquiries/conversions/funnel`
+- `POST /api/v1/enquiries/imports`
+- `GET /api/v1/enquiries/imports/providers`
+- `GET /api/v1/enquiries/matches`
+- `GET /api/v1/enquiries/reminders`
+- `GET /api/v1/enquiries/{enquiry_id}`
+- `PATCH /api/v1/enquiries/{enquiry_id}`
+- `POST /api/v1/enquiries/{enquiry_id}/contacts`
+- `POST /api/v1/enquiries/{enquiry_id}/convert`
+- `GET /api/v1/enquiries/{enquiry_id}/history`
+- `GET /api/v1/fleet/alerts`
+- `GET /api/v1/fleet/availability`
+- `GET /api/v1/fleet/bookings`
+- `POST /api/v1/fleet/bookings`
+- `POST /api/v1/fleet/documents`
+- `POST /api/v1/fleet/expenses`
+- `POST /api/v1/fleet/expenses/{cost_id}/correct`
+- `POST /api/v1/fleet/fines`
+- `GET /api/v1/fleet/fines/{fine_id}/attribution`
+- `GET /api/v1/fleet/fines/{fine_id}/candidates`
+- `POST /api/v1/fleet/fines/{fine_id}/resolve`
+- `POST /api/v1/fleet/incidents`
+- `POST /api/v1/fleet/incidents/{incident_id}/reassign`
+- `POST /api/v1/fleet/incidents/{incident_id}/resolve`
+- `GET /api/v1/fleet/logs`
+- `POST /api/v1/fleet/logs`
+- `GET /api/v1/fleet/operations`
+- `POST /api/v1/fleet/reimbursements`
+- `GET /api/v1/fleet/reimbursements`
+- `POST /api/v1/fleet/reimbursements/{claim_id}/approve`
+- `GET /api/v1/fleet/reimbursements/{claim_id}/receipt`
+- `POST /api/v1/fleet/reimbursements/{claim_id}/reimburse`
+- `POST /api/v1/fleet/reimbursements/{claim_id}/reject`
+- `POST /api/v1/fleet/reimbursements/{claim_id}/request-correction`
+- `POST /api/v1/fleet/reimbursements/{claim_id}/resubmit`
+- `POST /api/v1/fleet/requirements`
+- `GET /api/v1/fleet/score-targets`
+- `PUT /api/v1/fleet/score-targets`
+- `GET /api/v1/fleet/scores`
+- `POST /api/v1/fleet/turns`
+- `GET /api/v1/fleet/turns`
+- `POST /api/v1/fleet/turns/{turn_id}/end`
+- `POST /api/v1/fleet/usage`
+- `GET /api/v1/fleet/vehicles`
+- `POST /api/v1/fleet/vehicles`
+- `PATCH /api/v1/fleet/vehicles/{vehicle_id}`
+- `GET /api/v1/instructors`
+- `POST /api/v1/instructors`
+- `PUT /api/v1/instructors/allocation/{student_id}`
+- `PUT /api/v1/instructors/matching/instructors/{instructor_id}`
+- `GET /api/v1/instructors/matching/preferences/{student_id}`
+- `PUT /api/v1/instructors/matching/preferences/{student_id}`
+- `POST /api/v1/instructors/matching/suggestions`
+- `PUT /api/v1/instructors/matching/vehicles/{vehicle_id}`
+- `GET /api/v1/instructors/{instructor_id}/blocks`
+- `POST /api/v1/instructors/{instructor_id}/blocks`
+- `DELETE /api/v1/instructors/{instructor_id}/blocks/{block_id}`
+- `GET /api/v1/instructors/{instructor_id}/shifts`
+- `POST /api/v1/instructors/{instructor_id}/shifts`
+- `DELETE /api/v1/instructors/{instructor_id}/shifts/{shift_id}`
+- `GET /api/v1/jobs`
+- `GET /api/v1/jobs/{job_id}`
+- `POST /api/v1/jobs/{job_id}/retry`
+- `POST /api/v1/learning/assignments`
+- `GET /api/v1/learning/assignments`
+- `POST /api/v1/learning/assignments/batch`
+- `DELETE /api/v1/learning/assignments/{assignment_id}`
+- `GET /api/v1/learning/attempts/{attempt_id}`
+- `POST /api/v1/learning/attempts/{attempt_id}/submit`
+- `POST /api/v1/learning/enrolments`
+- `GET /api/v1/learning/enrolments`
+- `POST /api/v1/learning/exams`
+- `GET /api/v1/learning/exams`
+- `GET /api/v1/learning/exams/{exam_id}`
+- `POST /api/v1/learning/exams/{exam_id}/assignments`
+- `POST /api/v1/learning/exams/{exam_id}/attempts`
+- `POST /api/v1/learning/questions`
+- `GET /api/v1/learning/questions`
+- `PATCH /api/v1/learning/questions/{question_id}`
+- `POST /api/v1/learning/resources`
+- `GET /api/v1/learning/resources`
+- `GET /api/v1/learning/resources/{resource_id}`
+- `PATCH /api/v1/learning/resources/{resource_id}`
+- `DELETE /api/v1/learning/resources/{resource_id}`
+- `POST /api/v1/learning/resources/{resource_id}/pdf`
+- `GET /api/v1/learning/resources/{resource_id}/pdf`
+- `GET /api/v1/learning/students/{student_id}/attempts`
+- `PUT /api/v1/learning/students/{student_id}/completions/{resource_id}`
+- `GET /api/v1/learning/students/{student_id}/resources`
+- `GET /api/v1/learning/students/{student_id}/summary`
+- `GET /api/v1/learning/students/{student_id}/theory-progress`
+- `GET /api/v1/lessons/{booking_id}/record`
+- `GET /api/v1/licensing/calendar`
+- `GET /api/v1/notifications`
+- `GET /api/v1/notifications/adapters`
+- `GET /api/v1/notifications/calls`
+- `POST /api/v1/notifications/calls`
+- `PATCH /api/v1/notifications/calls/{call_id}`
+- `POST /api/v1/notifications/events`
+- `GET /api/v1/notifications/preferences`
+- `PUT /api/v1/notifications/preferences`
+- `POST /api/v1/notifications/read-all`
+- `GET /api/v1/notifications/unread-count`
+- `PATCH /api/v1/notifications/{notification_id}/read`
+- `GET /api/v1/operations/today`
+- `GET /api/v1/operations/today/events`
+- `POST /api/v1/recovery/cases/{case_id}/bookings/{booking_id}/approve`
+- `POST /api/v1/recovery/cases/{case_id}/bookings/{booking_id}/cancel`
+- `GET /api/v1/recovery/cases/{case_id}/bookings/{booking_id}/options`
+- `GET /api/v1/recovery/queue`
+- `POST /api/v1/recovery/reports`
+- `GET /api/v1/recovery/settings`
+- `PUT /api/v1/recovery/settings`
+- `GET /api/v1/reports/expenses`
+- `POST /api/v1/reports/expenses`
+- `GET /api/v1/reports/export.csv`
+- `GET /api/v1/reports/export.pdf`
+- `GET /api/v1/reports/export.pdf-data`
+- `GET /api/v1/reports/payroll/rates`
+- `POST /api/v1/reports/payroll/rates`
+- `GET /api/v1/reports/payroll/runs`
+- `POST /api/v1/reports/payroll/runs`
+- `GET /api/v1/reports/payroll/runs/{run_id}`
+- `POST /api/v1/reports/payroll/runs/{run_id}/adjustments`
+- `POST /api/v1/reports/payroll/runs/{run_id}/payments`
+- `GET /api/v1/reports/payroll/staff/entries`
+- `POST /api/v1/reports/payroll/staff/entries/{entry_id}/approve`
+- `POST /api/v1/reports/payroll/staff/entries/{entry_id}/correction`
+- `POST /api/v1/reports/payroll/staff/entries/{entry_id}/reject`
+- `GET /api/v1/reports/payroll/staff/payouts`
+- `POST /api/v1/reports/payroll/staff/payouts`
+- `POST /api/v1/reports/payroll/staff/punch-in`
+- `POST /api/v1/reports/payroll/staff/punch-out`
+- `GET /api/v1/reports/payroll/staff/rates`
+- `POST /api/v1/reports/payroll/staff/rates`
+- `POST /api/v1/reports/payroll/teaching`
+- `GET /api/v1/reports/payroll/teaching`
+- `POST /api/v1/reports/payroll/teaching/{record_id}/approve`
+- `GET /api/v1/reports/summary`
+- `GET /api/v1/routes`
+- `POST /api/v1/routes`
+- `GET /api/v1/routes/discovery/nearby`
+- `GET /api/v1/routes/home-requests`
+- `POST /api/v1/routes/home-requests`
+- `GET /api/v1/routes/home-requests/{request_id}/itinerary`
+- `PUT /api/v1/routes/home-requests/{request_id}/review`
+- `PUT /api/v1/routes/home-requests/{request_id}/revoke`
+- `PUT /api/v1/routes/{route_id}`
+- `GET /api/v1/routes/{route_id}/directions`
+- `GET /api/v1/scheduling/availability`
+- `POST /api/v1/scheduling/bookings`
+- `GET /api/v1/scheduling/bookings`
+- `GET /api/v1/scheduling/bookings/{booking_id}`
+- `GET /api/v1/scheduling/bookings/{booking_id}/alternatives`
+- `POST /api/v1/scheduling/bookings/{booking_id}/cancel`
+- `GET /api/v1/scheduling/bookings/{booking_id}/history`
+- `POST /api/v1/scheduling/bookings/{booking_id}/journey`
+- `GET /api/v1/scheduling/bookings/{booking_id}/journey`
+- `PATCH /api/v1/scheduling/bookings/{booking_id}/reschedule`
+- `PATCH /api/v1/scheduling/bookings/{booking_id}/status`
+- `PATCH /api/v1/scheduling/bookings/{booking_id}/teaching-times`
+- `GET /api/v1/scheduling/capacity`
+- `GET /api/v1/scheduling/policy`
+- `PUT /api/v1/scheduling/policy`
+- `POST /api/v1/scheduling/reallocation`
+- `GET /api/v1/scheduling/recurring-schedules`
+- `POST /api/v1/scheduling/recurring-schedules`
+- `DELETE /api/v1/scheduling/recurring-schedules/{schedule_id}`
+- `GET /api/v1/scheduling/sessions`
+- `POST /api/v1/scheduling/sessions/{session_id}/join`
+- `GET /api/v1/scheduling/settings`
+- `PUT /api/v1/scheduling/settings`
+- `GET /api/v1/scheduling/special/capacity`
+- `PUT /api/v1/scheduling/special/capacity`
+- `POST /api/v1/scheduling/special/sessions`
+- `GET /api/v1/scheduling/special/sessions`
+- `POST /api/v1/scheduling/special/sessions/{session_id}/cancel`
+- `POST /api/v1/scheduling/special/sessions/{session_id}/complete`
+- `GET /api/v1/scheduling/timetable`
+- `GET /api/v1/scheduling/waitlist`
+- `POST /api/v1/scheduling/waitlist`
+- `POST /api/v1/scheduling/waitlist/{entry_id}/accept`
+- `POST /api/v1/scheduling/waitlist/{entry_id}/cancel`
+- `GET /api/v1/students`
+- `POST /api/v1/students/admissions`
+- `GET /api/v1/students/course-options`
+- `GET /api/v1/students/enrolment-form`
+- `GET /api/v1/students/lookup`
+- `GET /api/v1/students/me`
+- `PUT /api/v1/students/me`
+- `GET /api/v1/students/me/guardians`
+- `POST /api/v1/students/me/guardians`
+- `DELETE /api/v1/students/me/guardians/{link_id}`
+- `POST /api/v1/students/me/registrations`
+- `GET /api/v1/students/parent/children`
+- `GET /api/v1/students/parent/children/{student_id}`
+- `GET /api/v1/students/parent/children/{student_id}/invoices/{invoice_id}/document.pdf`
+- `GET /api/v1/students/{student_id}`
+- `POST /api/v1/students/{student_id}/activation-invitation`
+- `GET /api/v1/students/{student_id}/documents`
+- `POST /api/v1/students/{student_id}/documents`
+- `GET /api/v1/students/{student_id}/documents/history`
+- `GET /api/v1/students/{student_id}/documents/{document_id}/file`
+- `PUT /api/v1/students/{student_id}/documents/{document_id}/review`
+- `GET /api/v1/students/{student_id}/documents/{document_id}/reviews`
+- `POST /api/v1/students/{student_id}/enrolment-signatures`
+- `GET /api/v1/students/{student_id}/enrolment-signatures`
+- `GET /api/v1/students/{student_id}/enrolment-signatures/{signature_id}/image`
+- `POST /api/v1/students/{student_id}/guardian-invitations`
+- `GET /api/v1/students/{student_id}/guardians`
+- `POST /api/v1/students/{student_id}/guardians`
+- `DELETE /api/v1/students/{student_id}/guardians/{link_id}`
+- `GET /api/v1/students/{student_id}/licensing`
+- `POST /api/v1/students/{student_id}/licensing`
+- `GET /api/v1/students/{student_id}/licensing/eligibility/{category}`
+- `POST /api/v1/students/{student_id}/licensing/existing`
+- `GET /api/v1/students/{student_id}/licensing/paperwork`
+- `POST /api/v1/students/{student_id}/licensing/{application_id}/appointments`
+- `PUT /api/v1/students/{student_id}/licensing/{application_id}/cancel`
+- `PUT /api/v1/students/{student_id}/licensing/{application_id}/licence`
+- `GET /api/v1/students/{student_id}/licensing/{application_id}/paperwork`
+- `PUT /api/v1/students/{student_id}/licensing/{application_id}/result`
+- `PUT /api/v1/students/{student_id}/licensing/{application_id}/submission`
+- `POST /api/v1/students/{student_id}/registrations/{registration_id}/convert`
+- `POST /api/v1/students/{student_id}/registrations/{registration_id}/review`
+- `GET /health`
+- `GET /health/db`

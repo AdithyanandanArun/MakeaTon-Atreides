@@ -1,5 +1,7 @@
 # FirstGear V2 acceptance evidence
 
+[Additional requirements, verification and rollout limits](delivery/README.md)
+
 This register follows all 50 scenarios in [section 27](../../SPEC.md#27-end-to-end-acceptance-and-regression-checklist). Verified means the identified checks passed on local fixtures. Partial means a component is missing or unverified. Open means the scenario was not executed. A passing suite does not establish production capacity.
 
 Domain evidence is in [admissions](family.md), [scheduling and fleet](booking.md), [learning](study.md), [licensing fixes](study-fixes.md), [finance](money.md), [vehicle costs](vehicle-costs.md), [communications](alerts.md) and [browser testing](web.md). Test names refer to backend/tests or frontend/tests.
