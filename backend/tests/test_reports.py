@@ -20,10 +20,12 @@ from app.modules.billing.models import (
 )
 from app.modules.courses.models import Course
 from app.modules.fleet.models import Incident, Vehicle, VehicleCost
+from app.modules.fleet.plus import Reimbursement
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
 from app.modules.licensing.models import Application as LicenceApplication, TestAttempt as LicenceTestAttempt
 from app.modules.reports.api import router
+from app.modules.reports.attendance import AttendanceBreak, AttendanceSchedule
 from app.modules.reports.models import Expense, StaffPayout, StaffRate, StaffTimeEntry
 from app.modules.routes.models import Route
 from app.modules.scheduling.models import Booking
@@ -59,11 +61,12 @@ def reports_client():
         PayrollAdjustment.__table__,
         PayrollPayment.__table__,
         Booking.__table__,
-        Expense.__table__, StaffRate.__table__, StaffPayout.__table__, StaffTimeEntry.__table__,
+        Expense.__table__, StaffRate.__table__, StaffPayout.__table__, StaffTimeEntry.__table__, AttendanceBreak.__table__, AttendanceSchedule.__table__,
         LicenceApplication.__table__,
         LicenceTestAttempt.__table__,
         Incident.__table__,
         VehicleCost.__table__,
+        Reimbursement.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
     session_factory = sessionmaker(engine, expire_on_commit=False)
@@ -180,7 +183,10 @@ def test_report_summary_reconciles_source_records_and_operating_metrics(reports_
     revenue = Decimal(str(report["financials"]["revenue"]))
     assert sum(Decimal(str(r["collections"])) for r in breakdowns["by_method"]) == revenue
     assert sum(Decimal(str(r["collections"])) for r in breakdowns["by_learner"]) == revenue
-    assert set(breakdowns) == {"by_service", "by_method", "by_learner", "tax", "fees", "payroll"}
+    assert set(breakdowns) == {
+        "by_service", "by_method", "by_learner", "collections_by_line", "tax", "fees",
+        "expense_categories", "reimbursements", "payroll",
+    }
     assert report["totals"] == {
         "enrollments": 2,
         "attendance": 1,
@@ -198,7 +204,9 @@ def test_report_summary_reconciles_source_records_and_operating_metrics(reports_
     assert report["monthly"][0]["month"] == "2025-03"
     assert report["monthly"][0]["attendance"] == 1
     assert report["monthly"][0]["first_attempt_pass_rate"] == 50.0
-    assert report["financials"] == {
+    assert {key: report["financials"][key] for key in (
+        "revenue", "outstanding", "expenses", "payroll_due", "payroll_paid", "profitability",
+    )} == {
         "revenue": 200.0,
         "outstanding": 800.0,
         "expenses": 125.0,
@@ -206,6 +214,8 @@ def test_report_summary_reconciles_source_records_and_operating_metrics(reports_
         "payroll_paid": 0.0,
         "profitability": 75.0,
     }
+    assert report["financials"]["net_income"] == 75.0
+    assert report["financials"]["unclassified_collections"] == 200.0
     assert report["revenue_by_course"] == [{"course_name": "Starter", "source": "unspecified", "collections": 200.0}]
     instructor = report["instructor_performance"][0]
     assert (instructor["completed"], instructor["cancelled"], instructor["attendance_rate"]) == (1, 1, 50.0)
@@ -213,7 +223,7 @@ def test_report_summary_reconciles_source_records_and_operating_metrics(reports_
     assert (vehicle["booking_count"], vehicle["scheduled_hours"], vehicle["delivered_hours"]) == (1, 2.0, 2.0)
 
 
-def test_expense_creation_is_manager_only_and_exports_are_permission_checked(reports_client):
+def test_expense_creation_is_manager_owner_only_and_exports_are_permission_checked(reports_client):
     client, app = reports_client
     payload = {
         "category": "Repairs",
@@ -238,6 +248,11 @@ def test_expense_creation_is_manager_only_and_exports_are_permission_checked(rep
     assert pdf_response.status_code == 200
     assert pdf_response.headers["content-type"] == "application/pdf"
     assert pdf_response.content.startswith(b"%PDF-")
+
+    app.dependency_overrides[current_user] = lambda: Account(
+        id=1, name="Mina Owner", email="owner@example.test", role="owner", active=True
+    )
+    assert client.post("/api/v1/reports/expenses", json=payload).status_code == 201
 
     app.dependency_overrides[current_user] = lambda: Account(
         id=5, name="Sam Staff", email="staff@example.test", role="staff", active=True

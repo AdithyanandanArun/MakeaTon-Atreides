@@ -57,10 +57,21 @@ def test_owner_export_periods(reports_client, start, end, cash, expenses, outsta
     expected = {"Revenue": Decimal(cash), "Outstanding": Decimal(outstanding),
                 "Expenses": Decimal(expenses), "Payroll Due": Decimal(0),
                 "Payroll Paid": Decimal(0), "Profitability": Decimal(cash) - Decimal(expenses)}
-    assert {k.title().replace("_", " "): Decimal(str(v)) for k, v in summary["financials"].items()} == expected
+    actual_financials = summary["financials"]
+    assert {
+        k: Decimal(str(actual_financials[k.lower().replace(" ", "_")]))
+        for k in expected
+    } == expected
+    assert Decimal(str(actual_financials["net_income"])) == Decimal(cash) - Decimal(expenses)
     rows = list(csv.reader(io.StringIO(fetch("export.csv").text)))
     offset = rows.index(["Financials", "Amount (INR)"]) + 1
-    assert {k: Decimal(v) for k, v in rows[offset:offset + len(expected)]} == expected
+    financial_rows = []
+    while offset < len(rows) and rows[offset]:
+        financial_rows.append(rows[offset])
+        offset += 1
+    exported_financials = {k: Decimal(v) for k, v in financial_rows}
+    assert {key: exported_financials[key] for key in expected} == expected
+    assert exported_financials["Net Income"] == Decimal(cash) - Decimal(expenses)
     details = rows.index(["Expenses", "Category", "Description", "Amount (INR)", "Incurred at"]) + 1
     assert sum(Decimal(row[3]) for row in rows[details:]) == Decimal(expenses)
     assert [r["month"] for r in summary["monthly"]] == months

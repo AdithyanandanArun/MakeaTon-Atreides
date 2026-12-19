@@ -56,7 +56,7 @@ def _export_csv(report: dict, expenses: list) -> str:
     for name, value in report["financial_basis"].items():
         writer.writerow([name.replace("_", " ").title(), value])
     writer.writerow([])
-    writer.writerow(["Data quality", "Count"])
+    writer.writerow(["Data quality", "Value"])
     for name, value in report["data_quality"].items():
         writer.writerow([name.replace("_", " ").title(), value])
     writer.writerow([])
@@ -178,6 +178,30 @@ def _export_pdf(report: dict, expenses: list) -> bytes:
         [name.replace("_", " ").title(), f"{value:.2f}"]
         for name, value in report["financials"].items()
     ])
+    elements.append(Paragraph("Granular financial detail", styles["Heading2"]))
+    for title, rows in report["breakdowns"].items():
+        if title == "payroll":
+            rows = [{"pool": pool, **values} for pool, values in rows.items()]
+        if not rows:
+            continue
+        if title == "collections_by_line":
+            columns = ("kind", "description", "gross_collections", "base_collections", "tax_collections")
+        elif title == "tax":
+            columns = ("kind", "description", "treatment", "rate", "taxable", "tax")
+        elif title == "fees":
+            columns = ("kind", "description", "base", "tax", "total", "count")
+        elif title == "expense_categories":
+            columns = ("category", "count", "amount")
+        elif title == "reimbursements":
+            columns = ("category", "count", "amount")
+        elif title == "payroll":
+            columns = ("pool", "due", "paid")
+        else:
+            columns = tuple(rows[0])
+        elements.append(Paragraph(title.replace("_", " ").title(), styles["Heading3"]))
+        add_table([[column.replace("_", " ").title() for column in columns]] + [
+            [str(row.get(column, "")) for column in columns] for row in rows
+        ])
     elements.append(Paragraph("Metric basis", styles["Heading3"]))
     add_table([["Metric", "Definition"]] + [[
         name.replace("_", " ").title(), Paragraph(str(value), styles["BodyText"]),
@@ -265,8 +289,8 @@ def expenses(
     status_code=status.HTTP_201_CREATED,
 )
 def add_expense(payload: ExpenseCreate, db: DatabaseSession, user: OperationsUser):
-    if user.role != "manager":
-        raise HTTPException(status_code=403, detail="Only managers can record expenses.")
+    if user.role not in ("manager", "owner"):
+        raise HTTPException(status_code=403, detail="Only managers and owners can record expenses.")
     expense = service.create_expense(db, payload, user.id)
     db.commit()
     db.refresh(expense)

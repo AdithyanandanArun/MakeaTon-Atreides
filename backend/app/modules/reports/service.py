@@ -1,7 +1,8 @@
 """Build date-bounded operational summaries from their source records."""
 
+from collections import defaultdict
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 
 from fastapi import HTTPException
 from sqlalchemy import case, extract, func, select
@@ -12,7 +13,7 @@ from app.modules.billing import service as billing_service
 from app.modules.billing.models import InvoiceLine
 from app.modules.reports import staffpay
 from app.modules.billing.models import (
-    InstructorRate, Invoice, Payment, PayrollAdjustment, PayrollLine, PayrollPayment, PayrollRun,
+    InstructorRate, Invoice, Payment, PaymentAllocation, PayrollAdjustment, PayrollLine, PayrollPayment, PayrollRun,
     TeachingRecord,
 )
 from app.modules.identity.models import OperationsAccount as Account
@@ -23,6 +24,7 @@ from app.modules.reports.models import Expense
 from app.modules.scheduling.models import Booking
 from app.modules.students.models import Student
 from app.modules.fleet.models import Incident, Vehicle, VehicleCost
+from app.modules.fleet.plus import Reimbursement
 
 CENT = Decimal("0.01")
 DELIVERED_STATUSES = ("attended", "completed")
@@ -498,6 +500,124 @@ def payroll_accrual_summary(db: Session, start_at: datetime, end_at: datetime) -
             "payroll_missing_rate_count": missing_rate_count}
 
 
+def _cash_line_attribution(db: Session, start_at: datetime, end_at: datetime) -> dict:
+    """Attribute cash receipts/refunds to invoice lines using recorded allocations.
+
+    Existing receipts without allocation rows fall back to their invoice_id and
+    are counted as missing allocation data. An allocation mismatch is surfaced
+    rather than silently treating an unallocated amount as a fee or tax.
+    """
+    payments = db.scalars(select(Payment).where(
+        Payment.paid_at >= start_at, Payment.paid_at < end_at,
+    ).order_by(Payment.id)).all()
+    if not payments:
+        return {
+            "by_line": [], "tax_collected": Decimal("0.00"),
+            "government_fees_collected": Decimal("0.00"),
+            "school_fee_collections": Decimal("0.00"), "other_collections": Decimal("0.00"),
+            "unclassified_collections": Decimal("0.00"),
+            "allocation_missing_count": 0, "allocation_mismatch_count": 0,
+            "allocation_variance": Decimal("0.00"),
+        }
+
+    payment_ids = [payment.id for payment in payments]
+    allocations = db.scalars(select(PaymentAllocation).where(
+        PaymentAllocation.payment_id.in_(payment_ids),
+    ).order_by(PaymentAllocation.id)).all()
+    allocations_by_payment = defaultdict(list)
+    for allocation in allocations:
+        allocations_by_payment[allocation.payment_id].append(allocation)
+
+    cash_by_invoice = defaultdict(lambda: Decimal("0.00"))
+    allocation_missing_count = 0
+    allocation_mismatch_count = 0
+    allocation_variance = Decimal("0.00")
+    for payment in payments:
+        rows = allocations_by_payment.get(payment.id, [])
+        sign = Decimal("-1.00") if payment.kind == "refund" else Decimal("1.00")
+        if not rows:
+            allocation_missing_count += 1
+            cash_by_invoice[payment.invoice_id] += sign * Decimal(payment.amount)
+            continue
+        allocated = sum((Decimal(row.amount) for row in rows), Decimal("0.00"))
+        if allocated != Decimal(payment.amount):
+            allocation_mismatch_count += 1
+            allocation_variance += sign * (Decimal(payment.amount) - allocated)
+        assigned = Decimal("0.00")
+        for index, row in enumerate(rows):
+            amount = Decimal(row.amount)
+            if allocated != Decimal(payment.amount):
+                if index == len(rows) - 1:
+                    amount = Decimal(payment.amount) - assigned
+                else:
+                    amount = (Decimal(payment.amount) * amount / allocated).quantize(
+                        CENT, rounding=ROUND_DOWN,
+                    )
+                    assigned += amount
+            cash_by_invoice[row.invoice_id] += sign * amount
+
+    invoices = {
+        invoice.id: invoice
+        for invoice in db.scalars(select(Invoice).where(Invoice.id.in_(cash_by_invoice)))
+    }
+    lines_by_invoice = defaultdict(list)
+    lines = db.scalars(select(InvoiceLine).where(
+        InvoiceLine.invoice_id.in_(cash_by_invoice),
+    ).order_by(InvoiceLine.invoice_id, InvoiceLine.id)).all()
+    for line in lines:
+        lines_by_invoice[line.invoice_id].append(line)
+
+    grouped = defaultdict(lambda: {
+        "gross_collections": Decimal("0.00"),
+        "base_collections": Decimal("0.00"),
+        "tax_collections": Decimal("0.00"),
+    })
+    classified = Decimal("0.00")
+    for invoice_id, cash in cash_by_invoice.items():
+        invoice = invoices.get(invoice_id)
+        invoice_lines = lines_by_invoice.get(invoice_id, [])
+        denominator = Decimal(invoice.total_amount) if invoice else Decimal("0.00")
+        if not invoice_lines or denominator <= 0:
+            continue
+        assigned = Decimal("0.00")
+        for index, line in enumerate(invoice_lines):
+            line_total = Decimal(line.total_amount)
+            if index == len(invoice_lines) - 1:
+                line_cash = cash - assigned
+            else:
+                line_cash = (cash * line_total / denominator).quantize(CENT, rounding=ROUND_DOWN)
+                assigned += line_cash
+            line_tax = (line_cash * Decimal(line.tax_amount) / line_total).quantize(
+                CENT, rounding=ROUND_HALF_UP
+            ) if line_total else Decimal("0.00")
+            key = (line.kind, line.description, line.tax_treatment, str(line.tax_rate))
+            grouped[key]["gross_collections"] += line_cash
+            grouped[key]["tax_collections"] += line_tax
+            grouped[key]["base_collections"] += line_cash - line_tax
+            classified += line_cash
+
+    rows = [{
+        "kind": key[0], "description": key[1], "tax_treatment": key[2], "tax_rate": key[3],
+        **{field: amount.quantize(CENT) for field, amount in values.items()},
+    } for key, values in sorted(grouped.items())]
+    tax_collected = sum((row["tax_collections"] for row in rows), Decimal("0.00"))
+    government_fees_collected = sum((row["base_collections"] for row in rows if row["kind"] == "government_fee"), Decimal("0.00"))
+    school_fee_collections = sum((row["base_collections"] for row in rows if row["kind"] == "school_fee"), Decimal("0.00"))
+    other_collections = sum((row["base_collections"] for row in rows if row["kind"] == "other"), Decimal("0.00"))
+    net_payments = sum((Decimal(payment.amount) * (-1 if payment.kind == "refund" else 1) for payment in payments), Decimal("0.00"))
+    return {
+        "by_line": rows,
+        "tax_collected": tax_collected.quantize(CENT),
+        "government_fees_collected": government_fees_collected.quantize(CENT),
+        "school_fee_collections": school_fee_collections.quantize(CENT),
+        "other_collections": other_collections.quantize(CENT),
+        "unclassified_collections": (net_payments - classified).quantize(CENT),
+        "allocation_missing_count": allocation_missing_count,
+        "allocation_mismatch_count": allocation_mismatch_count,
+        "allocation_variance": allocation_variance.quantize(CENT),
+    }
+
+
 def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
     """Reconcile analytics and financial totals to students, bookings and billing."""
     validate_range(start_at, end_at)
@@ -621,6 +741,22 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             Expense.incurred_at < end_at,
         )
     ) or Decimal("0.00")
+    expense_categories = [{
+        "category": row[0], "amount": Decimal(row[1] or 0).quantize(CENT), "count": int(row[2] or 0),
+    } for row in db.execute(
+        select(Expense.category, func.sum(Expense.amount), func.count(Expense.id))
+        .where(Expense.incurred_at >= start_at, Expense.incurred_at < end_at)
+        .group_by(Expense.category).order_by(Expense.category)
+    )]
+    reimbursement_rows = [{
+        "category": row[0], "amount": Decimal(row[1] or 0).quantize(CENT), "count": int(row[2] or 0),
+    } for row in db.execute(
+        select(Reimbursement.category, func.sum(Reimbursement.amount), func.count(Reimbursement.id))
+        .where(Reimbursement.status == "reimbursed", Reimbursement.reimbursed_at >= start_at,
+               Reimbursement.reimbursed_at < end_at)
+        .group_by(Reimbursement.category).order_by(Reimbursement.category)
+    )]
+    reimbursements_paid = sum((row["amount"] for row in reimbursement_rows), Decimal("0.00"))
     payroll = payroll_accrual_summary(db, start_at, end_at)
     staff_pay = staffpay.staff_accrual(db, start_at, end_at)
     instructor_due, instructor_paid = payroll["payroll_due"], payroll["payroll_paid"]
@@ -645,12 +781,30 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             .order_by(Invoice.course_name, Invoice.source)
         )
     ]
+    cash_lines = _cash_line_attribution(db, start_at, end_at)
+    gross_collections = db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(
+        Payment.kind == "payment", Payment.paid_at >= start_at, Payment.paid_at < end_at,
+    )) or Decimal("0.00")
+    refunds = db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(
+        Payment.kind == "refund", Payment.paid_at >= start_at, Payment.paid_at < end_at,
+    )) or Decimal("0.00")
     financials = {
         "revenue": revenue,
+        "gross_collections": Decimal(gross_collections).quantize(CENT),
+        "refunds": Decimal(refunds).quantize(CENT),
+        "net_collections": revenue,
         "outstanding": Decimal(billing["outstanding"]).quantize(CENT),
         "expenses": expenses,
         "payroll_due": payroll_due,
         "payroll_paid": payroll_paid,
+        "reimbursements_paid": reimbursements_paid.quantize(CENT),
+        "school_fee_collections": cash_lines["school_fee_collections"],
+        "other_collections": cash_lines["other_collections"],
+        "tax_collected": cash_lines["tax_collected"],
+        "government_fees_collected": cash_lines["government_fees_collected"],
+        "unclassified_collections": cash_lines["unclassified_collections"],
+        "net_income": (revenue - cash_lines["tax_collected"] - cash_lines["government_fees_collected"]
+                       - expenses - payroll_paid).quantize(CENT),
         # Cash basis: collected revenue less recorded operating expenses and actual payroll payouts.
         "profitability": (revenue - expenses - payroll_paid).quantize(CENT),
     }
@@ -706,13 +860,22 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             select(Payment.student_id, Account.name, func.sum(net)).join(Account, Account.id == Payment.student_id)
             .where(*paid_in_range).group_by(Payment.student_id, Account.name).order_by(Account.name, Payment.student_id))],
         # Invoice-line views are by issue date (accrual), unlike the cash-basis collections above.
-        "tax": [{"treatment": r[0], "rate": str(r[1]), "taxable": money(r[2]), "tax": money(r[3])} for r in db.execute(
-            select(InvoiceLine.tax_treatment, InvoiceLine.tax_rate, func.sum(InvoiceLine.base_amount), func.sum(InvoiceLine.tax_amount))
+        "collections_by_line": cash_lines["by_line"],
+        "tax": [{"kind": r[0], "description": r[1], "treatment": r[2], "rate": str(r[3]),
+                 "taxable": money(r[4]), "tax": money(r[5])} for r in db.execute(
+            select(InvoiceLine.kind, InvoiceLine.description, InvoiceLine.tax_treatment, InvoiceLine.tax_rate,
+                   func.sum(InvoiceLine.base_amount), func.sum(InvoiceLine.tax_amount))
             .join(Invoice, Invoice.id == InvoiceLine.invoice_id).where(*issued)
-            .group_by(InvoiceLine.tax_treatment, InvoiceLine.tax_rate).order_by(InvoiceLine.tax_treatment, InvoiceLine.tax_rate))],
-        "fees": [{"kind": r[0], "base": money(r[1]), "tax": money(r[2]), "total": money(r[3])} for r in db.execute(
-            select(InvoiceLine.kind, *line_sums).join(Invoice, Invoice.id == InvoiceLine.invoice_id).where(*issued)
-            .group_by(InvoiceLine.kind).order_by(InvoiceLine.kind))],
+            .group_by(InvoiceLine.kind, InvoiceLine.description, InvoiceLine.tax_treatment, InvoiceLine.tax_rate)
+            .order_by(InvoiceLine.kind, InvoiceLine.description, InvoiceLine.tax_treatment, InvoiceLine.tax_rate))],
+        "fees": [{"kind": r[0], "description": r[1], "base": money(r[2]), "tax": money(r[3]),
+                  "total": money(r[4]), "count": int(r[5] or 0)} for r in db.execute(
+            select(InvoiceLine.kind, InvoiceLine.description, *line_sums, func.count(InvoiceLine.id))
+            .join(Invoice, Invoice.id == InvoiceLine.invoice_id).where(*issued)
+            .group_by(InvoiceLine.kind, InvoiceLine.description)
+            .order_by(InvoiceLine.kind, InvoiceLine.description))],
+        "expense_categories": expense_categories,
+        "reimbursements": reimbursement_rows,
         "payroll": {
             "instructor": {"due": instructor_due, "paid": instructor_paid},
             "staff": {"due": staff_pay["due"], "paid": staff_pay["paid"]},
@@ -735,8 +898,23 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             "payroll_due": "Accrued teaching at frozen payroll amounts or applicable rates, with adjustments on the first instructor lesson in each run",
             "payroll_paid": "Recorded payroll payouts, by payout date",
             "profitability": "Cash-basis revenue less recorded expenses and payroll payouts",
+            "gross_collections": "Successful receipts before refunds, by payment date",
+            "refunds": "Recorded refunds, by payment date",
+            "school_fee_collections": "School-fee line base amounts attributed to receipts net of refunds; tax excluded",
+            "other_collections": "Other invoice-line base amounts attributed to receipts net of refunds; tax excluded",
+            "tax_collected": "Tax portion attributed to receipt allocations, net of refunds, by payment date; rounded proportionally across invoice lines",
+            "government_fees_collected": "Government-fee line base amounts attributed to receipt allocations, net of refunds, by payment date; tax is reported separately",
+            "reimbursements_paid": "Approved reimbursement claims marked paid, by reimbursement date; their linked Expense is already included once in expenses by incurred date",
+            "net_income": "Net collections less allocated tax and government-fee pass-throughs, recorded expenses by incurred date, and payroll payouts by payment date; reimbursement expenses are not deducted twice",
+            "unclassified_collections": "Net collections not attributed to invoice lines; includes legacy invoices without line snapshots",
+            "payment_allocation_variance": "Signed receipt amount less recorded allocation total for payments in the selected period",
         },
-        "data_quality": {"payroll_missing_rate_count": payroll["payroll_missing_rate_count"]},
+        "data_quality": {
+            "payroll_missing_rate_count": payroll["payroll_missing_rate_count"],
+            "payment_allocation_missing_count": cash_lines["allocation_missing_count"],
+            "payment_allocation_mismatch_count": cash_lines["allocation_mismatch_count"],
+            "payment_allocation_variance": cash_lines["allocation_variance"],
+        },
         "monthly": month_rows,
         "instructor_performance": _instructor_performance(db, start_at, end_at),
         "utilization": {

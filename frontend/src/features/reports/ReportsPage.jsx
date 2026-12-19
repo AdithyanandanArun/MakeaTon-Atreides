@@ -21,8 +21,8 @@ function download(content, filename, type) {
 }
 
 export default function ReportsPage({ user, request }) {
-  const isStaff = ["manager", "staff"].includes(user?.role);
-  const isManager = user?.role === "manager";
+  const isStaff = ["manager", "staff", "owner"].includes(user?.role);
+  const isManager = ["manager", "owner"].includes(user?.role);
   const [range, setRange] = useState(() => period());
   const [report, setReport] = useState(null);
   const [expenses, setExpenses] = useState([]);
@@ -147,12 +147,20 @@ export default function ReportsPage({ user, request }) {
       "Test pass rate",
       totals.test_pass_rate == null ? "—" : `${totals.test_pass_rate}%`,
     ],
-    ["Revenue", money(financials.revenue)],
+    ["Net collections", money(financials.net_collections)],
+    ["Gross collections", money(financials.gross_collections)],
+    ["Refunds", money(financials.refunds)],
+    ["School-fee collections", money(financials.school_fee_collections)],
+    ["Other collections", money(financials.other_collections)],
+    ["Tax collected", money(financials.tax_collected)],
+    ["Government fees collected", money(financials.government_fees_collected)],
+    ["Unclassified collections", money(financials.unclassified_collections)],
     ["Outstanding (invoices issued)", money(financials.outstanding)],
     ["Expenses", money(financials.expenses)],
     ["Payroll due", money(financials.payroll_due)],
     ["Payroll paid", money(financials.payroll_paid)],
-    ["Profitability", money(financials.profitability)],
+    ["Reimbursements paid", money(financials.reimbursements_paid)],
+    ["Net income", money(financials.net_income)],
   ];
 
   return (
@@ -162,9 +170,10 @@ export default function ReportsPage({ user, request }) {
           Reports
         </h2>
         <p className="mt-2 max-w-3xl text-slate-600">
-          Monthly outcomes, resource utilization and cash-basis financial
-          performance. Revenue follows payment dates; outstanding follows
-          invoice issue dates.
+          Monthly outcomes, resource utilization and reconciled cash reporting.
+          Collections, refunds, tax and government-fee allocations follow
+          payment dates; invoice tax, fees and outstanding balances follow
+          issue dates.
         </p>
       </header>
 
@@ -267,8 +276,34 @@ export default function ReportsPage({ user, request }) {
             may be understated.
           </p>
         )}
+        {(report?.data_quality?.payment_allocation_missing_count > 0 ||
+          report?.data_quality?.payment_allocation_mismatch_count > 0) && (
+          <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+            Collection detail has {report.data_quality.payment_allocation_missing_count || 0} receipt(s) without allocation rows and {report.data_quality.payment_allocation_mismatch_count || 0} allocation mismatch(es).
+            Missing rows fall back to the receipt's invoice reference when possible; unclassified collections are not assigned to tax or government fees.
+            Allocation variance: {money(report.data_quality.payment_allocation_variance)}.
+          </p>
+        )}
         <div className="grid gap-4 lg:grid-cols-3">
           {[
+            [
+              "Collections by invoice line (cash)",
+              report?.breakdowns?.collections_by_line,
+              (r) => `${r.kind.replaceAll("_", " ")} · ${r.description}`,
+              (r) => `${money(r.gross_collections)} · tax ${money(r.tax_collections)}`,
+            ],
+            [
+              "Expenses by category",
+              report?.breakdowns?.expense_categories,
+              (r) => `${r.category} · ${r.count} item(s)`,
+              (r) => money(r.amount),
+            ],
+            [
+              "Reimbursements paid",
+              report?.breakdowns?.reimbursements,
+              (r) => `${r.category} · ${r.count} claim(s)`,
+              (r) => money(r.amount),
+            ],
             [
               "Collections",
               report?.revenue_by_course,
@@ -360,8 +395,8 @@ export default function ReportsPage({ user, request }) {
             ["By service (cash)", breakdowns.by_service, (r) => `${r.service} · ${r.category}`, (r) => money(r.collections)],
             ["By payment method (cash)", breakdowns.by_method, (r) => r.method.replace("_", " "), (r) => money(r.collections)],
             ["By learner (cash)", breakdowns.by_learner, (r) => r.student_name, (r) => money(r.collections)],
-            ["Tax (invoiced)", breakdowns.tax, (r) => `${r.treatment.replace("_", " ")} @ ${r.rate}% on ${money(r.taxable)}`, (r) => money(r.tax)],
-            ["Fees (invoiced)", breakdowns.fees, (r) => `${r.kind.replace("_", " ")} (tax ${money(r.tax)})`, (r) => money(r.total)],
+            ["Tax (invoiced)", breakdowns.tax, (r) => `${r.description} · ${r.treatment.replaceAll("_", " ")} @ ${r.rate}% on ${money(r.taxable)}`, (r) => money(r.tax)],
+            ["Fees (invoiced)", breakdowns.fees, (r) => `${r.kind.replaceAll("_", " ")} · ${r.description} (tax ${money(r.tax)})`, (r) => money(r.total)],
             ["Payroll", breakdowns.payroll && Object.entries(breakdowns.payroll).map(([pool, v]) => ({ pool, ...v })),
               (r) => `${r.pool} · paid ${money(r.paid)}`, (r) => `due ${money(r.due)}`],
           ].map(([title, rows, name, value]) => (
@@ -525,8 +560,10 @@ export default function ReportsPage({ user, request }) {
             Expenses
           </h2>
           <p className="text-sm text-slate-600">
-            Profitability is cash-basis revenue less expenses incurred within
-            the selected period.
+            Net income removes allocated tax and government-fee pass-throughs,
+            then subtracts expenses by incurred date and payroll by payout date.
+            Reimbursement claims are already included in expenses once when
+            approved; paid reimbursement detail is not deducted twice.
           </p>
         </div>
         {isManager && (
