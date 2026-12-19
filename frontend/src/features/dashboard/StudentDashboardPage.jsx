@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { getMyStudentDashboard, getStudentDashboardSummary } from './dashboardApi.js';
-import { JourneyProgress } from './JourneyProgress.jsx';
+import { getMyStudentDashboard, getStudentDashboardSummary, getStudentTimeline } from './dashboardApi.js';
+import { StudentTimeline } from './StudentTimeline.jsx';
 import { SkillMasteryChart, TheoryScoreChart } from './ProgressCharts.jsx';
 
 export function StudentDashboardPage() {
@@ -16,6 +16,8 @@ export function StudentDashboardPage() {
   const [activeStudentId, setActiveStudentId] = useState(initialStudent);
   const [vehicleCategory, setVehicleCategory] = useState('');
   const [dashboard, setDashboard] = useState(null);
+  const [timeline, setTimeline] = useState(null);
+  const [timelineError, setTimelineError] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -36,6 +38,13 @@ export function StudentDashboardPage() {
         ? await getMyStudentDashboard(vehicleCategory || undefined)
         : await getStudentDashboardSummary(activeStudentId, vehicleCategory || undefined);
       setDashboard(data);
+      setTimeline(null);
+      setTimelineError('');
+      try {
+        setTimeline(await getStudentTimeline(data.student_id, vehicleCategory || undefined));
+      } catch (error) {
+        setTimelineError(error.message || 'Could not load the timeline.');
+      }
     } catch (err) {
       setErrorMsg(err.message || 'Could not load student dashboard.');
     } finally {
@@ -104,7 +113,17 @@ export function StudentDashboardPage() {
         <p className="text-slate-500">Loading dashboard…</p>
       ) : dashboard ? (
         <div className="space-y-6">
-          <JourneyProgress journey={dashboard.journey} />
+          {timelineError && <p role="alert" className="text-rose-700">{timelineError}</p>}
+          <StudentTimeline timeline={timeline} timezone={dashboard.school_timezone} isStudent={isStudent} />
+          {(dashboard.recent_feedback[0]?.next_lesson_focus || dashboard.skill_chart.some(skill => skill.is_weak || skill.trend === 'declining') || dashboard.theory_progress.graded_attempts > 0) && <section className="rounded-xl border border-slate-200 bg-white p-6">
+            <h2 className="text-lg font-semibold">Suggested focus</h2>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
+              {dashboard.recent_feedback[0]?.next_lesson_focus && <li>Instructor's next lesson focus: {dashboard.recent_feedback[0].next_lesson_focus}</li>}
+              {dashboard.skill_chart.filter(skill => skill.is_weak || skill.trend === 'declining').slice(0, 3).map(skill => <li key={skill.rubric_code}>Practise {skill.label} ({skill.trend}).</li>)}
+              {dashboard.theory_progress.graded_attempts > 0 && <li>Review theory: your average score is {dashboard.theory_progress.average_score_pct}%.</li>}
+            </ul>
+            <Link to="/learning" className="mt-2 inline-block text-sm font-semibold text-blue-700 underline">Open learning centre</Link>
+          </section>}
 
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="rounded-xl border border-slate-200 bg-white p-6">

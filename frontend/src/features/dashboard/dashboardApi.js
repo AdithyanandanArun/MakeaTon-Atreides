@@ -67,3 +67,7 @@ export function getInstructorStudentHandover(studentId, vehicleCategory) {
     {},
   );
 }
+
+export function getStudentTimeline(studentId, vehicleCategory) {
+  return apiRequest(`/api/v1/dashboard/students/${encodeURIComponent(studentId)}/timeline${buildQuery({ vehicle_category: vehicleCategory })}`, {});
+}
