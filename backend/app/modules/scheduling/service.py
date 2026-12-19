@@ -555,7 +555,7 @@ def _matching_shared_session(
         )
         .group_by(session_key, PhysicalReservation.start_at, PhysicalReservation.end_at,
                   PhysicalReservation.capacity, PhysicalReservation.turn_minutes)
-        .having(func.min(Booking.start_at) == request.start_at)
+        .having(func.coalesce(func.min(PhysicalReservation.teaching_start_at), func.min(Booking.start_at)) == request.start_at)
         .order_by(session_key)
     ).all()
     for session_id in candidate_ids:
@@ -723,7 +723,7 @@ def create_booking(db: Session, user: Account, request: BookingCreate) -> Bookin
         # reservation and booking still share the same database transaction.
         db.flush()
         booking.session_id = booking.id  # first seat names the shared session
-        db.add(PhysicalReservation(session_id=booking.id, instructor_id=instructor_id, vehicle_id=selected_vehicle_id, start_at=physical_start, end_at=physical_end, capacity=capacity, turn_minutes=turn_minutes, turnaround_minutes=buffer, active=True))
+        db.add(PhysicalReservation(session_id=booking.id, instructor_id=instructor_id, vehicle_id=selected_vehicle_id, start_at=physical_start, teaching_start_at=request.start_at, end_at=physical_end, capacity=capacity, turn_minutes=turn_minutes, turnaround_minutes=buffer, active=True))
         db.flush()
         if request.kind == "practical":
             reserve_credit, _settle_credit = _credit_service()
@@ -778,7 +778,7 @@ def join_session(db: Session, user: Account, session_id: int, request: SessionJo
     seat = seats[0]
     if seat.kind not in ("trial", "practical") or seat.status != "confirmed":
         raise HTTPException(409, "This session cannot be joined.")
-    start = _aware(db.scalar(select(func.min(Booking.start_at)).where(key == session_id)))
+    start = _aware(reservation.teaching_start_at or db.scalar(select(func.min(Booking.start_at)).where(key == session_id)))
     if any(row.student_id == student_id for row in seats):
         raise HTTPException(409, "The student already has a seat in this session.")
     policy = _physical_policy(db)
@@ -888,7 +888,7 @@ def open_sessions(db: Session, *, range_start: datetime, range_end: datetime, ca
         if taken < total:
             result.append({
                 "session_id": session_id, "category": b.category, "kind": b.kind,
-                "start_at": anchors.get(session_id, first_start),
+                "start_at": physical.teaching_start_at or anchors.get(session_id, first_start),
                 "end_at": _aware(physical.end_at) - timedelta(minutes=_travel_minutes(policy, "after")),
                 "instructor_id": b.instructor_id,
                 "instructor_name": names.get(b.instructor_id), "vehicle_id": b.vehicle_id,
@@ -1143,6 +1143,7 @@ def reschedule_booking(
     booking.journey_state = "scheduled"
     if reservation is not None:
         reservation.start_at = physical_start
+        reservation.teaching_start_at = request.start_at
         reservation.end_at = physical_end
         reservation.vehicle_id = selected_vehicle_id
         reservation.instructor_id = instructor_id
@@ -1397,8 +1398,11 @@ def list_availability(
         return []
 
     expiry = dict(db.execute(document_limits()).all())
-    calendar = InstructorCalendar(db, range_start, range_end, instructor_id)
-    reservations = Reservations(db, range_start, range_end, student_id, omit_booking_id)
+    policy = _physical_policy(db)
+    resource_range_start = range_start - timedelta(minutes=_travel_minutes(policy, "before"))
+    resource_range_end = range_end + timedelta(minutes=_travel_minutes(policy, "after"))
+    calendar = InstructorCalendar(db, resource_range_start, resource_range_end, instructor_id)
+    reservations = Reservations(db, resource_range_start, resource_range_end, student_id, omit_booking_id)
     instructor_ids: list[int | None] = list(calendar.instructors)
     if kind == "test" and instructor_id is None:
         instructor_ids = [None]
@@ -1424,7 +1428,6 @@ def list_availability(
     preferred_windows = preferences.windows
     preferred_slots: list[AvailabilitySlot] = []
     slots: list[AvailabilitySlot] = []
-    policy = _physical_policy(db)
     instructor_ids = [i for i in instructor_ids if i not in policy.emergency_instructor_ids]
     vehicles = [v for v in vehicles if v.id not in policy.emergency_vehicle_ids]
     current_day = local_start
@@ -1820,7 +1823,7 @@ def reallocate_bookings(
         )).order_by(PhysicalReservation.session_id).with_for_update()
     )}
     session_anchors = {
-        key: db.scalar(select(func.min(Booking.start_at)).where(
+        key: reservations[key].teaching_start_at or db.scalar(select(func.min(Booking.start_at)).where(
             func.coalesce(Booking.session_id, Booking.id) == key
         ))
         for key in reservations
@@ -1898,6 +1901,7 @@ def reallocate_bookings(
             reservation.start_at = _aware(reservation.start_at) + shift
             reservation.end_at = _aware(reservation.end_at) + shift
             anchor = _aware(session_anchors[key]) + shift
+            reservation.teaching_start_at = anchor
             teaching_end = reservation.end_at - timedelta(
                 minutes=_travel_minutes(_physical_policy(db), "after")
             )

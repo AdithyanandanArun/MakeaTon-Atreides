@@ -490,7 +490,10 @@ def _transfer_target(db, row, target_id, *, lock=False):
         raise HTTPException(409, "Shared session is incompatible.")
     if any(s.student_id == row.student_id for s in seats) or len(seats) >= reservation.capacity:
         raise HTTPException(409, "No compatible seat is available.")
-    start = utc(reservation.start_at)
+    if utc(row.end_at) - utc(row.start_at) != timedelta(minutes=reservation.turn_minutes):
+        raise HTTPException(409, "The destination must preserve the driving duration.")
+    start = utc(reservation.teaching_start_at or db.scalar(select(func.min(Booking.start_at)).where(
+        func.coalesce(Booking.session_id, Booking.id) == target_id)))
     occupied = {utc(s.start_at) for s in seats}
     turn = next((start + timedelta(minutes=i * (reservation.turn_minutes + reservation.turnaround_minutes)) for i in range(reservation.capacity) if start + timedelta(minutes=i * (reservation.turn_minutes + reservation.turnaround_minutes)) not in occupied), None)
     if turn is None:
@@ -508,7 +511,7 @@ def _transfer_target(db, row, target_id, *, lock=False):
     if preferences.mismatches(reservation.vehicle_id, reservation.instructor_id, preferred_time):
         raise HTTPException(409, "The shared session does not match the learner's preferences.")
     _check_physical_window(db, start, start + timedelta(minutes=reservation.capacity * reservation.turn_minutes + (reservation.capacity - 1) * reservation.turnaround_minutes), row.category)
-    if reservation.instructor_id is None or not eligible(db, reservation.instructor_id, row.category, start, utc(reservation.end_at)):
+    if reservation.instructor_id is None or not eligible(db, reservation.instructor_id, row.category, utc(reservation.start_at), utc(reservation.end_at)):
         raise HTTPException(409, "The instructor is unavailable.")
     if not db.scalar(select(Vehicle.id).where(Vehicle.id == reservation.vehicle_id, Vehicle.category == row.category, eligible_vehicle(utc(reservation.end_at)))):
         raise HTTPException(409, "The vehicle is unavailable.")
@@ -670,6 +673,7 @@ def approve(case_id: int, booking_id: int, data: Approval, db: DatabaseSession, 
     reservation = db.get(PhysicalReservation, rows[0].session_id or rows[0].id)
     if reservation:
         reservation.vehicle_id, reservation.instructor_id = data.vehicle_id, data.instructor_id
+        reservation.teaching_start_at = utc(reservation.teaching_start_at or first.start_at) + shift
         reservation.start_at, reservation.end_at = utc(reservation.start_at) + shift, utc(reservation.end_at) + shift
     original_instructors = {r.instructor_id for r in rows if r.instructor_id}
     for row in rows:

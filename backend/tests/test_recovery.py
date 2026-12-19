@@ -26,17 +26,23 @@ from app.modules.billing import models as billing_models  # noqa: F401
 def env():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
+    yield seed_recovery(engine)
+    engine.dispose()
+
+
+def seed_recovery(engine):
     sessions = sessionmaker(engine, expire_on_commit=False)
     with sessions.begin() as db:
         db.add_all([OperationsAccount(id=i, name=str(i), role=role, active=True) for i, role in [(1,"manager"),(2,"instructor"),(3,"instructor"),(4,"student"),(5,"student")]])
+        db.flush()
         db.add_all([Instructor(id=i, qualifications="A", categories=["four_wheeler"], weekdays=list(range(7)), opens="00:00", closes="23:59", leave=[], active=True) for i in (2,3)])
         db.add_all([Student(id=i, phone=str(i)) for i in (4,5)])
         db.add_all([Vehicle(id=i, plate=f"V{i}", category="four_wheeler", active=True) for i in (1,2,3)])
         start = (datetime.now(UTC) + timedelta(days=2)).replace(hour=4, minute=0, second=0, microsecond=0)
         db.add(PhysicalReservation(session_id=10, instructor_id=2, vehicle_id=1, start_at=start, end_at=start+timedelta(minutes=135), capacity=3, turn_minutes=45, turnaround_minutes=0, active=True))
+        db.flush()
         db.add_all([Booking(id=i, session_id=10, student_id=student, instructor_id=2, vehicle_id=1, category="four_wheeler", start_at=start+timedelta(minutes=(i-10)*45), end_at=start+timedelta(minutes=(i-9)*45), status="confirmed", kind="trial") for i,student in [(10,4),(11,5)]])
-    yield sessions, start
-    engine.dispose()
+    return sessions, start
 
 
 def test_breakdown_group_approval_and_stale_conflict(env):
