@@ -310,9 +310,19 @@ def test_worker_cadence_and_failure_isolation(monkeypatch, school):
         if runs["events"] == 1:
             raise RuntimeError("synthetic batch failure")
 
+    class Clock(datetime):
+        instant = datetime(2030, 1, 1, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz)
+
+    monkeypatch.setattr(worker, "datetime", Clock)
+
     def tick(seconds):
         assert seconds == 10
-        if runs["events"] == 91:
+        Clock.instant += timedelta(seconds=seconds)
+        if runs["dispatch"] >= 91:
             raise StopIteration
 
     monkeypatch.setattr(worker, "SessionLocal", school)
@@ -325,4 +335,4 @@ def test_worker_cadence_and_failure_isolation(monkeypatch, school):
     monkeypatch.setattr(worker, "sleep", tick)
     with pytest.raises(StopIteration):
         worker.run()
-    assert runs == {"events": 91, "dispatch": 91, "calls": 16, "reminders": 2}
+    assert runs == {"events": 92, "dispatch": 91, "calls": 16, "reminders": 2}

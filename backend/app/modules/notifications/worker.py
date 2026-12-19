@@ -3,9 +3,13 @@ import argparse
 import logging
 from datetime import UTC, datetime, time, timedelta
 from time import sleep
+from uuid import uuid4
+import importlib
+
+from sqlalchemy.exc import IntegrityError
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
@@ -16,9 +20,16 @@ from app.modules.licensing.models import Application, TestAttempt
 from app.modules.scheduling.models import Booking, SchedulingEvent, SchedulingSettings
 from app.modules.scheduling.special import SpecialSession
 
+from .jobs import Job
 from .models import Call, EventReceipt, Preference
 from .schemas import NotificationCreate
-from .service import dispatch_pending, stage_notification
+from .service import dispatch_pending as _dispatch_pending, stage_notification
+from app.integrations.notifications import NotificationAdapterRegistry
+
+
+def dispatch_pending(db):
+    # Never invoke configured outbound adapters from this worker.
+    return _dispatch_pending(db, registry=NotificationAdapterRegistry())
 
 
 def _emit(db, recipients, event, key, title, body, **payload):
@@ -129,27 +140,134 @@ def reminders(db: Session, now: datetime):
     stage_expiry_reminders(db, today)
 
 
+LEASE = timedelta(minutes=5)
+
+
+def enqueue(db: Session, kind: str, unique_key: str, now: datetime | None = None):
+    """Insert once even when producers race; caller owns the transaction."""
+    existing = db.scalar(select(Job).where(Job.unique_key == unique_key))
+    if existing:
+        if existing.kind != kind:
+            raise ValueError("Job key already belongs to a different kind")
+        return existing
+    now = now or datetime.now(UTC)
+    try:
+        with db.begin_nested():
+            job = Job(kind=kind, unique_key=unique_key, available_at=now,
+                      created_at=now, updated_at=now)
+            db.add(job)
+            db.flush()
+        return job
+    except IntegrityError:
+        existing = db.scalar(select(Job).where(Job.unique_key == unique_key))
+        if existing is None or existing.kind != kind:
+            raise
+        return existing
+
+
+def claim(db: Session, now: datetime):
+    """Commit the claim before doing work; expired leases can be reclaimed."""
+    query = (select(Job).where(or_(
+        (Job.status == "pending") & (Job.available_at <= now),
+        (Job.status == "running") & (Job.lease_until <= now),
+    )).order_by(Job.available_at, Job.created_at, Job.id)
+        .with_for_update(skip_locked=True).limit(1))
+    while job := db.scalar(query):
+        if job.attempts >= job.max_attempts:
+            job.status, job.lease_token, job.lease_until = "failed", None, None
+            job.last_error, job.updated_at = "Lease expired or retry limit reached.", now
+            db.flush()
+            continue
+        job.status = "running"
+        job.attempts += 1
+        job.lease_token = str(uuid4())
+        job.lease_until, job.updated_at = now + LEASE, now
+        return job.id, job.lease_token
+    return None
+
+
+def automation_batch(db: Session, now: datetime):
+    """Use the automation service's consent, retry and expiry rules."""
+    from app.modules.automation import service as auto
+    return auto.tick(db, now)
+
+
+def reconcile(db: Session, now: datetime):
+    try:
+        gateway = importlib.import_module("app.modules.billing.gateway")
+    except ModuleNotFoundError as exc:
+        if exc.name != "app.modules.billing.gateway":
+            raise
+        return
+    handler = getattr(gateway, "reconcile_due", None)
+    if handler is not None:
+        result = handler(db)
+        if isinstance(result, dict) and result.get("errors"):
+            raise RuntimeError("Payment reconciliation reported errors")
+
+
+def execute_claim(job_id: str, token: str):
+    """Fence the lease with a row lock until effects and success commit together."""
+    try:
+        with SessionLocal.begin() as db:
+            job = db.scalar(select(Job).where(Job.id == job_id).with_for_update())
+            if not job or job.status != "running" or job.lease_token != token:
+                return
+            now = datetime.now(UTC)
+            tasks = {"events": lambda: process_events(db),
+                     "dispatch": lambda: dispatch_pending(db),
+                     "calls": lambda: process_calls(db, now),
+                     "reminders": lambda: reminders(db, now)}
+            if job.kind in ("automation", "reconcile"):
+                # Automation commits per reservation; keep the job row locked separately.
+                with SessionLocal() as automation_db:
+                    if job.kind == "automation":
+                        automation_batch(automation_db, now)
+                    else:
+                        reconcile(automation_db, now)
+                        automation_db.commit()
+            else:
+                tasks[job.kind]()
+            job.status, job.lease_token, job.lease_until = "succeeded", None, None
+            job.last_error, job.updated_at = None, datetime.now(UTC)
+    except Exception as exc:
+        with SessionLocal.begin() as db:
+            job = db.scalar(select(Job).where(Job.id == job_id).with_for_update())
+            if job and job.status == "running" and job.lease_token == token:
+                now = datetime.now(UTC)
+                job.status = "failed" if job.attempts >= job.max_attempts else "pending"
+                job.available_at = now + timedelta(seconds=min(3600, 10 * 2 ** (job.attempts - 1)))
+                job.lease_token, job.lease_until = None, None
+                job.last_error = type(exc).__name__
+                job.updated_at = now
+        raise
+
+
 def run(once=False):
-    # Import every mapped FK target in this standalone process as in the ASGI process.
+    # Register mapped FK targets in the standalone process.
     from app.api import router  # noqa: F401
-    iteration = 0
+    periods = {"automation": 10, "events": 10, "dispatch": 10,
+               "calls": 60, "reminders": 900, "reconcile": 900}
     while True:
-        tasks = [process_events, dispatch_pending]
-        if iteration % 6 == 0:
-            tasks.append(lambda db: process_calls(db, datetime.now(UTC)))
-        if iteration % 90 == 0:
-            tasks.append(lambda db: reminders(db, datetime.now(UTC)))
-        for task in tasks:
+        # All worker replicas share the same durable key for a UTC time bucket.
+        now = datetime.now(UTC)
+        with SessionLocal.begin() as db:
+            for kind, seconds in periods.items():
+                enqueue(db, kind, f"{kind}:{int(now.timestamp()) // seconds}", now)
+        # Bound each pass so a backlog cannot starve scheduling indefinitely.
+        for _ in range(25):
+            with SessionLocal.begin() as db:
+                claimed = claim(db, datetime.now(UTC))
+            if not claimed:
+                break
             try:
-                with SessionLocal.begin() as db:
-                    task(db)
+                execute_claim(*claimed)
             except Exception:
                 if once:
                     raise
-                logging.getLogger(__name__).exception("Notification worker batch failed: %s", task.__name__)
+                logging.getLogger(__name__).exception("Notification job failed")
         if once:
             break
-        iteration += 1
         sleep(10)
 
 
