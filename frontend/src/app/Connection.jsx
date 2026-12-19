@@ -8,13 +8,14 @@ export function Connection() {
     const online = () => setState("reconnected");
     addEventListener("offline", offline);
     addEventListener("online", online);
+    const activated = () => setUpdate(null);
     if ("serviceWorker" in navigator && import.meta.env.PROD) {
+      navigator.serviceWorker.addEventListener("controllerchange", activated);
       navigator.serviceWorker
         .register("/sw.js")
         .then((reg) => {
           const check = () => {
-            if (reg.waiting && navigator.serviceWorker.controller)
-              setUpdate(reg.waiting);
+            setUpdate(navigator.serviceWorker.controller ? reg.waiting : null);
           };
           check();
           reg.addEventListener("updatefound", () =>
@@ -24,6 +25,7 @@ export function Connection() {
         .catch(() => setState("unavailable"));
     }
     return () => {
+      navigator.serviceWorker?.removeEventListener("controllerchange", activated);
       removeEventListener("offline", offline);
       removeEventListener("online", online);
     };
@@ -42,7 +44,7 @@ export function Connection() {
             : "An update is ready. Finish any edits before refreshing."}
           <button
             onClick={() => {
-              if (!update) return location.reload();
+              if (update?.state !== "installed") return location.reload();
               navigator.serviceWorker.addEventListener(
                 "controllerchange",
                 () => location.reload(),
