@@ -28,13 +28,14 @@ from app.modules.licensing.schemas import (
     CancelAppointment,
     Eligibility,
     ExistingLicence,
+    LicenceReviewInput,
     PrepareApplication,
     Result,
     Submission,
     VerifyLicence,
 )
 from app.modules.students.models import Category
-from app.modules.students.router import RegistrationStaff
+from app.modules.students.router import RegistrationStaff, StudentActor
 from app.modules.students.service import get_student
 
 RtoProvider = Annotated[RtoGateway, Depends(get_rto_gateway)]
@@ -141,6 +142,15 @@ def result(student_id: int, application_id: int, data: Result,
            db: DatabaseSession, actor: RegistrationStaff):
     application = service.get_application(db, student_id, application_id, lock=True)
     service.record_result(db, application, data, actor)
+    return service.read_application(db, application)
+
+
+@student_routes.post("/{application_id}/review", response_model=ApplicationView)
+def submit_review(student_id: int, application_id: int, data: LicenceReviewInput,
+                  db: DatabaseSession, actor: StudentActor):
+    student = get_student(db, student_id, actor)
+    application = service.get_application(db, student.id, application_id, lock=True)
+    service.submit_review(db, application, data, actor)
     return service.read_application(db, application)
 
 

@@ -1,6 +1,7 @@
 """Validate licence applications, test attempts and recorded licences."""
 
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -69,6 +70,27 @@ class CancelAppointment(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
+class LicenceReviewInput(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] | None = None
+
+
+class LicenceReviewView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    rating: int
+    feedback: str | None
+    submitted_at: datetime
+
+
+class NextCourseOffer(BaseModel):
+    course_id: int
+    name: str
+    category: Category
+    price: Decimal
+    reason: str
+
+
 class AttemptView(Appointment):
     @field_validator("starts_at", mode="before")
     @classmethod
@@ -105,6 +127,10 @@ class ApplicationView(BaseModel):
     attempts: list[AttemptView]
     licence: VerifyLicence | None
     pending_requirements: list[str]
+    review: LicenceReviewView | None = None
+    next_course_offer: NextCourseOffer | None = None
+    practice_prompt: str | None = None
+    retest_prompt: str | None = None
 
 
 class Eligibility(BaseModel):

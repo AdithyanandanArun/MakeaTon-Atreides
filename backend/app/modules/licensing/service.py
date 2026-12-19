@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.integrations import operations
 from app.integrations.rto.gateway import RtoGateway
 from app.modules.audit.service import record_change
-from app.modules.courses.models import CourseEnrolment
+from app.modules.courses.models import Course, CourseEnrolment, CourseVersion
 from app.modules.documents import service as documents
 from app.modules.documents.models import Document, DocumentKind
 from app.modules.identity.models import REGISTRATION_ROLES, Account, OperationsAccount
@@ -20,6 +20,7 @@ from app.modules.licensing.models import (
     Application,
     ApplicationEvidence,
     IssuedLicence,
+    LicenceReview,
     LicenceKind,
     TestAttempt,
 )
@@ -30,7 +31,10 @@ from app.modules.licensing.schemas import (
     CancelAppointment,
     Eligibility,
     ExistingLicence,
+    LicenceReviewInput,
+    LicenceReviewView,
     PrepareApplication,
+    NextCourseOffer,
     Result,
     VerifyLicence,
 )
@@ -225,15 +229,107 @@ def record_result(db: Session, application: Application, data: Result, actor: Ac
         student = db.get(Student, application.student_id)
         student.test_at = attempt.starts_at
         student.test_result = "pass" if data.outcome == "passed" else "fail"
-        notify_student(db, application.student_id, "test_appointment", "Driving test result",
-                       "You passed! Your licence is pending issuance. Please review your training with the school "
-                       "and ask about additional vehicle categories." if data.outcome == "passed" else
-                       "Your test was unsuccessful. Arrange extra practice with the school before rebooking.")
+    if data.outcome == "passed":
+        offer = next_course_offer(db, application, "passed")
+        follow_up = "Please share private feedback about your training with the school."
+        if offer:
+            follow_up += f" Your next step could be {offer.name} ({offer.category.replace('_', ' ')})."
+        if application.kind == LicenceKind.DRIVING:
+            message = "You passed! Your licence is pending issuance. " + follow_up
+        else:
+            message = "You passed your learner licence test. " + follow_up
+        notify_student(db, application.student_id, "test_appointment", "Test passed", message)
+    else:
+        practice, retest = failed_test_prompts(application.kind, reason)
+        notify_student(db, application.student_id, "test_appointment", "Test result", f"{practice} {retest}")
     attempt.outcome = data.outcome
     attempt.failure_reason = reason
     application.status = data.outcome
     record_change(db, actor.id, "licence.test_" + data.outcome, "licence_application", application.id)
     db.commit()
+
+
+def failed_test_prompts(kind: str, reason: str | None) -> tuple[str, str]:
+    if kind == LicenceKind.DRIVING:
+        focus = f" Focus on: {reason}" if reason else ""
+        practice = "Arrange focused driving practice with an instructor before rebooking." + focus
+    else:
+        practice = "Review the learner-test topics you missed before booking another attempt."
+    retest = "When ready, record a retest appointment after this attempt; licence, readiness and reservation checks still apply."
+    return practice, retest
+
+
+def next_course_offer(db: Session, application: Application, state: str) -> NextCourseOffer | None:
+    """Choose a catalogue course that follows the learner's current licence stage."""
+    if state not in {"passed", "issued"}:
+        return None
+
+    if application.kind == LicenceKind.LEARNER:
+        registration = db.scalar(select(Registration).filter_by(
+            student_id=application.student_id, category=application.category, status="approved",
+        ))
+        course = db.get(Course, registration.course_id) if registration and registration.course_id else None
+        if course and course.active:
+            return NextCourseOffer(
+                course_id=course.id, name=course.name, category=application.category,
+                price=course.price, reason="Continue your assigned driving course after your learner test; a valid learner licence is required for practical training.",
+            )
+        return None
+
+    other_registrations = db.scalars(select(Registration).where(
+        Registration.student_id == application.student_id,
+        Registration.status == "approved",
+        Registration.category != application.category,
+    ).order_by(Registration.category, Registration.id))
+    for registration in other_registrations:
+        if valid_licence(db, application.student_id, registration.category,
+                         LicenceKind.DRIVING, datetime.now(SCHOOL).date()):
+            continue
+        course = db.get(Course, registration.course_id) if registration.course_id else None
+        if course and course.active:
+            return NextCourseOffer(
+                course_id=course.id, name=course.name, category=registration.category,
+                price=course.price, reason="Explore training for your other approved vehicle category.",
+            )
+
+    if state == "issued" and valid_licence(
+        db, application.student_id, application.category, LicenceKind.DRIVING,
+        datetime.now(SCHOOL).date(),
+    ):
+        courses = db.scalars(select(Course).where(
+            Course.active.is_(True), Course.additional.is_(True),
+            Course.category.in_((application.category, "combined")),
+        ).order_by(Course.name, Course.id))
+        for course in courses:
+            version = db.scalar(select(CourseVersion).where(
+                CourseVersion.course_id == course.id,
+            ).order_by(CourseVersion.version.desc()).limit(1))
+            if (version and application.category in version.vehicle_categories
+                    and "valid_driving_licence" in version.prerequisites):
+                return NextCourseOffer(
+                    course_id=course.id, name=course.name, category=application.category,
+                    price=course.price, reason="Your issued licence makes this refresher course a relevant next step.",
+                )
+    return None
+
+
+def submit_review(db: Session, application: Application, data: LicenceReviewInput, actor: Account) -> LicenceReview:
+    attempt = latest_attempt(db, application)
+    if application.status not in {"passed", "issued"} or not attempt or attempt.outcome != "passed":
+        raise HTTPException(409, "A passed test is required before submitting feedback.")
+    existing = db.get(LicenceReview, application.id, with_for_update=True)
+    if existing:
+        if existing.rating == data.rating and existing.feedback == data.feedback:
+            return existing
+        raise HTTPException(409, "Feedback has already been submitted for this application.")
+    review = LicenceReview(
+        application_id=application.id, rating=data.rating, feedback=data.feedback,
+        submitted_by=actor.id,
+    )
+    db.add(review)
+    record_change(db, actor.id, "licence.review_submitted", "licence_application", application.id)
+    db.commit()
+    return review
 
 
 def issue(db: Session, application: Application, data: VerifyLicence, actor: Account) -> None:
@@ -410,6 +506,11 @@ def read_application(db: Session, application: Application) -> ApplicationView:
         db, application.student_id, application.category, application.kind, datetime.now(SCHOOL).date()
     ):
         state = "expired"
+    last = attempts[-1] if attempts else None
+    practice_prompt, retest_prompt = (None, None)
+    if state == "failed" and last and last.outcome == "failed":
+        practice_prompt, retest_prompt = failed_test_prompts(application.kind, last.failure_reason)
+    review = db.get(LicenceReview, application.id)
     return ApplicationView(
         id=application.id, student_id=application.student_id, category=application.category, kind=application.kind,
         responsible_id=application.responsible_id,
@@ -419,4 +520,7 @@ def read_application(db: Session, application: Application) -> ApplicationView:
         created_at=application.created_at, attempts=[AttemptView.model_validate(row) for row in attempts],
         licence=VerifyLicence.model_validate(licence, from_attributes=True) if licence else None,
         pending_requirements=NEXT_REQUIREMENTS[state],
+        review=LicenceReviewView.model_validate(review) if review else None,
+        next_course_offer=next_course_offer(db, application, state),
+        practice_prompt=practice_prompt, retest_prompt=retest_prompt,
     )
