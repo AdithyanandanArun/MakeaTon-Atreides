@@ -137,8 +137,20 @@ class SandboxAdapter:
         return []
 
 
+@router.get("/mode")
+def checkout_mode(user: OperationsUser):
+    if user.role not in {"student", "staff", "manager", "owner"}:
+        raise HTTPException(403, "Checkout is not available for this role.")
+    try:
+        return {"mode": get_adapter().name}
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        return {"mode": "manual"}
+
+
 def get_adapter(name=None):
-    selected = name or os.getenv("CHECKOUT_PROVIDER", "razorpay")
+    selected = name or os.getenv("CHECKOUT_PROVIDER", "manual")
     if selected == "sandbox":
         return SandboxAdapter()
     if selected == "razorpay":

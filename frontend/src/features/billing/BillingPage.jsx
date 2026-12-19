@@ -1,3 +1,4 @@
+import { operationId } from "../../api/operationId";
 import { period, reportQuery } from "../../app/businessDates";
 import { baseUrl } from "../../api/client";
 import { useRef, useCallback, useEffect, useState } from "react";
@@ -13,13 +14,6 @@ const money = (amount) =>
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(Number(amount || 0));
-
-function makeKey() {
-  return (
-    globalThis.crypto?.randomUUID?.() ||
-    `billing-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  );
-}
 
 export default function BillingPage({ user, request }) {
   const isStaff = ["manager", "staff"].includes(user?.role);
@@ -42,7 +36,7 @@ export default function BillingPage({ user, request }) {
   const retries = useRef(new Map());
   function retryKey(kind, form) {
     const key = kind + JSON.stringify(form);
-    if (!retries.current.has(key)) retries.current.set(key, makeKey());
+    if (!retries.current.has(key)) retries.current.set(key, operationId());
     return retries.current.get(key);
   }
   const [invoiceForm, setInvoiceForm] = useState({

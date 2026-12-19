@@ -1,3 +1,4 @@
+import { operationId } from "../api/operationId";
 import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "../api/client";
 
@@ -137,7 +138,7 @@ export function Action({
       if (unique) {
         const signature = JSON.stringify([target, body]);
         if (last.current.signature !== signature)
-          last.current = { signature, key: crypto.randomUUID() };
+          last.current = { signature, key: operationId() };
         body.idempotency_key = last.current.key;
       }
       const result = await api(target, {

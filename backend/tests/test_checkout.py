@@ -197,3 +197,15 @@ def test_checkout_registered_once():
         warnings.filterwarnings("error", message="Duplicate Operation ID.*")
         schema = get_openapi(title="FirstGear", version="test", routes=app.routes)
     assert "post" in schema["paths"]["/api/v1/billing/checkout/webhooks/razorpay"]
+
+
+def test_checkout_mode_defaults_to_manual_and_checks_role(setup, monkeypatch):
+    from app.modules.billing.gateway import checkout_mode
+
+    _, student, _ = setup
+    assert checkout_mode(student) == {"mode": "sandbox"}
+    monkeypatch.delenv("CHECKOUT_PROVIDER", raising=False)
+    assert checkout_mode(student) == {"mode": "manual"}
+    with pytest.raises(HTTPException) as denied:
+        checkout_mode(SimpleNamespace(role="instructor"))
+    assert denied.value.status_code == 403

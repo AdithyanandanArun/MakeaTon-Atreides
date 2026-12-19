@@ -1,10 +1,11 @@
+import { operationId } from "../../api/operationId";
 import { reportQuery } from "../../app/businessDates";
 import { useCallback, useEffect, useState } from "react";
 
 const BASE = "/reports/payroll/staff";
 const money = (amount) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(amount || 0));
 const fmt = (value) => (value ? new Date(value).toLocaleString() : "—");
-const key = () => `payout-${crypto.randomUUID()}`;
+const key = () => `payout-${operationId()}`;
 
 /** Manager payroll: approve hours, set rate periods, pay staff once. Instructor hours need approval too. */
 export default function PayrollPanel({ request, range }) {
