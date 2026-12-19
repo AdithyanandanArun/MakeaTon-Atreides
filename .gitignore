@@ -1,0 +1,19 @@
+# Keep local configuration, dependencies, and generated output out of version control.
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Keep sensitive documents and test/build artifacts private.
+private_uploads/
+.coverage
+htmlcov/
+*.log

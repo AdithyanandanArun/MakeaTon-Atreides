@@ -1,0 +1,12 @@
+# Exclude developer state, secrets and generated artifacts from build contexts.
+.git
+**/.env
+**/.env.*
+**/.venv
+**/node_modules
+**/__pycache__
+**/private_uploads
+
+**/dist
+**/.pytest_cache
+**/.ruff_cache
