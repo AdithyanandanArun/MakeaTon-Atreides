@@ -140,3 +140,17 @@ def get_instructor_student_handover(
     return service.build_instructor_student_handover(
         db, student_id, actor, vehicle_category=vehicle_category
     )
+
+
+@router.get("/students/{student_id}/timeline")
+def get_student_timeline(
+    student_id: str,
+    db: DatabaseSession,
+    actor: CurrentUser,
+    vehicle_category: PracticalVehicleCategory | None = Query(default=None),
+):
+    """Return seven milestones and the next confirmed appointment."""
+    from app.modules.dashboard.timeline import build_timeline
+
+    assert_student_self_or_staff(actor, student_id)
+    return build_timeline(db, student_id, vehicle_category.value if vehicle_category else None)
