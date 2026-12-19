@@ -73,13 +73,17 @@ def prepare(student_id: int, data: PrepareApplication, db: DatabaseSession, acto
 
 @student_routes.get("/paperwork", response_model=PaperworkPreview)
 def paperwork_preview(student_id: int, kind: LicenceKind, db: DatabaseSession,
-                     actor: RegistrationStaff, response: Response):
+                     actor: RegistrationStaff, response: Response, category: Category | None = None):
     student = get_student(db, student_id, actor)
     account = db.get(OperationsAccount, student.id)
     verified = documents.verified_documents(db, student.id)
     required = list(documents.APPLICATION_PROOFS)
     if kind == LicenceKind.DRIVING:
+        if category is None:
+            raise HTTPException(422, "Select a category for driving licence paperwork.")
         required.append(DocumentKind.LEARNER_LICENCE)
+        if not service.valid_licence(db, student.id, category, LicenceKind.LEARNER, datetime.now(SCHOOL).date()):
+            verified.pop(DocumentKind.LEARNER_LICENCE, None)
     response.headers["Cache-Control"] = "private, no-store"
     return PaperworkPreview(
         display_name=account.name, email=account.email or "", phone=student.phone,

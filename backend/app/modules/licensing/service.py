@@ -286,7 +286,7 @@ def current_application(db: Session, student_id: int, category: str, kind: str):
     ).where(Application.status != "expired").with_for_update())
     if current and current.status == "issued":
         licence = db.get(IssuedLicence, current.id)
-        if licence and licence.valid_until < datetime.now(SCHOOL).date():
+        if licence and not valid_licence(db, student_id, category, kind, datetime.now(SCHOOL).date()):
             current.status = "expired"
             db.flush()
             return None
@@ -304,6 +304,9 @@ def valid_licence(db: Session, student_id: int, category: str, kind: str, day: d
         Document.student_id == student_id, Document.kind == doc_kind, Document.status == "verified",
         (Document.expires_on.is_(None) | (Document.expires_on >= day)),
     ))
+    current = documents.current_documents(db, student_id).get(doc_kind)
+    if licence and (not current or current.id != licence.document_id):
+        return None
     if licence and kind == LicenceKind.LEARNER and day > learner_expiry(licence.valid_from):
         return None
     return licence
@@ -331,7 +334,8 @@ def record_existing(db: Session, student: Student, data: ExistingLicence, actor:
         raise HTTPException(409, "An active application already exists for this category.")
     doc = db.get(Document, data.document_id, with_for_update=True)
     kind = DocumentKind.LEARNER_LICENCE if data.kind == LicenceKind.LEARNER else DocumentKind.DRIVING_LICENCE
-    if (not doc or doc.student_id != student.id or doc.kind != kind or doc.status != "verified"
+    current = documents.verified_documents(db, student.id).get(kind)
+    if (not doc or not current or current.id != doc.id or doc.student_id != student.id or doc.kind != kind or doc.status != "verified"
             or (doc.expires_on and doc.expires_on < data.valid_until)):
         raise HTTPException(409, "Select a verified licence document belonging to this student.")
     application = Application(student_id=student.id, kind=data.kind, category=data.category,
@@ -402,7 +406,9 @@ def read_application(db: Session, application: Application) -> ApplicationView:
                           .order_by(TestAttempt.number)).all()
     licence = db.get(IssuedLicence, application.id)
     state = application.status
-    if licence and licence.valid_until < datetime.now(SCHOOL).date():
+    if licence and state == "issued" and not valid_licence(
+        db, application.student_id, application.category, application.kind, datetime.now(SCHOOL).date()
+    ):
         state = "expired"
     return ApplicationView(
         id=application.id, student_id=application.student_id, category=application.category, kind=application.kind,

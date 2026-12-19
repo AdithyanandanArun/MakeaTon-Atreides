@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.db.base import Base
 from app.modules.documents.models import Document
+from app.modules.fleet import models as fleet_models  # Register referenced tables for SQLite.
+from app.modules.routes import models as route_models  # Register booking foreign keys.
 from app.modules.identity.models import Account, OperationsAccount, Role
 from app.modules.instructors.service import SCHOOL
 from app.modules.licensing import service
@@ -42,7 +44,9 @@ def school():
 
 
 def licence(db, actor, kind="learner", category="four_wheeler"):
-    doc = Document(student_id=1, uploader_id=actor.id, kind=f"{kind}_licence", status="verified",
+    previous = db.scalars(select(Document).where(Document.student_id == 1, Document.kind == f"{kind}_licence").order_by(Document.created_at.desc())).first()
+    created = (previous.created_at + timedelta(seconds=1)) if previous else datetime.now(UTC)
+    doc = Document(student_id=1, uploader_id=actor.id, kind=f"{kind}_licence", status="verified", created_at=created,
                    filename="proof.pdf", media_type="application/pdf", content=b"%PDF-1.4")
     db.add(doc)
     db.commit()
@@ -132,3 +136,47 @@ def test_practical_requirement_uses_enrolled_category_and_purchase_snapshot(scho
                            credits_total={"four_wheeler:practical": 6}, credits_remaining={}, status="active"))
     db.commit()
     assert service.practical_requirement(db, registration) == 6
+
+
+def test_revoked_or_replaced_licence_releases_application(school):
+    db, actor, student = school
+    data = licence(db, actor)
+    first = service.record_existing(db, student, data, actor)
+    doc = db.get(Document, data.document_id)
+    doc.status = "rejected"
+    db.commit()
+    assert not service.practical_eligibility(db, student.id, data.category).eligible
+    assert service.read_application(db, first).status == "expired"
+    replacement = licence(db, actor)
+    db.get(Document, replacement.document_id).created_at = datetime.now(UTC) + timedelta(seconds=1)
+    db.commit()
+    second = service.record_existing(db, student, replacement, actor)
+    assert first.status == "expired" and second.id != first.id
+
+
+def test_existing_rejects_superseded_proof_and_preview_checks_category(school):
+    from fastapi import Response
+    from app.modules.licensing.router import paperwork_preview
+
+    db, actor, student = school
+    data = licence(db, actor)
+    old = db.get(Document, data.document_id)
+    newer = Document(student_id=student.id, uploader_id=actor.id, kind=old.kind, status="pending",
+                     filename="new.pdf", media_type="application/pdf", content=b"new",
+                     created_at=datetime.now(UTC) + timedelta(seconds=1))
+    db.add(newer)
+    db.commit()
+    with pytest.raises(HTTPException, match="verified licence document"):
+        service.record_existing(db, student, data, actor)
+    newer.status = "verified"
+    db.commit()
+    data = data.model_copy(update={"document_id": newer.id})
+    service.record_existing(db, student, data, actor)
+    assert "learner_licence" not in paperwork_preview(student.id, "driving", db, actor, Response(),
+                                                       "four_wheeler").missing_documents
+    assert "learner_licence" in paperwork_preview(student.id, "driving", db, actor, Response(),
+                                                   "two_wheeler").missing_documents
+    newer.expires_on = datetime.now(SCHOOL).date() - timedelta(days=1)
+    db.commit()
+    assert "learner_licence" in paperwork_preview(student.id, "driving", db, actor, Response(),
+                                                   "four_wheeler").missing_documents
