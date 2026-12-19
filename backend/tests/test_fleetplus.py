@@ -44,6 +44,7 @@ def test_scores_use_equal_weights_targets_and_flag_insufficient_data(fleet_clien
     assert empty["status"] == "insufficient_data" and empty["score"] is None
     assert len(empty["insufficient"]) == 4
     assert empty["distance_km"] is None
+    assert empty["cost_per_session"] is None and empty["rating"] is None
 
     day = lambda n: (NOW - timedelta(days=n)).isoformat()  # noqa: E731
     for n, odo, litres in ((30, 1000, "10"), (20, 1200, "10"), (10, 1400, "10")):
@@ -70,6 +71,22 @@ def test_scores_use_equal_weights_targets_and_flag_insufficient_data(fleet_clien
     assert parts["breakdown_frequency"]["score"] == 100.0
     # cost 8.5/km vs target 8 scores 94; the other three parts are 100, equally weighted.
     assert score["status"] == "scored" and score["score"] == 98.5
+
+    assert score["rating"] == 4.9
+    assert score["running_cost"] == 3400 and score["cost_per_session"] is None
+    first = booking(sessions, car)
+    shared = booking(sessions, car)
+    with sessions() as db:
+        db.get(Booking, shared).session_id = first
+        db.get(Booking, shared).student_id = 12
+        db.commit()
+    booking(sessions, car, status="cancelled")
+    booking(sessions, car, start=NOW - timedelta(days=100))
+    def current():
+        return client.get(f"{FLEET}/scores", params={"vehicle_id": car}).json()[0]
+    assert current()["cost_per_session"] == 3400
+    booking(sessions, car, start=NOW - timedelta(days=3))
+    assert current()["session_count"] == 2 and current()["cost_per_session"] == 1700
 
     # Configurable targets: only managers; a tight cost target lowers just that part.
     body = {"category": "four_wheeler", "fuel_km_per_litre": "40", "service_adherence_pct": "100",

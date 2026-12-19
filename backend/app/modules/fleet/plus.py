@@ -254,6 +254,13 @@ def vehicle_score(db, vehicle: Vehicle, start_at: datetime, end_at: datetime) ->
     km = km if km and km > 0 and not missing else None
     why_km = "Needs driver-log odometer readings for every trip in the period."
     spend = sum((e.amount for _, e in in_period), Decimal(0))
+    # Multiple learner bookings can represent a single physical teaching session.
+    sessions = db.scalar(select(func.count(func.distinct(func.coalesce(Booking.session_id, Booking.id)))).where(
+        Booking.vehicle_id == vehicle.id, Booking.status == "completed",
+        Booking.kind.in_(("trial", "practical", "test")),
+        Booking.end_at >= start_at, Booking.end_at < end_at,
+    ))
+    average = (spend / sessions).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if sessions and in_period else None
     per_km = Decimal(spend) / km if km else None
     cost = _part(per_km, t["max_cost_per_km"], per_km is not None and (
         100 if per_km == 0 else t["max_cost_per_km"] / per_km * 100), "INR/km", why_km)
@@ -272,7 +279,9 @@ def vehicle_score(db, vehicle: Vehicle, start_at: datetime, end_at: datetime) ->
         "vehicle_id": vehicle.id, "plate": vehicle.plate, "category": vehicle.category,
         "start_at": start_at, "end_at": end_at, "weights": "equal (25% each)",
         "status": "insufficient_data" if missing_parts else "scored",
-        "distance_km": km,
+        "distance_km": km, "session_count": sessions,
+        "running_cost": spend if in_period else None, "cost_per_session": average,
+        "rating": round(overall / 20, 1) if overall is not None else None,
         "score": overall, "insufficient": missing_parts, "components": parts,
     }
 
