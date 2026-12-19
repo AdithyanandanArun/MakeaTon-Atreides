@@ -11,3 +11,9 @@ __pycache__/
 node_modules/
 dist/
 *.tsbuildinfo
+
+# Keep sensitive documents and test/build artifacts private.
+private_uploads/
+.coverage
+htmlcov/
+*.log
