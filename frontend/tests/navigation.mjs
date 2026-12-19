@@ -15,7 +15,15 @@ try {
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/operations?page=dashboard");
-    await page.locator(".operation-tabs a[href*='reports']").click();
+    if (width < 640) {
+      const picker = page.getByLabel("Switch operations page");
+      await picker.selectOption("fleet");
+      await page.locator(".fleet-filters").waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await picker.selectOption("reports");
+    } else {
+      await page.locator(".operation-tabs a[href*='reports']").click();
+    }
     await page.waitForLoadState("networkidle");
     await page.getByRole("button", { name: "This week" }).click();
     await page.waitForLoadState("networkidle");

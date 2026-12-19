@@ -61,7 +61,7 @@ export default function Operations() {
   const { user: account } = useAuth();
   const role = { admin: "manager", technical_staff: "staff" }[account.role] || account.role;
   const user = { role, id: Number(account.userId), name: account.fullName };
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const requested = params.get("page");
   const page = roles[role].includes(requested) ? requested : roles[role][0];
   const pendingBookings = useRef(new Map());
@@ -92,6 +92,10 @@ export default function Operations() {
   return (
     <section>
       <h1>{page === "dashboard" ? "School overview" : label(page)}</h1>
+      <select className="operation-picker" aria-label="Switch operations page" value={page}
+        onChange={event => setParams({ page: event.target.value })}>
+        {roles[user.role].map(k => <option key={k} value={k}>{label(k)}</option>)}
+      </select>
       <nav className="operation-tabs" aria-label="Operations">
         {roles[user.role].map(k => (
           <Link key={k} aria-current={page === k ? "page" : undefined} to={"?page=" + k}>
