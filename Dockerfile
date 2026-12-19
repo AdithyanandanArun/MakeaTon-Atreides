@@ -9,7 +9,7 @@ FROM python:3.12-slim
 WORKDIR /app/backend
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY backend/ ./
+COPY --chown=10001:0 backend/ ./
 COPY --from=frontend /frontend/dist /app/web
 COPY deploy/start.sh /app/start.sh
 ENV FRONTEND_DIST=/app/web PYTHONUNBUFFERED=1
