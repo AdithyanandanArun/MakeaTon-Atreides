@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.integrations.document_storage import validate_image
+from app.modules.audit.service import record_change
 from app.modules.families.service import active_link
 from app.modules.identity.models import REGISTRATION_ROLES, Account, Role
 from app.modules.students.models import EnrolmentSignature, Student
@@ -100,7 +101,7 @@ def _relation_for(db: Session, actor: Account, student: Student, requested: str 
 
 
 def sign(db: Session, actor: Account, student: Student, data: SignatureInput) -> EnrolmentSignature:
-    if data.form_version not in FORMS:
+    if data.form_version != CURRENT_VERSION:
         raise HTTPException(422, "Use the current enrolment form.")
     relation = _relation_for(db, actor, student, data.signer_relation)
     form = form_view(data.form_version)
@@ -112,6 +113,7 @@ def sign(db: Session, actor: Account, student: Student, data: SignatureInput) ->
     )
     db.add(record)
     db.flush()
+    record_change(db, actor.id, "enrolment_signature.created", "enrolment_signature", record.id)
     return record
 
 

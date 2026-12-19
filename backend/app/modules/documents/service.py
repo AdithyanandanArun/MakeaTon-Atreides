@@ -33,6 +33,11 @@ def current_documents(db: Session, student_id: int) -> dict[str, Document]:
     return {row.kind: row for row in rows}
 
 
+def document_history(db: Session, student_id: int) -> list[Document]:
+    return list(db.scalars(select(Document).where(Document.student_id == student_id)
+                           .order_by(Document.kind, Document.created_at.desc(), Document.id.desc())))
+
+
 def effective_status(document: Document) -> str:
     if (document.status == "verified" and document.expires_on
             and document.expires_on < datetime.now(SCHOOL).date()):
@@ -61,7 +66,8 @@ def upload(db: Session, student: Student, actor: Account, kind: DocumentKind,
     lock_student(db, student.id)
     document = Document(
         student_id=student.id, uploader_id=actor.id, kind=kind, filename=filename,
-        media_type=media_type, content=content, created_at=func.clock_timestamp(),
+        media_type=media_type, content=content, created_at=(func.clock_timestamp() if db.bind.dialect.name == "postgresql"
+                    else datetime.now(SCHOOL)),
     )
     db.add(document)
     db.flush()

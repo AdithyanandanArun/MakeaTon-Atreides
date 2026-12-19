@@ -20,7 +20,8 @@ class DocumentKind(StrEnum):
 
 class Document(Base):
     __tablename__ = "student_documents"
-    __table_args__ = (Index("ix_student_documents_student_kind_created", "student_id", "kind", "created_at"),)
+    __table_args__ = (Index("ix_student_documents_student_kind_created", "student_id", "kind", "created_at"),
+                      Index("ix_student_documents_history", "student_id", "kind", "created_at", "id"))
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id"))

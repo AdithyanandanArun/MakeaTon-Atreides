@@ -25,10 +25,18 @@ def checklist(student_id: int, db: DatabaseSession, actor: CurrentUser, response
     response.headers["Cache-Control"] = "private, no-store"
     return DocumentChecklist(
         required=list(service.APPLICATION_PROOFS),
-        missing=[kind for kind in service.APPLICATION_PROOFS
-                 if kind not in docs or service.effective_status(docs[kind]) != "verified"],
+        missing=[kind for kind in DocumentKind
+                 if (kind in service.APPLICATION_PROOFS and kind not in docs)
+                 or (kind in docs and service.effective_status(docs[kind]) != "verified")],
         documents=[service.view(doc) for doc in docs.values()],
     )
+
+
+@router.get("/history", response_model=list[DocumentView])
+def document_history(student_id: int, db: DatabaseSession, actor: CurrentUser, response: Response):
+    get_student(db, student_id, actor)
+    response.headers["Cache-Control"] = "private, no-store"
+    return [service.view(doc) for doc in service.document_history(db, student_id)]
 
 
 @router.post("", response_model=DocumentView, status_code=201)
