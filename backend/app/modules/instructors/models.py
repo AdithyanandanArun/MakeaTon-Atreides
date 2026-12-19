@@ -66,3 +66,25 @@ class InstructorAvailabilityBlock(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class InstructorMatchingProfile(Base):
+    __tablename__ = "instructor_matching_profiles"
+    instructor_id: Mapped[int] = mapped_column(ForeignKey("instructors.id", ondelete="CASCADE"), primary_key=True)
+    woman: Mapped[bool] = mapped_column(default=False, nullable=False)
+
+
+class VehicleTransmission(Base):
+    __tablename__ = "matching_vehicle_transmissions"
+    __table_args__ = (CheckConstraint("transmission IN ('manual', 'automatic')", name="valid_transmission"),)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), primary_key=True)
+    transmission: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+class StudentMatchingPreference(Base):
+    __tablename__ = "student_matching_preferences"
+    __table_args__ = (CheckConstraint("transmission IS NULL OR transmission IN ('manual', 'automatic')", name="valid_transmission"),)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"), primary_key=True)
+    transmission: Mapped[str | None] = mapped_column(String(16))
+    woman_instructor: Mapped[bool] = mapped_column(default=False, nullable=False)
+    windows: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)

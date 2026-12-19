@@ -261,3 +261,103 @@ def allocate(
     record = db.merge(Allocation(student_id=student_id, instructor_id=instructor_id))
     db.commit()
     return record
+
+
+# Matching metadata belongs to this router; fleet remains the source of vehicle identity.
+from typing import Literal
+from app.modules.fleet.models import Vehicle
+from .matching import rank_suggestions
+from .models import InstructorMatchingProfile, StudentMatchingPreference, VehicleTransmission
+
+
+class MatchingWindow(BaseModel):
+    weekday: int = Field(ge=0, le=6)
+    opens: Clock
+    closes: Clock
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.opens >= self.closes:
+            raise ValueError("Window close time must be after open time")
+        return self
+
+
+class MatchingPreference(BaseModel):
+    transmission: Literal["manual", "automatic"] | None = None
+    woman_instructor: bool = False
+    windows: list[MatchingWindow] = Field(default_factory=list, max_length=100)
+
+
+class MatchingProfile(BaseModel):
+    woman: bool
+
+
+class TransmissionInput(BaseModel):
+    transmission: Literal["manual", "automatic"]
+
+
+class MatchingQuery(BaseModel):
+    student_id: int
+    category: Category
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+    vehicle_ids: list[int] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.end_at <= self.start_at:
+            raise ValueError("end_at must be after start_at")
+        return self
+
+
+def _student_access(user, student_id):
+    if user.role not in ("manager", "staff") and not (user.role == "student" and user.id == student_id):
+        raise HTTPException(403, "You may only access your own matching preferences.")
+
+
+@router.get("/matching/preferences/{student_id}")
+def get_matching_preference(student_id: int, db: DatabaseSession, user: OperationsUser):
+    _student_access(user, student_id)
+    if not db.get(Student, student_id):
+        raise HTTPException(404, "Student not found.")
+    row = db.get(StudentMatchingPreference, student_id)
+    return {"student_id": student_id, "transmission": row.transmission if row else None,
+            "woman_instructor": row.woman_instructor if row else False, "windows": row.windows if row else []}
+
+
+@router.put("/matching/preferences/{student_id}")
+def put_matching_preference(student_id: int, data: MatchingPreference, db: DatabaseSession, user: OperationsUser):
+    _student_access(user, student_id)
+    if not db.get(Student, student_id):
+        raise HTTPException(404, "Student not found.")
+    db.merge(StudentMatchingPreference(student_id=student_id, **data.model_dump()))
+    db.commit()
+    return get_matching_preference(student_id, db, user)
+
+
+@router.put("/matching/instructors/{instructor_id}")
+def put_matching_profile(instructor_id: int, data: MatchingProfile, db: DatabaseSession, user: OperationsUser):
+    staff(user)
+    if not db.get(Instructor, instructor_id):
+        raise HTTPException(404, "Instructor not found.")
+    db.merge(InstructorMatchingProfile(instructor_id=instructor_id, woman=data.woman))
+    db.commit()
+    return {"instructor_id": instructor_id, "woman": data.woman}
+
+
+@router.put("/matching/vehicles/{vehicle_id}")
+def put_vehicle_transmission(vehicle_id: int, data: TransmissionInput, db: DatabaseSession, user: OperationsUser):
+    staff(user)
+    if not db.get(Vehicle, vehicle_id):
+        raise HTTPException(404, "Vehicle not found.")
+    db.merge(VehicleTransmission(vehicle_id=vehicle_id, transmission=data.transmission))
+    db.commit()
+    return {"vehicle_id": vehicle_id, "transmission": data.transmission}
+
+
+@router.post("/matching/suggestions")
+def matching_suggestions(data: MatchingQuery, db: DatabaseSession, user: OperationsUser):
+    _student_access(user, data.student_id)
+    if not db.get(Student, data.student_id):
+        raise HTTPException(404, "Student not found.")
+    return rank_suggestions(db, data.student_id, data.category, data.start_at, data.end_at, data.vehicle_ids)
