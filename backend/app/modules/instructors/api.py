@@ -285,6 +285,7 @@ class MatchingWindow(BaseModel):
 class MatchingPreference(BaseModel):
     transmission: Literal["manual", "automatic"] | None = None
     woman_instructor: bool = False
+    male_instructor: bool = False
     windows: list[MatchingWindow] = Field(default_factory=list, max_length=100)
 
 
@@ -322,6 +323,7 @@ def get_matching_preference(student_id: int, db: DatabaseSession, user: Operatio
         raise HTTPException(404, "Student not found.")
     row = db.get(StudentMatchingPreference, student_id)
     return {"student_id": student_id, "transmission": row.transmission if row else None,
+            "male_instructor": row.male_instructor if row else False,
             "woman_instructor": row.woman_instructor if row else False, "windows": row.windows if row else []}
 
 
@@ -330,6 +332,10 @@ def put_matching_preference(student_id: int, data: MatchingPreference, db: Datab
     _student_access(user, student_id)
     if not db.get(Student, student_id):
         raise HTTPException(404, "Student not found.")
+    if data.male_instructor and data.woman_instructor:
+        raise HTTPException(422, "Select one instructor preference.")
+    profile = db.get(Account, student_id, with_for_update=True)
+    profile.preferred_windows = [{"weekdays": [w.weekday], "start": w.opens, "end": w.closes} for w in data.windows]
     db.merge(StudentMatchingPreference(student_id=student_id, **data.model_dump()))
     db.commit()
     return get_matching_preference(student_id, db, user)

@@ -16,6 +16,7 @@ from app.modules.identity import invitations
 from app.modules.identity.models import Account, OperationsAccount, Role
 from app.modules.identity.schemas import InvitationIssued
 from app.modules.students import admission, service, signatures
+from app.modules.students.setup import router as setup_router
 from app.modules.students.models import Category, Student
 from app.modules.students.schemas import (
     ActivationInvitationInput,
@@ -32,6 +33,7 @@ from app.modules.students.schemas import (
 )
 
 router = APIRouter(prefix="/students", tags=["students"])
+router.include_router(setup_router)
 StudentActor = Annotated[Account, Depends(require_roles(Role.STUDENT))]
 RegistrationStaff = Annotated[Account, Depends(require_roles(*service.REGISTRATION_STAFF))]
 Paged = Annotated[Pagination, Depends()]
@@ -112,6 +114,12 @@ def list_students(db: DatabaseSession, actor: RegistrationStaff, page: Paged,
     students = db.scalars(query.order_by(Student.id.desc()).offset(page.offset).limit(page.page_size))
     return Page[StudentRecord](items=[service.read_record(db, row) for row in students],
                                page=page.page, page_size=page.page_size, total=total or 0)
+
+
+@router.get("/{student_id}/setup")
+def registration_setup(student_id: int, db: DatabaseSession, actor: RegistrationStaff):
+    student = service.get_student(db, student_id, actor)
+    return student.setup or {}
 
 
 @router.get("/{student_id}", response_model=StudentRecord)

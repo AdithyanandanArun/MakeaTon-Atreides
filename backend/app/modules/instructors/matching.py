@@ -25,6 +25,8 @@ def rank_suggestions(db, student_id, category, start_at, end_at, vehicle_ids):
             if preference:
                 if preference.transmission and preference.transmission != transmission:
                     mismatches.append("transmission" if transmission else "transmission_unknown")
+                if preference.male_instructor and (instructor_id not in profiles or profiles[instructor_id].woman):
+                    mismatches.append("male_instructor")
                 if preference.woman_instructor and not (profiles.get(instructor_id) and profiles[instructor_id].woman):
                     mismatches.append("woman_instructor")
                 if preference.windows and not any(

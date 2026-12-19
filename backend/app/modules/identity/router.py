@@ -134,7 +134,14 @@ def booking_preferences(profile: OperationsUser, db: DatabaseSession):
 
 @router.put("/me/booking-preferences", response_model=BookingPreferencesView)
 def save_booking_preferences(data: BookingPreferences, profile: OperationsUser, db: DatabaseSession):
+    from app.modules.instructors.models import StudentMatchingPreference
+
     profile.preferred_windows = data.model_dump(mode="json")["windows"]
+    if profile.role == "student":
+        matching = db.get(StudentMatchingPreference, profile.id, with_for_update=True)
+        if matching:
+            matching.windows = [{"weekday": day, "opens": w.start, "closes": w.end}
+                                for w in data.windows for day in sorted(w.weekdays)]
     db.commit()
     return preferences_view(profile, db)
 

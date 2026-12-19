@@ -87,4 +87,5 @@ class StudentMatchingPreference(Base):
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"), primary_key=True)
     transmission: Mapped[str | None] = mapped_column(String(16))
     woman_instructor: Mapped[bool] = mapped_column(default=False, nullable=False)
+    male_instructor: Mapped[bool] = mapped_column(default=False, server_default="false")
     windows: Mapped[list[dict]] = mapped_column(JSON, default=list, nullable=False)

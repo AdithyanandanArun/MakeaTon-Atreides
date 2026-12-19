@@ -81,6 +81,7 @@ class BookingPreferences(BaseModel):
 
 
 class BookingPreferencesView(BookingPreferences):
+    windows: list[PreferredWindow] = Field(max_length=100)
     configured: bool
     timezone: str
 
