@@ -1,0 +1,442 @@
+:root {
+  --accent: #174eda;
+  --canvas: #f5f7fb;
+  --ink: #12203a;
+}
+.connection {
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  text-align: center;
+  padding: 10px;
+  background: #ffdf98;
+  color: #412700;
+  font-weight: 600;
+}
+.connection button {
+  padding: 10px 16px;
+  text-decoration: underline;
+}
+.public-shell:has(.gateway) {
+  background: white;
+  min-height: 100dvh;
+}
+.public-shell:has(.gateway) header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding: calc(24px + env(safe-area-inset-top)) 5vw 24px;
+  border: 0;
+  background: transparent;
+  z-index: 1;
+}
+.public-shell:has(.gateway) main {
+  margin: 0;
+  padding: 0;
+  max-width: none;
+}
+.gateway {
+  display: grid;
+  min-height: 100dvh;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+}
+.gateway .pass {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: stretch;
+  margin: 16px;
+  border-radius: 28px;
+  background: #1646c4 url("../assets/pass.svg") center bottom/cover no-repeat;
+  color: white;
+  padding: clamp(80px, 13vh, 156px) 5vw 32px;
+}
+.pass span,
+.eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.pass p {
+  margin-top: 20px;
+  font-size: clamp(44px, 5vw, 86px);
+  line-height: 1.02;
+  font-weight: 740;
+  letter-spacing: -0.06em;
+}
+.public-shell:has(.gateway) header > a + a {
+  color: white;
+  font-size: 14px;
+}
+.public-shell main section.login {
+  grid-row: 1;
+  grid-column: 1;
+  width: min(100%, 480px);
+  padding: 110px 36px 60px;
+  border: 0;
+  box-shadow: none;
+}
+.eyebrow {
+  color: var(--accent);
+  margin-bottom: 14px;
+}
+.login h1 {
+  font-size: clamp(32px, 3.2vw, 48px);
+  letter-spacing: -0.05em;
+}
+.login .auth-form {
+  gap: 20px;
+}
+.login .auth-form :is(button, input) {
+  min-height: 50px;
+}
+.login .auth-form button {
+  margin-top: 4px;
+  font-size: 16px;
+}
+.login details {
+  color: var(--muted);
+  margin-top: 24px;
+  font-size: 14px;
+}
+.login summary {
+  padding: 12px 0;
+}
+.portal :is(button, summary),
+.portal
+  main
+  :is(select, input:not([type="checkbox"], [type="radio"], [type="hidden"])) {
+  min-height: 44px;
+}
+.portal main :is(input, select, textarea) {
+  max-width: 100%;
+}
+.portal main :is(section, article, form, fieldset, label) {
+  min-width: 0;
+}
+.portal main table {
+  max-width: 100%;
+}
+.sidebar nav p {
+  margin-top: 20px;
+}
+.sidebar nav a {
+  padding: 10px 14px;
+  min-height: 44px;
+}
+.sidebar-user {
+  margin-top: auto;
+}
+.mobile-bar {
+  padding-top: env(safe-area-inset-top);
+}
+@media (max-width: 760px) {
+  .gateway {
+    display: block;
+  }
+  .gateway .pass {
+    margin: 0;
+    height: clamp(200px, 32vh, 320px);
+    border-radius: 0;
+    background-position: center 86%;
+    padding: 0;
+  }
+  .gateway .pass > * {
+    display: none;
+  }
+  .public-shell:has(.gateway) header {
+    background: linear-gradient(#0c287ecc, transparent);
+    padding: calc(18px + env(safe-area-inset-top)) 20px 32px;
+  }
+  .public-shell:has(.gateway) .wordmark {
+    color: white;
+    font-size: 20px;
+  }
+  .public-shell:has(.gateway) .wordmark svg {
+    filter: brightness(0) invert(1);
+    width: 28px;
+  }
+  .public-shell:has(.gateway) header > a + a {
+    font-size: 13px;
+  }
+  .public-shell main section.login {
+    padding: 32px 24px;
+    margin: -18px auto 0;
+    position: relative;
+  }
+  .portal main input,
+  .portal main select,
+  .portal main textarea {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+.desk-head,
+.desk-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 22px;
+}
+.desk-head .eyebrow {
+  margin-bottom: 6px;
+}
+.desk-panel,
+.desk-card {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  margin: 14px 0;
+  box-shadow: var(--shadow);
+}
+.desk-panel summary {
+  padding: 18px 20px;
+  font-weight: 650;
+  font-size: 16px;
+  color: var(--ink);
+}
+.desk-panel[open] summary {
+  border-bottom: 1px solid var(--line);
+}
+.desk-panel > div,
+.desk-card {
+  padding: 20px;
+}
+.desk-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 14px;
+  margin: 12px 0;
+}
+.desk-form label,
+.desk-head label,
+.desk-control {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 560;
+  flex: 1 1 168px;
+  max-width: 365px;
+}
+.desk-form :is(select, input),
+.desk-head :is(select, input),
+.desk-control select {
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  width: 100%;
+  background: white;
+  padding: 10px;
+  font-weight: 430;
+}
+.desk-form input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+}
+.desk-form p {
+  flex-basis: 100%;
+}
+.desk-form [role="status"] {
+  color: #0f7059;
+}
+.primary,
+.desk-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: white;
+  font-weight: 600;
+  font-size: 14px;
+}
+.desk-link {
+  color: #184bbd;
+  background: #eaf1ff;
+  margin: 4px 6px 4px 0;
+}
+.desk-card h2,
+.desk-panel h2 {
+  font-weight: 670;
+  font-size: 18px;
+  margin-bottom: 8px;
+}
+.desk-item {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  line-height: 1.7;
+}
+.desk-item:last-child {
+  border: 0;
+}
+.desk-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+}
+.desk-grid article {
+  padding: 16px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.desk-grid strong {
+  display: block;
+  font-size: 21px;
+  line-height: 1.4;
+}
+.desk-grid small,
+.desk-note {
+  font-size: 14px;
+  color: var(--muted);
+}
+.desk-grid progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+@media (max-width: 600px) {
+  .desk-form label,
+  .desk-form .primary {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .desk-panel > div,
+  .desk-card {
+    padding: 15px;
+  }
+  .desk-panel summary {
+    padding: 15px;
+  }
+}
+.overview,
+.figures,
+.day-grid {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.overview header,
+.day-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.overview header {
+  flex-wrap: wrap;
+  background: #143eb0 url("../assets/pass.svg") right 65% / 42% auto no-repeat;
+  border-radius: 18px;
+  color: white;
+  padding: 28px;
+}
+.overview header a {
+  background: white;
+  color: #16399b;
+  padding: 12px 18px;
+  border-radius: 10px;
+  font-weight: 650;
+}
+.overview h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin: 6px 0;
+}
+.overview header h2 {
+  color: white;
+  font-size: clamp(21px, 2vw, 32px);
+}
+.figures {
+  grid-template-columns: repeat(4, 1fr);
+}
+.figures a,
+.overview article,
+.overview details {
+  border: 1px solid #dce3ef;
+  border-radius: 16px;
+  padding: 20px;
+  background: white;
+  min-width: 0;
+}
+.figures a {
+  color: #485975;
+  font-size: 14px;
+}
+.figures strong {
+  display: block;
+  color: var(--ink);
+  font-size: 32px;
+  margin-top: 8px;
+}
+.day-grid {
+  grid-template-columns: 1.55fr 1fr;
+}
+.day-row {
+  padding: 16px 0;
+  border-bottom: 1px solid #e7ecf2;
+  font-weight: 550;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.day-row span {
+  flex: 1;
+}
+.day-row small {
+  display: block;
+  font-weight: 400;
+  color: #52627b;
+  font-size: 13px;
+}
+.day-row b {
+  color: #124ac1;
+  background: #edf4ff;
+  padding: 5px 9px;
+  border-radius: 8px;
+  text-transform: capitalize;
+}
+.overview a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.overview .desk-link {
+  display: inline-block;
+  margin-top: 18px;
+}
+.overview summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+@media (max-width: 950px) {
+  .figures {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .day-grid {
+    grid-template-columns: 1fr;
+  }
+  .overview header {
+    background-image: none;
+  }
+  .overview article,
+  .figures a {
+    padding: 14px;
+  }
+  .overview,
+  .figures,
+  .day-grid {
+    gap: 10px;
+  }
+}

@@ -1,3 +1,4 @@
+import {Capacity,Special} from '../../app/Training';
 import { Link } from 'react-router-dom';
 import LessonRecord from '../../app/LessonRecord'
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -104,13 +105,13 @@ export default function SchedulingPage({ user, request }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [bookingForm, setBookingForm] = useState({
     category: 'two_wheeler', kind: 'trial', date: dateInputValue(new Date()),
-    from: '08:00', to: '18:00', preferredInstructor: '', route: '', pickup: '', dropoff: '', student: '',
+    from: '06:00', to: '20:00', preferredInstructor: '', route: '', pickup: '', dropoff: '', student: '',
   });
   const [waitlistForm, setWaitlistForm] = useState({
     category: 'two_wheeler', kind: 'trial', date_from: dateInputValue(new Date()),
     date_to: dateInputValue(new Date()), preferred_instructor_id: '', route_id: '', pickup: '', dropoff: '',
   });
-  const [scheduleForm, setScheduleForm] = useState({ weekday: '0', start_time: '08:00', end_time: '18:00', category: '' });
+  const [scheduleForm, setScheduleForm] = useState({ weekday: '0', start_time: '06:00', end_time: '20:00', category: '' });
 
   const timeZone = settings?.timezone_name || 'Asia/Kolkata';
   const selectedRoute = routes.find(row => String(row.id) === bookingForm.route);
@@ -258,13 +259,15 @@ export default function SchedulingPage({ user, request }) {
   }
 
   async function bookingAction(booking, action, body) {
+    if(action==='cancel' && !confirm(isStudent && booking.kind==='practical' ?
+      'Cancelling less than '+(settings?.late_cancellation_minutes ?? 180)+' minutes before the lesson consumes one credit. Cancel booking?' : 'Cancel this booking?')) return;
     setProblem('');
     setMessage('');
     try {
       await request(`/scheduling/bookings/${booking.id}/${action}`, {
         method: action === 'reschedule' ? 'PATCH' : 'POST', body,
       });
-      setMessage(action === 'cancel' ? 'Booking cancelled.' : 'Attendance updated.');
+      setMessage(action === 'cancel' ? 'Booking cancelled.' : 'Journey updated.');
       setRefreshKey(key => key + 1);
     } catch (error) {
       setProblem(errorText(error));
@@ -333,7 +336,7 @@ export default function SchedulingPage({ user, request }) {
     for (const key of [
       'trial_duration_minutes', 'practical_duration_minutes', 'test_duration_minutes',
       'slot_step_minutes', 'booking_horizon_days', 'minimum_notice_minutes',
-      'cancellation_notice_hours', 'max_trial_bookings',
+      'cancellation_notice_hours', 'late_cancellation_minutes', 'max_trial_bookings',
     ]) body[key] = Number(body[key]);
     try {
       const saved = await request('/scheduling/settings', { method: 'PUT', body });
@@ -410,6 +413,8 @@ export default function SchedulingPage({ user, request }) {
       <button type="button" className="schedule-feedback-close" aria-label="Dismiss message" onClick={() => { setProblem(''); setMessage(''); }}>×</button>
     </div>}
 
+    {(isStaff || isInstructor) && <Capacity user={user} instructors={instructors} date={calendarDate} refresh={()=>setRefreshKey(k=>k+1)}/>}
+    {!isInstructor && <Special user={user}/>}
     <nav className="schedule-tabs" aria-label="Scheduling sections">
       <button type="button" className={tab === 'calendar' ? 'is-active' : ''} onClick={() => setTab('calendar')}>Calendar</button>
       {!isInstructor && <button type="button" className={tab === 'book' ? 'is-active' : ''} onClick={() => { setEditingBooking(null); setTab('book'); }}>Book a lesson</button>}
@@ -458,7 +463,12 @@ export default function SchedulingPage({ user, request }) {
                   {booking.route_id && <div><dt>Route</dt><dd>{booking.route_name || routeLabel(booking.route_id)}</dd></div>}
                   {booking.pickup && <div><dt>Pickup</dt><dd>{booking.pickup}</dd></div>}
                   {booking.dropoff && <div><dt>Drop-off</dt><dd>{booking.dropoff}</dd></div>}
+                  <div><dt>Journey</dt><dd>{booking.journey_state?.replaceAll('_',' ')}</dd></div>
                 </dl>
+                {booking.directions_url && <a className="desk-link" href={booking.directions_url} target="_blank" rel="noreferrer">Directions</a>}
+                {booking.status==='confirmed' && ['trial','practical'].includes(booking.kind) && (isStaff || isInstructor) && ['scheduled','en_route','arrived'].includes(booking.journey_state) &&
+                  <button className="desk-link" onClick={()=>bookingAction(booking,'journey',{state:({scheduled:'en_route',en_route:'arrived',arrived:'in_progress'})[booking.journey_state]})}>
+                    {({scheduled:'Start pickup',en_route:'Mark arrived',arrived:'Start teaching'})[booking.journey_state]}</button>}
                 {booking.status === 'confirmed' && <div className="schedule-booking-actions">
                   {(isStaff || (isStudent && booking.student_id === user.id)) && <button type="button" className="schedule-button-quiet" onClick={() => bookingAction(booking, 'cancel')}>Cancel</button>}
                   {(isStaff || (isStudent && booking.student_id === user.id)) && !isInstructor && <button type="button" className="schedule-button-quiet" onClick={() => startReschedule(booking)}>Reschedule</button>}
@@ -615,13 +625,14 @@ export default function SchedulingPage({ user, request }) {
         <label>Slot step · minutes<input name="slot_step_minutes" type="number" min="5" max="180" required defaultValue={settings.slot_step_minutes} /></label>
         <label>Booking horizon · days<input name="booking_horizon_days" type="number" min="1" max="365" required defaultValue={settings.booking_horizon_days} /></label>
         <label>Minimum notice · minutes<input name="minimum_notice_minutes" type="number" min="0" max="10080" required defaultValue={settings.minimum_notice_minutes} /></label>
-        <label>Cancellation notice · hours<input name="cancellation_notice_hours" type="number" min="0" max="720" required defaultValue={settings.cancellation_notice_hours} /></label>
+        <label>Late cancellation · minutes<input name="late_cancellation_minutes" type="number" min="0" required defaultValue={settings.late_cancellation_minutes}/></label>
+        <label>Reschedule notice · hours<input name="cancellation_notice_hours" type="number" min="0" max="720" required defaultValue={settings.cancellation_notice_hours} /></label>
         <label>Trial allowance per student<input name="max_trial_bookings" type="number" min="1" max="10" required defaultValue={settings.max_trial_bookings} /></label>
         <div className="schedule-form-actions"><button className="schedule-button-primary" type="submit">Save settings</button></div>
       </form>}
       <div className="schedule-recurring-section">
         <h3>Weekly opening windows</h3>
-        <p>When no custom windows exist, availability defaults to 08:00–18:00 every day.</p>
+        <p>When no custom windows exist, availability defaults to 06:00–20:00 every day.</p>
         <form className="schedule-form schedule-recurring-form" onSubmit={addRecurringSchedule}>
           <label>Weekday<select value={scheduleForm.weekday} onChange={event => setScheduleForm(current => ({ ...current, weekday: event.target.value }))}>{weekdays.map((label, index) => <option value={index} key={label}>{label}</option>)}</select></label>
           <label>Opens<input type="time" required value={scheduleForm.start_time} onChange={event => setScheduleForm(current => ({ ...current, start_time: event.target.value }))} /></label>

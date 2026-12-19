@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { homeFor } from './home';
 import { useAuth } from '../context/AuthContext.jsx';
 import { getUnreadCount } from '../features/notifications/notificationsApi.js';
 
@@ -48,6 +49,7 @@ function Brand({ to }) {
 
 // Each destination is shared by the sidebar and the account shortcuts.
 export function shortcuts(role) {
+  if (role === 'parent') return [['users', '/family', 'My family', 'View linked learners']];
   if (role === 'student') return [
     ['registration', '/enrolment', 'Training registration', 'Manage your profile and enrolment'],
     ['docs', '/documents', 'Your documents', 'Upload files and check verification'],
@@ -72,25 +74,32 @@ function Sidebar({ user, close }) {
       if (active) setUnread(data.unread_count);
     }).catch(() => { if (active) setUnread(0); });
     refresh();
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 60000);
     window.addEventListener('notifications-read', refresh);
     return () => {
+      clearInterval(timer);
       active = false;
       window.removeEventListener('notifications-read', refresh);
     };
   }, [pathname]);
   const student = user.role === 'student';
-  const workspace = [['calendar', '/operations', 'Operations']];
-  if (student) workspace.unshift(['dashboard', '/dashboard/student', 'My progress']);
-  if (['instructor', 'manager', 'admin'].includes(user.role)) {
-    workspace.unshift(['dashboard', '/dashboard/instructor', 'Instructor dashboard']);
-  }
-  workspace.push(['book', student ? '/learning' : '/learning/manage', 'Learning centre'],
-    ['exams', '/learning/exams', student ? 'Exams' : 'Add exams'], ['skills', '/assessments', 'Skills']);
+  const parent = user.role === 'parent';
+  const office = ['manager','admin','technical_staff'].includes(user.role);
+  const workspace = [['dashboard', homeFor(user.role), parent ? 'My family' : student ? 'My progress' : 'Overview']];
+  if (!parent) workspace.push(['calendar', '/operations?page=scheduling', 'Schedule'],
+    ['book', student ? '/learning' : '/learning/manage', 'Learning centre'],
+    ['exams', '/learning/exams', student ? 'Exams' : 'Exam studio'], ['skills', '/assessments', 'Skills'],
+    ['mail', '/calls', 'Callbacks']);
+  if (student || office) workspace.push(['users','/family',student?'Family & consent':'Admissions']);
+  if (user.role==='instructor') workspace.push(['docs','/garage','Report incident']);
+  if (office) workspace.push(['calendar','/rto','RTO calendar'], ['docs','/garage','Fleet desk']);
+  if (['manager','admin'].includes(user.role)) workspace.push(['skills','/finance','Payroll & tax']);
   const groups = [
     ['Workspace', workspace],
-    ...(student ? [] : [[user.role === 'instructor' ? 'Teaching' : 'Administration', shortcuts(user.role)]]),
-    ['Preferences', [['settings', '/settings', 'Settings']]],
+    ...(parent ? [] : [[student ? 'My training' : office ? 'Administration' : 'Teaching', shortcuts(user.role)]]),
+    ['Preferences', [['bell','/notifications','Notifications'],['settings', '/settings', 'Settings']]],
   ];
+  const active = (path, isActive) => isActive && (!path.includes('?') || path.endsWith(location.search || '?page=dashboard')) ? 'active' : '';
   return <div className="sidebar">
     <div className="brand-row">
       <Brand to={workspace[0][1]} />
@@ -100,15 +109,15 @@ function Sidebar({ user, close }) {
       {groups.map(([title, links]) => <div key={title}>
         <p>{title}</p>
         {links.map(([icon, path, label]) =>
-          <NavLink key={path} to={path} end={path !== '/students' && path !== '/settings'} onClick={close}>
+          <NavLink key={path} to={path} className={({isActive}) => active(path,isActive)} end={path !== '/students' && path !== '/settings'} onClick={close}>
             <Icon name={icon} />{label}
-            {icon === 'settings' && unread > 0 && <span className="notice-count">{unread}</span>}
+            {icon === 'bell' && unread > 0 && <span className="notice-count">{unread}</span>}
           </NavLink>)}
       </div>)}
     </nav>
     <NavLink to="/account" className="sidebar-user" aria-label="My account" onClick={close}>
       <Avatar name={user.fullName} />
-      <span><strong>{user.fullName}</strong><small>{user.role.replaceAll('_', ' ')}</small></span>
+      <span><strong>{user.fullName}</strong><small>{user.role === 'admin' ? 'Owner' : user.role.replaceAll('_', ' ')}</small></span>
       <Icon name="next" size={16} />
     </NavLink>
   </div>;
@@ -126,15 +135,12 @@ export function Layout() {
 
   if (!user) return <div className="public-shell">
     <header><Brand to="/" />
-      {pathname === '/' ? <Link to="/sign-in">Sign in</Link> : <Link to="/">Overview</Link>}
+      {pathname === '/sign-in' ? <Link to="/sign-up">Student registration</Link> : <Link to="/sign-in">Sign in</Link>}
     </header>
     <main><Outlet /></main>
   </div>;
 
-  const home = {
-    student: '/dashboard/student',
-    technical_staff: '/students',
-  }[user.role] || '/dashboard/instructor';
+  const home = homeFor(user.role);
   return <div className="portal">
     <aside className="desktop-nav"><Sidebar user={user} /></aside>
     <header className="mobile-bar">
@@ -152,10 +158,10 @@ export function Layout() {
     <nav className="mobile-footer" aria-label="Quick navigation">
       {[
         ['dashboard', home, 'Home'],
-        ['calendar', '/operations', 'Operations'],
-        ['exams', '/learning/exams', user.role === 'student' ? 'Exams' : 'Add exams'],
+        user.role === 'parent' ? ['user','/account','Account'] : ['calendar', '/operations?page=scheduling', 'Schedule'],
+        ['bell', '/notifications', 'Inbox'],
         ['settings', '/settings', 'Settings'],
-      ].map(([icon, path, label]) => <NavLink to={path} key={path}>
+      ].map(([icon, path, label]) => <NavLink to={path} key={path} className={({isActive}) => isActive && (!path.includes('?') || path.endsWith(location.search || '?page=dashboard')) ? 'active' : ''}>
         <Icon name={icon} size={21} />{label}
       </NavLink>)}
     </nav>

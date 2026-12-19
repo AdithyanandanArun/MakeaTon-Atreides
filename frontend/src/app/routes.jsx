@@ -5,7 +5,8 @@ import { SignInPage } from '../features/auth/SignInPage.jsx';
 import { StudentSignupPage } from '../features/auth/StudentSignupPage.jsx';
 import { AccountPage } from '../features/auth/AccountPage.jsx';
 import { AccountAdministrationPage } from '../features/auth/AccountAdministrationPage.jsx';
-import { NavLink, Route, Routes } from 'react-router-dom';
+import { homeFor } from "./home";
+import { Navigate, Route, Routes } from 'react-router-dom';
 
 import { EnrolmentPage } from '../features/students/EnrolmentPage.jsx';
 import { StudentRecordsPage } from '../features/students/StudentRecordsPage.jsx';
@@ -31,15 +32,12 @@ import { ResourceAdminPage } from '../features/learning/ResourceAdminPage.jsx';
 import { NotificationCentrePage } from '../features/notifications/NotificationCentrePage.jsx';
 import { InstructorTimetablePage } from '../features/scheduling/InstructorTimetablePage.jsx';
 
+import Family, {Activate} from './Family';
+import {Rto} from './Training';
+import Calls from './Calls';
+import Garage from './Garage';
+import Finance from './Finance';
 const Operations = lazy(() => import('./Operations.jsx'));
-
-function Overview() {
-  return <section aria-labelledby="overview-title">
-    <h1 id="overview-title" className="text-4xl font-bold">Welcome to FirstGear</h1>
-    <p className="mt-5 max-w-2xl text-lg text-slate-600">Manage driving lessons, track your progress and prepare for your licence.</p>
-    <NavLink className="mt-8 inline-block rounded bg-blue-700 px-4 py-2 text-white" to="/account">Open my account</NavLink>
-  </section>;
-}
 
 function ProjectStatus() {
   const [status, setStatus] = useState('Checking database connection…');
@@ -64,8 +62,18 @@ function ProjectStatus() {
 
 export function AppRoutes() {
   const { user } = useAuth();
+  const role=user?.role;
+  const office=['manager','admin','technical_staff'].includes(role);
+  const denied=<Navigate replace to="/home"/>;
   return <Routes><Route element={<Layout />}>
-    <Route index element={<Overview />} /><Route path="project" element={<ProjectStatus />} />
+    <Route index element={<Navigate replace to={homeFor(user?.role)} />} />
+    <Route path="home" element={<Navigate replace to={homeFor(user?.role)} />} /><Route path="project" element={<ProjectStatus />} />
+    <Route path="activate" element={<Activate/>}/>
+    <Route path="family" element={role!=='instructor'?<Family/>:denied}/>
+    <Route path="garage" element={office || role==='instructor'?<Garage/>:denied}/>
+    <Route path="finance" element={['manager','admin'].includes(role)?<Finance/>:denied}/>
+    <Route path="rto" element={office?<Rto/>:denied}/>
+    <Route path="calls" element={role!=='parent'?<Calls/>:denied}/>
     <Route path="sign-in" element={<SignInPage />} />
     <Route path="sign-up" element={<StudentSignupPage />} />
     <Route path="account" element={<AccountPage />} />
@@ -77,7 +85,7 @@ export function AppRoutes() {
     <Route path="licensing" element={<LicenceApplicationsPage />} />
     <Route path="students/:studentId/licensing" element={<RtoApplicationsPage />} />
     <Route path="audit" element={<AuditLogPage />} />
-    <Route path="operations" element={<Suspense fallback={<p role="status">Loading operations…</p>}><Operations /></Suspense>} />
+    <Route path="operations" element={role==="parent"?denied:<Suspense fallback={<p role="status">Loading operations…</p>}><Operations /></Suspense>} />
     <Route path="dashboard/student" element={<StudentDashboardPage />} />
     <Route path="dashboard/instructor" element={<InstructorDashboardPage />} />
     <Route path="instructor/timetable" element={<InstructorTimetablePage />} />

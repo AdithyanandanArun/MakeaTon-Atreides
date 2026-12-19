@@ -5,10 +5,10 @@ import { apiRequest } from '../api/client.js';
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const [account, setAccount] = useState(null);
   const [error, setError] = useState('');
-  const isPublic = ['/', '/project', '/sign-in', '/sign-up'].includes(pathname);
+  const isPublic = ['/activate', '/project', '/sign-in', '/sign-up'].includes(pathname);
 
   useEffect(() => {
     if (isPublic) {
@@ -37,7 +37,7 @@ export function AuthProvider({ children }) {
     return () => controller.abort();
   }, [isPublic, pathname]);
 
-  if (!isPublic && error === 'signed-out') return <Navigate to="/sign-in" replace />;
+  if (!isPublic && error === 'signed-out') return <Navigate to="/sign-in" replace state={{next: pathname + search}} />;
   if (!isPublic && error) return <p role="alert">{error}</p>;
   if (!isPublic && !account) return <p role="status" className="p-8">Loading your account…</p>;
   return <AuthContext.Provider value={{ user: account, authenticated: Boolean(account) }}>

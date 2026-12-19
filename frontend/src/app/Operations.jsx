@@ -62,7 +62,7 @@ export default function Operations() {
   const Page = pages[page];
   return (
     <section>
-      <h1>Operations</h1>
+      <h1>{page === "dashboard" ? "School overview" : label(page)}</h1>
       <nav className="operation-tabs" aria-label="Operations">
         {roles[user.role].map(k => (
           <Link key={k} aria-current={page === k ? "page" : undefined} to={"?page=" + k}>
@@ -70,7 +70,7 @@ export default function Operations() {
           </Link>
         ))}
       </nav>
-      <div className={["dashboard", "courses", "instructors", "routes"].includes(page) ? "workspace" : undefined}>
+      <div className={["courses", "instructors", "routes"].includes(page) ? "workspace" : undefined}>
         <Page key={page} {...{ page, user, request }} />
         {page === "fleet" && <div className="workspace"><Logbook request={request} /></div>}
       </div>

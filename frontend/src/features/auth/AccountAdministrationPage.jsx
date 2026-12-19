@@ -3,10 +3,10 @@ import { useEffect, useState } from 'react';
 import { apiRequest } from '../../api/client.js';
 
 const accountsPath = '/api/v1/auth/accounts';
-const roles = ['student', 'instructor', 'manager', 'technical_staff', 'administrator'];
+const roles = ['student', 'parent', 'instructor', 'manager', 'technical_staff', 'administrator'];
 
 function RoleOptions() {
-  return roles.map(role => <option key={role} value={role}>{role.replaceAll('_', ' ')}</option>);
+  return roles.map(role => <option key={role} value={role}>{role === 'administrator' ? 'Owner' : role.replaceAll('_', ' ')}</option>);
 }
 
 export function AccountAdministrationPage() {

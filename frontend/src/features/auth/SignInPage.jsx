@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 
 import { apiRequest } from '../../api/client.js';
 
 export function SignInPage() {
   const navigate = useNavigate();
+  const next = useLocation().state?.next || '/home';
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -22,7 +23,7 @@ export function SignInPage() {
           return;
         }
       }
-      navigate('/account', { replace: true });
+      navigate(next, { replace: true });
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -30,14 +31,21 @@ export function SignInPage() {
     }
   }
 
-  return <section className="max-w-md">
-    <h1 className="mb-6 text-3xl font-bold">Sign in</h1>
+  return <div className="gateway">
+    <div className="pass"><span>FirstGear &nbsp; / &nbsp; Driving school</span>
+      <p>Learn to drive.<br/>Go further.</p>
+    </div>
+    <section className="login">
+    <p className="eyebrow">School portal</p>
+    <h1 className="mb-2 text-3xl font-bold">Welcome back</h1>
+    <p className="subtitle">Sign in to your FirstGear account.</p>
     <form className="auth-form" onSubmit={submit}>
-      <label>Email<input name="email" type="email" autoComplete="username" required /></label>
-      <label>Password<input name="password" type="password" autoComplete="current-password" required maxLength={128} /></label>
+      <label>Email<input name="email" type="email" placeholder="you@example.com" autoComplete="username" required /></label>
+      <label>Password<input name="password" type="password" placeholder="Enter your password" autoComplete="current-password" required maxLength={128} /></label>
       {error && <p role="alert">{error}</p>}
       <button disabled={pending}>{pending ? 'Signing in…' : 'Sign in'}</button>
     </form>
     <Link className="mt-5 inline-block underline" to="/sign-up">Create a student account</Link>
-  </section>;
+  <details><summary>Install FirstGear</summary><p>On iPhone, open Safari’s Share menu and choose Add to Home Screen. On Android or desktop, choose Install app in the browser menu if available.</p></details>
+  </section></div>;
 }

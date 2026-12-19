@@ -7,3 +7,4 @@ import './index.css';
 const root = document.getElementById('root');
 if (!root) throw new Error('React mount point is missing');
 createRoot(root).render(<App />);
+import './app/v2.css';

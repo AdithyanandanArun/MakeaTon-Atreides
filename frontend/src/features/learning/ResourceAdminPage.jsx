@@ -1,3 +1,4 @@
+import {Assign} from '../../app/Training';
 /* Let authorized staff author YouTube, PDF, theory, traffic-rule and road-sign resources and assign them. */
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -445,6 +446,7 @@ export function ResourceAdminPage() {
             </button>
           </form>
 
+          {assignForm.resource_id && <Assign resource={assignForm.resource_id}/>}
           <form onSubmit={handleEnrol} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
             <h2 className="text-lg font-semibold">Link Student to Course Enrolment</h2>
             <p className="text-sm text-slate-600">

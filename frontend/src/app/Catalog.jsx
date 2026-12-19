@@ -1,3 +1,4 @@
+import {Packages} from './Training';
 import { useState, useEffect } from "react";
 
 const categories = ["two_wheeler", "four_wheeler"];
@@ -7,7 +8,13 @@ const definitions = {
     category: [...categories, "combined"],
     price: "Price (₹)",
     duration_days: "Duration in days",
-    lesson_count: "Lessons",
+    lesson_count: "Practical lessons",
+    minutes: "Minutes per practical",
+    simulator_sessions: "Simulator sessions",
+    theory_count: "Theory sessions",
+    pricing_unit: ["package", "per_lesson"],
+    included_services: "Included services",
+    theory_components: "Theory topics",
     curriculum: "Curriculum",
     requirements: "Requirements",
     additional: "Add-on package",
@@ -35,8 +42,8 @@ const definitions = {
     active: "Available",
   },
 };
-const multi = ["leave", "checkpoints", "pickups", "dropoffs"];
-const numbers = [
+const multi = ["included_services","theory_components","leave", "checkpoints", "pickups", "dropoffs"];
+const numbers = ["minutes","simulator_sessions","theory_count",
   "price",
   "lesson_count",
   "duration_days",
@@ -80,6 +87,15 @@ export default function Catalog({ page, request, user }) {
                 ? Number(v)
                 : v;
     }
+    if(page==="courses"){
+      const version=edit.current_version;
+      body.lesson_types=[{type:"practical",count:body.lesson_count,duration_minutes:body.minutes},
+        {type:"theory",count:body.theory_count,duration_minutes:Number(f.get("class_minutes"))},
+        {type:"simulator",count:body.simulator_sessions,duration_minutes:Number(f.get("sim_minutes"))}].filter(t=>t.count);
+      body.prerequisites=f.getAll("prerequisites");
+      body.curriculum_items=version?.curriculum_items || [];
+      delete body.minutes; delete body.theory_count;
+    }
     const update = edit?.id && page !== "instructors";
     try {
       await request("/" + page + (update ? "/" + edit.id : ""), {
@@ -95,6 +111,7 @@ export default function Catalog({ page, request, user }) {
   }
   return (
     <>
+      {page==="courses" && user.role!=="instructor" && <Packages rows={rows} user={user}/>}
       {admin && (
         <button
           onClick={() => {
@@ -139,7 +156,7 @@ export default function Catalog({ page, request, user }) {
               return (
                 <label key={k}>
                   {label(k)}
-                  <select name={k} defaultValue={edit[k]}>
+                  <select name={k} defaultValue={edit[k] ?? edit.current_version?.[k] ?? (k==="minutes" ? edit.current_version?.lesson_types.find(t=>t.type==="practical")?.duration_minutes ?? 45 : k==="theory_count" ? edit.current_version?.lesson_types.find(t=>t.type==="theory")?.count ?? 0 : k==="simulator_sessions"?0:"")}>
                     {title.map((x) => (
                       <option key={x} value={x}>
                         {label(x)}
@@ -164,7 +181,7 @@ export default function Catalog({ page, request, user }) {
                 {title}
                 <input
                   name={k}
-                  defaultValue={edit[k]}
+                  defaultValue={edit[k] ?? edit.current_version?.[k] ?? (k==="minutes" ? edit.current_version?.lesson_types.find(t=>t.type==="practical")?.duration_minutes ?? 45 : k==="theory_count" ? edit.current_version?.lesson_types.find(t=>t.type==="theory")?.count ?? 0 : k==="simulator_sessions"?0:"")}
                   readOnly={k === "id" && !!edit.id}
                   placeholder={multi.includes(k) ? "Comma separated" : ""}
                   type={
@@ -178,12 +195,17 @@ export default function Catalog({ page, request, user }) {
                     ["price", "distance_km"].includes(k) ? "0.01" : undefined
                   }
                   required={
-                    !["leave", "checkpoints", "requirements"].includes(k)
+                    !["leave", "checkpoints", "requirements","included_services","theory_components"].includes(k)
                   }
                 />
               </label>
             );
           })}
+          {page==="courses" && <>
+            <label>Minutes per theory class<input name="class_minutes" type="number" min="1" defaultValue={edit.current_version?.lesson_types.find(t=>t.type==="theory")?.duration_minutes ?? 45}/></label>
+            <label>Minutes per simulator session<input name="sim_minutes" type="number" min="1" defaultValue={edit.current_version?.lesson_types.find(t=>t.type==="simulator")?.duration_minutes ?? 30}/></label>
+            <fieldset><legend>Prerequisites</legend>{['approved_registration','valid_learner_licence','valid_driving_licence'].map(v=><label key={v}><input type="checkbox" name="prerequisites" value={v} defaultChecked={edit.current_version?.prerequisites.includes(v)}/>{label(v)}</label>)}</fieldset>
+          </>}
           <button>Save</button>
           <button type="button" className="quiet" onClick={() => setEdit(null)}>
             Cancel
@@ -233,13 +255,14 @@ export default function Catalog({ page, request, user }) {
             <h3>
               {r.name} · #{r.id}
             </h3>
+            {r.current_version && <p>Version {r.current_version.version} · {r.current_version.included_services.join(' · ')}</p>}
             {Object.entries(r)
-              .filter(([k]) => !["id", "name"].includes(k))
+              .filter(([k]) => !["id", "name","current_version"].includes(k))
               .map(([k, v]) => (
                 <p key={k}>
                   <strong>{label(k)}</strong>{" "}
                   {Array.isArray(v)
-                    ? v.join(", ")
+                    ? v.map(item=>typeof item==="object"?item.reason||item.weekday:item).join(", ")
                     : typeof v === "boolean"
                       ? v
                         ? "Yes"

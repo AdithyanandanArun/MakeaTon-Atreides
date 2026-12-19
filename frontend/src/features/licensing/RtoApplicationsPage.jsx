@@ -1,3 +1,4 @@
+import {Action,Field,Panel} from '../../app/Desk';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
@@ -54,6 +55,14 @@ export function RtoApplicationsPage() {
   return <section className="max-w-2xl">
     <h1 className="mb-6 text-3xl font-bold">Licence applications for student #{studentId}</h1>
     <Link className="underline" to={`/students/${studentId}/documents`}>Review supporting documents</Link>
+    <a className="desk-link" href="https://sarathi.parivahan.gov.in/" target="_blank" rel="noreferrer">Open Sarathi portal</a>
+    <Panel label="Record an existing licence">
+      <Action path={path+'/existing'} label="Record verified licence" onDone={a=>setApplications(list=>[...list,a])}>
+        <Field name="kind" choices={['learner','driving']}/><Field name="category" choices={['two_wheeler','four_wheeler']}/>
+        <Field name="document_id" label="Verified proof" choices={[[ '', 'Choose proof'],...(documents?.documents||[]).filter(d=>d.status==='verified' && d.kind.endsWith('_licence')).map(d=>[d.id,d.kind.replaceAll('_',' ')+' · '+d.id.slice(0,6)])]}/>
+        <Field name="number" label="Licence number"/><Field name="valid_from" type="date"/><Field name="valid_until" type="date"/>
+      </Action>
+    </Panel>
     {paperwork && <dl className="my-4 grid gap-2 rounded border border-slate-200 bg-white p-4">
       <div><dt className="font-semibold">Student</dt><dd>{paperwork.display_name}</dd></div>
       <div><dt className="font-semibold">Contact</dt><dd>{paperwork.email} · {paperwork.phone}</dd></div>
@@ -71,6 +80,9 @@ export function RtoApplicationsPage() {
       {applications.map(application => <article key={application.id} className="rounded border border-slate-200 bg-white p-4">
         <ApplicationSummary application={application} />
         <a className="my-2 inline-block underline" href={`${apiOrigin}${path}/${application.id}/paperwork`}>Download preparation worksheet</a>
+        {application.status==='scheduled' && <Panel label="Cancel appointment">
+          <Action path={path+'/'+application.id+'/cancel'} method="PUT" label="Cancel appointment" confirmText="Cancel this appointment?" prepare={v=>({...v,attempt_number:application.attempts.at(-1).number})} onDone={a=>setApplications(rows=>rows.map(r=>r.id===a.id?a:r))}><Field name="reason"/></Action>
+        </Panel>}
         <ApplicationAction application={application} path={`${path}/${application.id}`} documents={documents}
           pending={pending} submit={submit} />
       </article>)}

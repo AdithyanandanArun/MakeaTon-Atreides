@@ -45,7 +45,7 @@ export function AccountPage() {
       <div>
         <div className="profile-name">
           <h2>{user.fullName}</h2>
-          <span className="role-label">{user.role === 'admin' ? 'Administrator' : user.role.replaceAll('_', ' ')}</span>
+          <span className="role-label">{user.role === 'admin' ? 'Owner' : user.role.replaceAll('_', ' ')}</span>
         </div>
         <p><Icon name="mail" size={16} />{user.email}</p>
         <p><Icon name="licence" size={16} />Operations ID #{user.userId}</p>

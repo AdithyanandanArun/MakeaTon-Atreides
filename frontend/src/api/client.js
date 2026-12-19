@@ -1,5 +1,5 @@
 /* Send the HTTP-only session cookie with API requests. */
-const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
+export const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
 
 export class ApiError extends Error {
   constructor(message, status, details, code) {
@@ -12,11 +12,12 @@ export class ApiError extends Error {
 }
 
 export async function apiRequest(path, { body, headers, ...options } = {}) {
+  if (!navigator.onLine) throw new ApiError('You are offline. Reconnect and try again.', 0);
   const requestHeaders = new Headers(headers);
   const isForm = body instanceof FormData;
   if (body !== undefined && !isForm) requestHeaders.set('Content-Type', 'application/json');
   const response = await fetch(`${baseUrl}/${path.replace(/^\//, '')}`, {
-    credentials: 'include', ...options, headers: requestHeaders,
+    cache: 'no-store', credentials: 'include', ...options, headers: requestHeaders,
     body: body === undefined || isForm ? body : JSON.stringify(body),
   });
   if (response.status === 204) return null;

@@ -1,94 +1,123 @@
 import { useEffect, useState } from "react";
-import { label } from "./Catalog";
-export default function Dashboard({ request, user }) {
-  const [data, show] = useState(),
-    [msg, set] = useState("");
-  const load = () =>
+import { Link } from "react-router-dom";
+
+const date = (time, options) =>
+  new Date(time).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    ...options,
+  });
+const money = (value) => "₹" + Number(value).toLocaleString("en-IN");
+export default function Dashboard({ request }) {
+  const [data, show] = useState();
+  const [error, setError] = useState("");
+  useEffect(() => {
     request("/dashboard")
       .then(show)
-      .catch((e) => set(e.message));
-  useEffect(() => {
-    load();
+      .catch((e) => setError(e.message));
   }, [request]);
-  if (!data) return <p>{msg || "Loading today’s schedule…"}</p>;
-  const { stats, students, bookings, workload, vehicle_hours } = data;
+  if (!data) return <p>{error || "Loading today’s schedule…"}</p>;
+  const { stats: s, upcoming, workload, vehicle_hours, students } = data;
+  const stats = [
+    ["Bookings today", s.today_bookings, "?page=scheduling"],
+    ["Students", s.students, "/students"],
+    ["Vehicles available", s.available_vehicles, "/garage"],
+    ["Instructors available", s.available_instructors, "?page=instructors"],
+  ];
+  const tasks = [
+    ["Callbacks due", s.callbacks_due, "?page=enquiries"],
+    ["Pending registrations", s.pending_registrations, "/students"],
+    ["Documents to review", s.document_reviews, "/students"],
+    ["Licence applications", s.licence_applications, "/rto"],
+  ];
+  if (s.outstanding != null)
+    tasks.push(["Outstanding fees", money(s.outstanding), "?page=billing"]);
   return (
-    <>
-      {stats.callbacks_due > 0 && (
-        <p role="alert">
-          {stats.callbacks_due} callbacks due. Open Enquiries to follow up.
-        </p>
-      )}
-      <div className="metrics">
-        {Object.entries(stats).map(([k, v]) => (
-          <article key={k}>
-            <small>{label(k)}</small>
-            <b>
-              {["today_revenue", "outstanding"].includes(k) ? "₹" : ""}
-              {v}
-            </b>
-          </article>
+    <div className="overview">
+      <header>
+        <div>
+          <small>
+            {date(Date.now(), {
+              weekday: "long",
+              day: "numeric",
+              month: "long",
+            })}{" "}
+            · IST
+          </small>
+          <h2>
+            {s.trials} trials · {s.tests} tests today
+          </h2>
+          {s.today_revenue != null && (
+            <p>{money(s.today_revenue)} collected today</p>
+          )}
+        </div>
+        <Link to="/family">New admission ↗</Link>
+      </header>
+      <div className="figures">
+        {stats.map(([title, value, to]) => (
+          <Link key={title} to={to}>
+            {title}
+            <strong>{value}</strong>
+          </Link>
         ))}
       </div>
-      <h2>Today’s schedule</h2>
-      {bookings.length ? (
-        <table>
-          <thead>
-            <tr>
-              {[
-                "Start (IST)",
-                "Student",
-                "Instructor",
-                "Vehicle",
-                "Type",
-                "Status",
-              ].map((x) => (
-                <th key={x}>{x}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {bookings.map((b) => (
-              <tr key={b.id}>
-                <td>
-                  {new Date(b.start_at).toLocaleTimeString("en-IN", {
-                    timeZone: "Asia/Kolkata",
-                    timeStyle: "short",
-                  })}
-                </td>
-                <td>
-                  {students.find((s) => s.id === b.student_id)?.name || "—"}
-                </td>
-                <td>{b.instructor_id}</td>
-                <td>{b.vehicle_id}</td>
-                <td>{b.kind}</td>
-                <td>{b.status}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <p>No bookings today.</p>
-      )}
-      <div className="cards">
+      <div className="day-grid">
+        <article>
+          <h2>Upcoming lessons</h2>
+          {upcoming?.map((b) => (
+            <Link className="day-row" key={b.id} to="?page=scheduling">
+              <time>
+                {date(b.start_at, { day: "numeric", month: "short" })}
+                <small>{date(b.start_at, { timeStyle: "short" })}</small>
+              </time>
+              <span>
+                {b.student_name || "Unassigned"}
+                <small>
+                  {[b.instructor_name, b.vehicle_plate]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+              </span>
+              <b>{b.kind.replaceAll("_", " ")}</b>
+            </Link>
+          ))}
+          {!upcoming?.length && <p>No upcoming confirmed lessons.</p>}
+          <Link className="desk-link" to="?page=scheduling">
+            Open schedule →
+          </Link>
+        </article>
+        <article>
+          <h2>Follow up</h2>
+          {tasks.map(([title, n, to]) => (
+            <Link className="day-row" key={title} to={to}>
+              {title}
+              <b>{n}</b>
+            </Link>
+          ))}
+        </article>
+      </div>
+      <details>
+        <summary>Daily usage and recent students</summary>
         {[
           ["Instructor sessions", workload],
           ["Vehicle hours", vehicle_hours],
         ].map(([title, items]) => (
-          <article key={title}>
+          <section key={title}>
             <h3>{title}</h3>
-            {Object.entries(items).map(([k, v]) => (
-              <p key={k}>
-                {k} · {v}
-              </p>
-            ))}
-            {!Object.keys(items).length && "No activity"}
-          </article>
+            {Object.entries(items)
+              .filter(([, n]) => n)
+              .map(([id, n]) => (
+                <p key={id}>
+                  {id} · {n}
+                </p>
+              ))}
+          </section>
         ))}
-      </div>
-      <h2>Student records</h2>
-      <a href="/students">Review registrations, documents and licences</a>
-      {students.map(student => <p key={student.id}>#{student.id} {student.name}</p>)}
-    </>
+        {students.map((s) => (
+          <p key={s.id}>
+            #{s.id} {s.name}
+          </p>
+        ))}
+      </details>
+    </div>
   );
 }

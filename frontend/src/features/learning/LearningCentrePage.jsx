@@ -1,3 +1,4 @@
+import {Link} from 'react-router-dom';
 /* Show deduplicated assigned YouTube videos, PDFs, theory lessons, traffic rules and road signs with completion tracking. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -205,6 +206,7 @@ export function LearningCentrePage() {
 
                   <div>
                     <h2 className="text-lg font-semibold text-slate-900">{resource.title}</h2>
+                    {resource.exam_id && <Link className="desk-link" to={'/learning/exams?exam='+resource.exam_id}>Open assigned quiz</Link>}
                     {resource.description && <p className="mt-1 text-sm text-slate-600">{resource.description}</p>}
                   </div>
 

@@ -113,7 +113,7 @@ export function createExam(payload) {
 
 export function startExamAttempt(examId, studentId) {
   return apiRequest(
-    `/api/v1/learning/exams/${examId}/attempts${buildQuery({ student_id: studentId })}`,
+    `/api/v1/learning/exams/${examId}/attempts${buildQuery({ student_id: studentId, shuffle: true })}`,
     { method: 'POST' },
   );
 }

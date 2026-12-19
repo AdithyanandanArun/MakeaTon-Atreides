@@ -1,3 +1,4 @@
+import {Assign} from '../../app/Training';
 /* Present road-sign quizzes, timed practice exams, LL mock tests, server-graded explanations and weak topics. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -86,7 +87,8 @@ export function AssessmentPage() {
     setErrorMsg('');
     try {
       const examPage = await listExams({ exam_type: examTypeFilter, page_size: 50 });
-      setExams(examPage.items);
+      const target=new URLSearchParams(location.search).get('exam');
+      setExams([...examPage.items].sort((a,b)=>Number(b.id===target)-Number(a.id===target)));
       if (activeStudentId) {
         const [attemptPage, progress] = await Promise.all([
           listStudentAttempts(activeStudentId, { page_size: 20 }),
@@ -501,6 +503,7 @@ export function AssessmentPage() {
                       {EXAM_TYPE_LABELS[exam.exam_type] || exam.exam_type}
                     </span>
                     <h3 className="mt-2 text-lg font-semibold text-slate-900">{exam.title}</h3>
+                    {isStaff && <Assign exam={exam.id}/>}
                     {exam.description && <p className="mt-1 text-sm text-slate-600">{exam.description}</p>}
                     <p className="mt-2 text-xs text-slate-500">
                       {exam.question_count} questions · {exam.time_limit_minutes} min · Pass {exam.pass_score_pct}%
