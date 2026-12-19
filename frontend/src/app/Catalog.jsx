@@ -1,4 +1,5 @@
 import {Packages} from './Training';
+import {RoutePlus, StopEditor} from '../features/routes/RoutePlus';
 import { useState, useEffect } from "react";
 
 const categories = ["two_wheeler", "four_wheeler"];
@@ -56,7 +57,8 @@ export const label = (s) =>
 export default function Catalog({ page, request, user }) {
   const [rows, setRows] = useState([]),
     [edit, setEdit] = useState(null),
-    [message, set] = useState("");
+    [message, set] = useState(""),
+    [stops, setStops] = useState([]);
   const fields = definitions[page],
     admin = ["manager", "staff"].includes(user.role) || (user.role === "instructor" && page === "routes");
   const load = () =>
@@ -96,6 +98,7 @@ export default function Catalog({ page, request, user }) {
       body.curriculum_items=version?.curriculum_items || [];
       delete body.minutes; delete body.theory_count;
     }
+    if (page === "routes") body.stops = stops.map(s => ({...s, latitude: Number(s.latitude), longitude: Number(s.longitude)}));
     const update = edit?.id && page !== "instructors";
     try {
       await request("/" + page + (update ? "/" + edit.id : ""), {
@@ -111,11 +114,13 @@ export default function Catalog({ page, request, user }) {
   }
   return (
     <>
+      {page === "routes" && <RoutePlus request={request} user={user}/>}
       {page==="courses" && user.role!=="instructor" && <Packages rows={rows} user={user}/>}
       {admin && (
         <button
           onClick={() => {
             setEdit({});
+            setStops([]);
             set("");
           }}
         >
@@ -201,6 +206,7 @@ export default function Catalog({ page, request, user }) {
               </label>
             );
           })}
+          {page === "routes" && <StopEditor value={stops} onChange={setStops}/>}
           {page==="courses" && <>
             <label>Minutes per theory class<input name="class_minutes" type="number" min="1" defaultValue={edit.current_version?.lesson_types.find(t=>t.type==="theory")?.duration_minutes ?? 45}/></label>
             <label>Minutes per simulator session<input name="sim_minutes" type="number" min="1" defaultValue={edit.current_version?.lesson_types.find(t=>t.type==="simulator")?.duration_minutes ?? 30}/></label>
@@ -257,7 +263,7 @@ export default function Catalog({ page, request, user }) {
             </h3>
             {r.current_version && <p>Version {r.current_version.version} · {r.current_version.included_services.join(' · ')}</p>}
             {Object.entries(r)
-              .filter(([k]) => !["id", "name","current_version"].includes(k))
+              .filter(([k]) => !["id", "name","current_version", "stops"].includes(k))
               .map(([k, v]) => (
                 <p key={k}>
                   <strong>{label(k)}</strong>{" "}
@@ -270,10 +276,12 @@ export default function Catalog({ page, request, user }) {
                       : v}
                 </p>
               ))}
+            {page === "routes" && r.stops?.length > 0 && <ol>{r.stops.map((s, i) => <li key={i}><a href={`https://www.google.com/maps/search/?api=1&query=${s.latitude},${s.longitude}`} target="_blank" rel="noreferrer">{s.name}</a></li>)}</ol>}
             {admin && (
               <button
                 onClick={() => {
                   setEdit(r);
+                  setStops(r.stops || []);
                   window.scrollTo(0, 0);
                 }}
               >
