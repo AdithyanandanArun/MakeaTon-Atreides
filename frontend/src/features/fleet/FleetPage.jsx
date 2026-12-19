@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import VehicleCard from './VehicleCard';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 const categoryLabels = {
@@ -25,6 +27,10 @@ function displayDate(value) {
 export default function FleetPage({ user, request }) {
   const canReserveTest = ['manager', 'staff'].includes(user?.role);
   const canManage = canReserveTest || user?.role === 'instructor';
+  const [filter, setFilter] = useState('');
+  const [limit, setLimit] = useState(6);
+  const [scores, setScores] = useState({});
+  const [model, setModel] = useState('');
   const [vehicles, setVehicles] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -51,10 +57,12 @@ export default function FleetPage({ user, request }) {
     setLoading(true);
     setError('');
     try {
-      const [vehiclePage, bookingPage] = await Promise.all([
+      const [vehiclePage, bookingPage, ratings] = await Promise.all([
         request('/fleet/vehicles?page_size=100'),
         canManage ? request('/fleet/bookings?page_size=100') : Promise.resolve({ items: [] }),
+        canReserveTest ? request('/fleet/scores').catch(() => null) : [],
       ]);
+      setScores(ratings && Object.fromEntries(ratings.map(row => [row.vehicle_id, row])));
       setVehicles(vehiclePage?.items || []);
       setBookings(bookingPage?.items || []);
     } catch (requestError) {
@@ -62,12 +70,17 @@ export default function FleetPage({ user, request }) {
     } finally {
       setLoading(false);
     }
-  }, [canManage, request]);
+  }, [canManage, canReserveTest, request]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
+  const filtered = vehicles.filter(v => !filter || v.category === filter);
+  const now = Date.now();
+  const maintenance = new Set(bookings.filter(b => b.kind === 'maintenance' &&
+    ['confirmed', 'attended'].includes(b.status) && Date.parse(b.start_at) <= now && now < Date.parse(b.end_at))
+    .map(b => b.vehicle_id));
   const activeVehicles = useMemo(
     () => vehicles.filter((vehicle) => vehicle.active),
     [vehicles],
@@ -94,8 +107,9 @@ export default function FleetPage({ user, request }) {
       const path = editingVehicle ? '/fleet/vehicles/' + editingVehicle : '/fleet/vehicles';
       await request(path, {
         method: editingVehicle ? 'PATCH' : 'POST',
-        body: { plate, category: newCategory },
+        body: { plate, category: newCategory, model: model.trim() },
       });
+      setModel('');
       setPlate('');
       setNotice(editingVehicle ? 'Vehicle updated.' : 'Vehicle added to the active fleet.');
       setEditingVehicle(null);
@@ -192,7 +206,7 @@ export default function FleetPage({ user, request }) {
       <section aria-label="Fleet overview" className="grid gap-4 sm:grid-cols-3">
         {[
           { label: 'Vehicles in fleet', value: vehicles.length, note: 'Registered vehicles' },
-          { label: 'Available for use', value: activeVehicles.length, note: 'Active vehicles' },
+          { label: 'Active vehicles', value: activeVehicles.length, note: 'Enabled in the register' },
           { label: 'Upcoming reservations', value: upcomingBookings.length, note: 'Tests and maintenance' },
         ].map((metric) => (
           <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" key={metric.label}>
@@ -205,12 +219,12 @@ export default function FleetPage({ user, request }) {
         ))}
       </section>
 
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.78fr)]">
+      <section className="grid gap-6">
         <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-2 border-b border-slate-100 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div>
               <h2 className="text-lg font-bold text-slate-950">Vehicle register</h2>
-              <p className="mt-1 text-sm text-slate-500">Active fleet and operational status</p>
+              <p className="mt-1 text-sm text-slate-500">Vehicle illustrations · 90-day performance · Dashes indicate missing logs</p>
             </div>
             <span className="w-fit rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">{activeVehicles.length} active</span>
           </div>
@@ -222,42 +236,37 @@ export default function FleetPage({ user, request }) {
               <p className="mt-1 text-sm text-slate-500">Add a vehicle to make it available for lessons and tests.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-6 py-3 font-semibold">Registration</th>
-                    <th className="px-6 py-3 font-semibold">Category</th>
-                    <th className="px-6 py-3 font-semibold">Status</th>
-                    {canManage && <th className="px-6 py-3 text-right font-semibold">Action</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {vehicles.map((vehicle) => (
-                    <tr className="hover:bg-slate-50/70" key={vehicle.id}>
-                      <td className="px-6 py-4 font-semibold tracking-wide text-slate-900">{vehicle.plate}</td>
-                      <td className="px-6 py-4 text-slate-600">{categoryLabels[vehicle.category] || vehicle.category}</td>
-                      <td className="px-6 py-4">
-                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${vehicle.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
-                          {vehicle.active ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-                      {canManage && (
-                        <td className="px-6 py-4 text-right">
-                          <a className={secondaryButtonClass} href="#vehicle-editor" onClick={() => {
-                            setEditingVehicle(vehicle.id);
-                            setPlate(vehicle.plate);
-                            setNewCategory(vehicle.category);
-                          }}>Edit</a>
-                          <button className={secondaryButtonClass} onClick={() => toggleVehicle(vehicle)} type="button">
-                            {vehicle.active ? 'Set inactive' : 'Reactivate'}
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="p-3 sm:p-5">
+              <div className="mb-4 flex flex-wrap gap-2">
+                {[['', 'All'], ['four_wheeler', 'Cars'], ['two_wheeler', 'Scooters']].map(([value, label]) =>
+                  <button key={value} type="button" aria-pressed={filter === value}
+                    className={filter === value ? primaryButtonClass : secondaryButtonClass}
+                    onClick={() => { setFilter(value); setLimit(6); }}>
+                    {label} ({vehicles.filter(v => !value || v.category === value).length})
+                  </button>)}
+              </div>
+              {!scores && <p role="status">Performance data unavailable. Refresh the fleet to retry.</p>}
+              {!filtered.length && <p>No vehicles in this category.</p>}
+              <div className="vehicle-grid">
+                {filtered.slice(0, limit).map(vehicle =>
+                  <VehicleCard key={vehicle.id} vehicle={vehicle} maintenance={maintenance.has(vehicle.id)}
+                    score={canReserveTest && scores ? scores[vehicle.id] ?? null : undefined}>
+                    <Link to={`/garage?vehicle=${vehicle.id}`}>Fleet desk →</Link>
+                    {canReserveTest && <>
+                      <a href="#vehicle-editor" onClick={() => {
+                        setEditingVehicle(vehicle.id);
+                        setModel(vehicle.model || '');
+                        setPlate(vehicle.plate);
+                        setNewCategory(vehicle.category);
+                      }}>Edit</a>
+                      <button onClick={() => toggleVehicle(vehicle)} type="button">
+                        {vehicle.active ? 'Set inactive' : 'Reactivate'}
+                      </button>
+                    </>}
+                  </VehicleCard>)}
+              </div>
+              {filtered.length > limit && <button className={secondaryButtonClass + ' mt-4'}
+                onClick={() => setLimit(limit + 6)}>Show more vehicles</button>}
             </div>
           )}
         </article>
@@ -268,7 +277,10 @@ export default function FleetPage({ user, request }) {
               <h2 className="text-lg font-bold text-slate-950">{editingVehicle ? 'Edit vehicle' : 'Add a vehicle'}</h2>
               <p className="mt-1 text-sm text-slate-500">Register a vehicle and its training category.</p>
             </div>
-            <form className="space-y-4" onSubmit={addVehicle}>
+            <form className="grid items-end gap-4 md:grid-cols-4" onSubmit={addVehicle}>
+              <label className={labelClass}>Model
+                <input className={fieldClass} maxLength={100} value={model} onChange={e => setModel(e.target.value)} />
+              </label>
               <label className={labelClass}>
                 Registration plate
                 <input autoComplete="off" className={fieldClass} maxLength={32} minLength={2} onChange={(event) => setPlate(event.target.value)} placeholder="e.g. KL 01 AB 1234" required value={plate} />

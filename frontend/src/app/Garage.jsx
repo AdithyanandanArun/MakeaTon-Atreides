@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import FleetPlus from "./FleetPlus";
 import {
@@ -75,8 +75,10 @@ export default function Garage() {
     manager = ["admin", "manager"].includes(user.role),
     instructor = user.role === "instructor";
   const [vehicles, reload, status] = useData("/fleet/vehicles?page_size=100");
-  const [selected, select] = useState("");
-  const id = Number(selected || vehicles?.items[0]?.id);
+  const [params] = useSearchParams();
+  const [selected, select] = useState(params.get("vehicle") || "");
+  const vehicle = vehicles?.items.find(v => v.id === Number(selected)) || vehicles?.items[0];
+  const id = vehicle?.id;
   const [data, load, info] = useData(
     id && !instructor ? "/fleet/operations?vehicle_id=" + id : null,
   );
@@ -147,7 +149,7 @@ export default function Garage() {
               </Action>
             </Panel>
             {info}
-            <FleetPlus id={id} manager={manager} instructor={instructor} />
+            <FleetPlus vehicle={vehicle} id={id} manager={manager} instructor={instructor} />
             {data && (
               <>
                 {data.incidents

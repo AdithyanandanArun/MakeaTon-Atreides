@@ -1,3 +1,4 @@
+import VehicleCard from '../features/fleet/VehicleCard';
 import { useState } from "react";
 import { Action, Field, Panel, api, money, title, today, useData, when } from "./Desk";
 import { baseUrl } from "../api/client";
@@ -9,13 +10,15 @@ const PARTS = {
   breakdown_frequency: "Breakdown frequency",
 };
 
-function Scores({ id, manager }) {
+function Scores({ id, manager, vehicle }) {
   const [rows, reload, status] = useData("/fleet/scores?vehicle_id=" + id);
   const [targets, reloadTargets] = useData(manager ? "/fleet/score-targets" : null);
   const row = rows?.[0];
   const cat = row?.category;
   const t = targets?.[cat] || {};
   return (
+    <>
+    <VehicleCard vehicle={vehicle} score={row} />
     <Panel label="Vehicle score (last 90 days)">
       {status}
       {row && (
@@ -52,6 +55,7 @@ function Scores({ id, manager }) {
         </Action>
       )}
     </Panel>
+    </>
   );
 }
 
@@ -187,10 +191,10 @@ function Turns() {
   );
 }
 
-export default function FleetPlus({ id, manager, instructor }) {
+export default function FleetPlus({ id, manager, instructor, vehicle }) {
   return (
     <>
-      {!instructor && <Scores id={id} manager={manager} />}
+      {!instructor && <Scores vehicle={vehicle} id={id} manager={manager} />}
       <Reimbursements manager={manager} />
       <Turns />
     </>
