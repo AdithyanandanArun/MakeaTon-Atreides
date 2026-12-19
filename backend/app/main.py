@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.http_policy import RequestPolicy, throttle_auth
 from app.db.session import engine
+from app.modules.notifications import demo
 
 settings = get_settings()
 
@@ -28,7 +29,8 @@ async def lifespan(app: FastAPI):
     """Release database pool resources during orderly process shutdown."""
     # The default access log prints raw paths, including invitation tokens.
     logging.getLogger("uvicorn.access").disabled = True
-    yield
+    async with demo.demo_worker():
+        yield
     engine.dispose()
 
 
@@ -38,6 +40,7 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.add_middleware(RequestPolicy, api_prefix=settings.api_prefix)
 install_error_handlers(app)
+app.include_router(demo.router)
 app.include_router(api_router, prefix=settings.api_prefix, dependencies=[Depends(throttle_auth)])
 
 
