@@ -1,3 +1,4 @@
+import Scheduling from "../features/scheduling/SchedulingPage";
 import Logbook from "../features/fleet/Logbook";
 import { useState, useCallback } from "react";
 import { apiRequest } from "../api/client";
@@ -7,6 +8,7 @@ import Fleet from "../features/fleet/FleetPage";
 import Billing from "../features/billing/BillingPage";
 
 const pages = {
+  scheduling: Scheduling,
   enquiries: Enquiries,
   courses: Catalog,
   instructors: Catalog,
@@ -17,6 +19,7 @@ const pages = {
 const roles = {
   manager: Object.keys(pages),
   staff: [
+    "scheduling",
     "enquiries",
     "courses",
     "instructors",
@@ -24,7 +27,7 @@ const roles = {
     "fleet",
     "billing",
   ],
-  student: ["courses", "routes", "instructors", "billing"],
+  student: ["scheduling", "courses", "routes", "instructors", "billing"],
   instructor: ["routes", "courses"],
 };
 export function App() {

@@ -36,6 +36,33 @@ def test_postgres_booking_constraints_protect_all_resources_with_adjacent_ranges
     # another beginning at 10:00, while all three resource ids are guarded.
 
 
+def test_booking_input_requires_aware_times_and_a_positive_range():
+    now = datetime.now(UTC).replace(microsecond=0)
+    common = {
+        "category": "two_wheeler",
+        "kind": "practical",
+        "instructor_id": 3,
+        "route_id": 7,
+    }
+    with pytest.raises(ValidationError):
+        BookingCreate(
+            **common,
+            start_at=now.replace(tzinfo=None),
+            end_at=now + timedelta(hours=1),
+        )
+    with pytest.raises(ValidationError):
+        BookingCreate(**common, start_at=now, end_at=now)
+
+
+def test_scheduling_router_exposes_booking_availability_and_timetable_contracts():
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    paths = app.openapi()["paths"]
+    assert "/api/v1/scheduling/availability" in paths
+    assert "/api/v1/scheduling/bookings" in paths
+    assert "/api/v1/scheduling/waitlist" in paths
+
+
 @pytest.fixture(scope="module")
 def isolated_postgres():
     """Opt-in only; creates and removes a private schema in a dedicated *_test DB."""
@@ -147,3 +174,62 @@ def test_postgres_adjacent_reservations_succeed_and_rollback_releases_slot(isola
         assert count == 2
 
 
+def test_postgres_simultaneous_bookings_for_same_vehicle_have_one_winner(
+    isolated_postgres, monkeypatch
+):
+    setup = Session(isolated_postgres)
+    manager, students, instructors, vehicle, route = _seed_scheduling_data(
+        setup, extra_resources=2
+    )
+    manager_id = manager.id
+    student_ids = list(students)
+    instructor_ids = list(instructors)
+    vehicle_id, route_id = vehicle.id, route.id
+    setup.commit()
+    setup.close()
+
+    monkeypatch.setattr(service, "_credit_service", lambda: (lambda *_: None, lambda *_: None))
+    original_conflict = service._booking_conflict
+    barrier = __import__("threading").Barrier(2)
+
+    def synchronized_conflict(db, **kwargs):
+        conflict = original_conflict(db, **kwargs)
+        if kwargs.get("vehicle_id") == vehicle_id:
+            barrier.wait(timeout=10)
+        return conflict
+
+    monkeypatch.setattr(service, "_booking_conflict", synchronized_conflict)
+    start = datetime.now(UTC) + timedelta(days=2)
+    start = start.replace(hour=6, minute=0, second=0, microsecond=0)
+    actor = SimpleNamespace(id=manager_id, role="manager")
+
+    def reserve(index):
+        with Session(isolated_postgres) as db:
+            request = BookingCreate(
+                student_id=student_ids[index],
+                instructor_id=instructor_ids[index],
+                vehicle_id=vehicle_id,
+                route_id=route_id,
+                category="two_wheeler",
+                kind="practical",
+                start_at=start,
+                end_at=start + timedelta(hours=1),
+                pickup="School",
+                dropoff="Campus",
+            )
+            try:
+                service.create_booking(db, actor, request)
+                db.commit()
+                return "confirmed"
+            except HTTPException as error:
+                db.rollback()
+                return error.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(reserve, (0, 1)))
+    assert sorted(outcomes, key=str) == [409, "confirmed"]
+    with Session(isolated_postgres) as db:
+        count = db.scalar(
+            select(func.count(Booking.id)).where(Booking.vehicle_id == vehicle_id)
+        )
+        assert count == 1

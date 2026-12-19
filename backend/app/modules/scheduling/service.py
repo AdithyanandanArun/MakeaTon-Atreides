@@ -310,6 +310,283 @@ def _validate_resources(
     return selected_vehicle.id, instructor_id
 
 
+def create_booking(db: Session, user: Account, request: BookingCreate) -> Booking:
+    """Validate and flush a lesson/test reservation in the caller's transaction."""
+    if request.kind == "test" and user.role not in ("manager", "staff"):
+        raise HTTPException(403, "Only staff can schedule driving tests.")
+    if user.role == "student":
+        student_id = user.id
+        if request.student_id is not None and request.student_id != user.id:
+            raise HTTPException(403, "Students can only book for themselves.")
+    elif user.role in ("manager", "staff"):
+        student_id = request.student_id
+    else:
+        raise HTTPException(403, "This account cannot create a booking.")
+    if request.kind in ("trial", "practical") and student_id is None:
+        raise HTTPException(422, "A student is required for a lesson booking.")
+    if request.kind == "test" and student_id is not None:
+        _validate_student(db, student_id, "practical", lock=True)
+
+    _validate_window(
+        request.start_at, request.end_at, request.kind, db, request.category
+    )
+    selected_vehicle_id, instructor_id = _validate_resources(
+        db,
+        kind=request.kind,
+        category=request.category,
+        student_id=student_id,
+        instructor_id=request.instructor_id,
+        vehicle_id=request.vehicle_id,
+        route_id=request.route_id,
+        pickup=request.pickup,
+        dropoff=request.dropoff,
+        start_at=request.start_at,
+        end_at=request.end_at,
+    )
+    booking = Booking(
+        student_id=student_id,
+        instructor_id=instructor_id,
+        vehicle_id=selected_vehicle_id,
+        route_id=request.route_id,
+        category=request.category,
+        start_at=request.start_at,
+        end_at=request.end_at,
+        status="confirmed",
+        kind=request.kind,
+        pickup=request.pickup,
+        dropoff=request.dropoff,
+        note=request.note,
+    )
+    db.add(booking)
+    try:
+        # First flush allocates the booking id before the ledger entry; the
+        # reservation and booking still share the same database transaction.
+        db.flush()
+        if request.kind == "practical" or (
+            request.kind == "test" and student_id is not None
+        ):
+            reserve_credit, _settle_credit = _credit_service()
+            reserve_credit(db, booking)
+        _event(db, "booking.confirmed", booking, kind=booking.kind)
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            409, "That resource was booked by another request."
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    return booking
+
+
+def _offer_waitlist(db: Session, booking: Booking) -> None:
+    if booking.student_id is None:
+        return
+    candidate = db.scalar(
+        select(WaitlistEntry)
+        .where(
+            WaitlistEntry.status == "waiting",
+            WaitlistEntry.category == booking.category,
+            WaitlistEntry.kind == booking.kind,
+            WaitlistEntry.date_from
+            <= booking.start_at.astimezone(
+                _timezone(settings_for(db)["timezone_name"])
+            ).date(),
+            WaitlistEntry.date_to
+            >= booking.start_at.astimezone(
+                _timezone(settings_for(db)["timezone_name"])
+            ).date(),
+            (WaitlistEntry.preferred_instructor_id.is_(None))
+            | (WaitlistEntry.preferred_instructor_id == booking.instructor_id),
+        )
+        .order_by(WaitlistEntry.created_at, WaitlistEntry.id)
+        .with_for_update(skip_locked=True)
+        .limit(1)
+    )
+    if candidate is None:
+        return
+    if candidate.preferred_instructor_id is None:
+        candidate.preferred_instructor_id = booking.instructor_id
+    candidate.status = "offered"
+    candidate.offered_start_at = booking.start_at
+    candidate.offered_end_at = booking.end_at
+    candidate.offered_vehicle_id = booking.vehicle_id
+    _event(
+        db,
+        "scheduling.waitlist_offer",
+        student_id=candidate.student_id,
+        waitlist_entry_id=candidate.id,
+        start_at=booking.start_at.isoformat(),
+        end_at=booking.end_at.isoformat(),
+        category=booking.category,
+    )
+
+
+def cancel_booking(db: Session, booking: Booking, actor: Account) -> Booking:
+    """Cancel a confirmed lesson and hand the newly-opened slot to the waitlist."""
+    _assert_booking_access(booking, actor)
+    if booking.status == "cancelled":
+        return booking
+    if booking.status != "confirmed":
+        raise HTTPException(409, "Only confirmed bookings can be cancelled.")
+    if actor.role == "student":
+        lead = timedelta(hours=settings_for(db)["cancellation_notice_hours"])
+        if booking.start_at.astimezone(UTC) < datetime.now(UTC) + lead:
+            raise HTTPException(409, "This booking is within the cancellation window.")
+    booking.status = "cancelled"
+    db.flush()
+    if booking.kind in ("practical", "test") and booking.student_id is not None:
+        _reserve_credit, settle_credit = _credit_service()
+        settle_credit(db, booking)
+    _event(db, "booking.cancelled", booking)
+    _offer_waitlist(db, booking)
+    db.flush()
+    return booking
+
+
+def reschedule_booking(
+    db: Session, booking: Booking, actor: Account, request: BookingReschedule
+) -> Booking:
+    """Move an existing confirmed lesson after rechecking all constraints."""
+    _assert_booking_access(booking, actor)
+    if booking.status != "confirmed":
+        raise HTTPException(409, "Only confirmed bookings can be rescheduled.")
+    if actor.role == "student":
+        lead = timedelta(hours=settings_for(db)["cancellation_notice_hours"])
+        if booking.start_at.astimezone(UTC) < datetime.now(UTC) + lead:
+            raise HTTPException(409, "This booking is within the rescheduling window.")
+    _validate_window(
+        request.start_at, request.end_at, booking.kind, db, booking.category
+    )
+    selected_vehicle_id, instructor_id = _validate_resources(
+        db,
+        kind=booking.kind,
+        category=booking.category,
+        student_id=booking.student_id,
+        instructor_id=(
+            request.instructor_id
+            if request.instructor_id is not None
+            else booking.instructor_id
+        ),
+        vehicle_id=request.vehicle_id,
+        route_id=booking.route_id,
+        pickup=booking.pickup,
+        dropoff=booking.dropoff,
+        start_at=request.start_at,
+        end_at=request.end_at,
+        omit_booking_id=booking.id,
+    )
+    previous = {
+        "start_at": booking.start_at.isoformat(),
+        "end_at": booking.end_at.isoformat(),
+    }
+    booking.start_at = request.start_at
+    booking.end_at = request.end_at
+    booking.vehicle_id = selected_vehicle_id
+    booking.instructor_id = instructor_id
+    db.flush()
+    _event(
+        db,
+        "booking.rescheduled",
+        booking,
+        previous=previous,
+        start_at=booking.start_at.isoformat(),
+        end_at=booking.end_at.isoformat(),
+    )
+    db.flush()
+    return booking
+
+
+def _assert_booking_access(booking: Booking, actor: Account) -> None:
+    if actor.role in ("manager", "staff"):
+        return
+    if actor.role == "student" and booking.student_id == actor.id:
+        return
+    if actor.role == "instructor" and booking.instructor_id == actor.id:
+        return
+    raise HTTPException(403, "This booking is not assigned to your account.")
+
+
+def get_visible_booking(
+    db: Session, booking_id: int, actor: Account, *, for_update: bool = False
+) -> Booking:
+    query = select(Booking).where(Booking.id == booking_id)
+    if for_update:
+        query = query.with_for_update()
+    booking = db.scalar(query)
+    if booking is None:
+        raise HTTPException(404, "Booking not found.")
+    _assert_booking_access(booking, actor)
+    return booking
+
+
+def list_bookings(
+    db: Session,
+    actor: Account,
+    *,
+    start_at: datetime | None = None,
+    end_at: datetime | None = None,
+    status: str | None = None,
+    limit: int = 100,
+) -> list[Booking]:
+    query = select(Booking)
+    if actor.role == "student":
+        query = query.where(Booking.student_id == actor.id)
+    elif actor.role == "instructor":
+        query = query.where(Booking.instructor_id == actor.id)
+    elif actor.role not in ("manager", "staff"):
+        raise HTTPException(403, "This account cannot view bookings.")
+    if start_at is not None:
+        query = query.where(Booking.start_at >= start_at)
+    if end_at is not None:
+        query = query.where(Booking.start_at < end_at)
+    if status is not None:
+        query = query.where(Booking.status == status)
+    return db.scalars(query.order_by(Booking.start_at).limit(limit)).all()
+
+
+def booking_views(db: Session, bookings: list[Booking]) -> list[dict]:
+    """Add readable resource names for the calendar without N+1 lookups."""
+    if not bookings:
+        return []
+    from sqlalchemy.orm import aliased
+
+    from app.modules.fleet.models import Vehicle
+    from app.modules.routes.models import Route
+
+    student_account = aliased(Account)
+    instructor_account = aliased(Account)
+    details = db.execute(
+        select(
+            Booking.id,
+            student_account.name,
+            instructor_account.name,
+            Vehicle.plate,
+            Route.name,
+        )
+        .select_from(Booking)
+        .outerjoin(student_account, student_account.id == Booking.student_id)
+        .outerjoin(instructor_account, instructor_account.id == Booking.instructor_id)
+        .outerjoin(Vehicle, Vehicle.id == Booking.vehicle_id)
+        .outerjoin(Route, Route.id == Booking.route_id)
+        .where(Booking.id.in_([booking.id for booking in bookings]))
+    ).all()
+    by_id = {
+        row.id: {
+            "student_name": row[1],
+            "instructor_name": row[2],
+            "vehicle_plate": row[3],
+            "route_name": row[4],
+        }
+        for row in details
+    }
+    return [
+        BookingRead.model_validate(booking).model_dump() | by_id.get(booking.id, {})
+        for booking in bookings
+    ]
+
+
 def list_availability(
     db: Session,
     *,
@@ -475,6 +752,95 @@ def create_recurring_schedule(db: Session, request) -> RecurringSchedule:
     db.add(schedule)
     db.flush()
     return schedule
+
+
+def create_waitlist_entry(
+    db: Session, user: Account, request: WaitlistCreate
+) -> WaitlistEntry:
+    if user.role == "student":
+        student_id = user.id
+    elif user.role in ("manager", "staff"):
+        # Staff may create a waitlist entry on behalf of a selected student.
+        raise HTTPException(422, "Staff-created waitlist entries require a student id.")
+    else:
+        raise HTTPException(403, "This account cannot join the waitlist.")
+    _validate_student(db, student_id, request.kind)
+    if request.route_id is not None:
+        _route_service()(
+            db, request.route_id, request.category, request.pickup, request.dropoff
+        )
+    entry = WaitlistEntry(
+        student_id=student_id,
+        category=request.category,
+        kind=request.kind,
+        preferred_instructor_id=request.preferred_instructor_id,
+        route_id=request.route_id,
+        pickup=request.pickup,
+        dropoff=request.dropoff,
+        date_from=request.date_from,
+        date_to=request.date_to,
+        status="waiting",
+    )
+    db.add(entry)
+    db.flush()
+    return entry
+
+
+def list_waitlist(db: Session, actor: Account) -> list[WaitlistEntry]:
+    query = select(WaitlistEntry)
+    if actor.role == "student":
+        query = query.where(WaitlistEntry.student_id == actor.id)
+    elif actor.role not in ("manager", "staff"):
+        raise HTTPException(403, "This account cannot view the waitlist.")
+    return db.scalars(query.order_by(WaitlistEntry.created_at.desc()).limit(200)).all()
+
+
+def cancel_waitlist_entry(
+    db: Session, entry: WaitlistEntry, actor: Account
+) -> WaitlistEntry:
+    if actor.role not in ("manager", "staff") and not (
+        actor.role == "student" and actor.id == entry.student_id
+    ):
+        raise HTTPException(403, "This waitlist entry is not assigned to your account.")
+    if entry.status in ("booked", "cancelled"):
+        return entry
+    entry.status = "cancelled"
+    db.flush()
+    return entry
+
+
+def accept_waitlist_offer(
+    db: Session, entry: WaitlistEntry, actor: Account, vehicle_id: int
+) -> Booking:
+    from app.modules.scheduling.schemas import BookingCreate
+
+    if actor.role != "student" or actor.id != entry.student_id:
+        raise HTTPException(403, "Only the student may accept this waitlist offer.")
+    if (
+        entry.status != "offered"
+        or entry.offered_start_at is None
+        or entry.offered_end_at is None
+        or entry.offered_vehicle_id != vehicle_id
+    ):
+        raise HTTPException(409, "This waitlist entry has no open offer.")
+    booking = create_booking(
+        db,
+        actor,
+        BookingCreate(
+            category=entry.category,
+            kind=entry.kind,
+            start_at=entry.offered_start_at,
+            end_at=entry.offered_end_at,
+            instructor_id=entry.preferred_instructor_id,
+            vehicle_id=vehicle_id,
+            route_id=entry.route_id,
+            pickup=entry.pickup,
+            dropoff=entry.dropoff,
+        ),
+    )
+    entry.status = "booked"
+    db.flush()
+    return booking
 
 
 def commit_or_conflict(db: Session) -> None:

@@ -238,6 +238,12 @@ def reserve_vehicle(
     )
     if vehicle is None:
         raise HTTPException(404, "Vehicle not found.")
+    if payload.kind == "test" and payload.student_id is not None:
+        from app.modules.scheduling.service import create_booking
+        from app.modules.scheduling.schemas import BookingCreate
+        booking = create_booking(db, user, BookingCreate(**payload.model_dump(), category=vehicle.category))
+        db.commit()
+        return booking
     if not vehicle.active:
         raise HTTPException(409, "Inactive vehicles cannot be reserved.")
     if _has_vehicle_conflict(db, vehicle.id, payload.start_at, payload.end_at):
