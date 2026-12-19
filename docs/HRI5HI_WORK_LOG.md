@@ -9,7 +9,7 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 | [#21](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/21) | Build the learning centre and resource assignments | Completed |
 | [#22](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/22) | Implement quizzes, practice exams and learner’s licence mock tests | Completed |
 | [#23](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/23) | Record practical skills, instructor feedback and driving readiness | Completed |
-| [#26](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/26) | Implement in-app notifications and reminders | Pending |
+| [#26](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/26) | Implement in-app notifications and reminders | Completed |
 | [#27](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/27) | Visualize journey stages and student progress | Pending |
 | [#24](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/24) | Build the student dashboard and aggregate journey data | Pending |
 | [#25](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/25) | Build the instructor learning dashboard | Pending |
@@ -120,3 +120,35 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 5. **Verification**
    - Added `backend/tests/test_practical_assessments.py` testing default 2W/4W rubrics, non-completed lesson rejection (`422`), category mismatch rejection (`422`), duplicate lesson assessment blocking (`409`), cross-instructor handover & improving trends, strict separation between 100% mastery and readiness approval, and student self-isolation (`403`).
    - Verified `pytest` (9/9 passed), `alembic upgrade head --sql` (`0003_learning_exams` -> `0004_practical_assessments`), and `npm run build`.
+
+---
+
+## Issue #26 — Implement in-app notifications and reminders
+
+### What was built
+1. **Replaceable External Adapters (`backend/app/integrations/notifications.py`)**
+   - Defined `NotificationChannelAdapter` protocol, `DeliveryMessage`, `DeliveryResult`, and `NotificationAdapterRegistry`.
+   - Shipped zero-dependency `NoOpChannelAdapter` defaults for `email`, `sms`, and `whatsapp` so all core workflows run without external providers while allowing drop-in provider replacement via `adapter_registry.register(...)`.
+
+2. **Database Schema & Alembic Migration (`backend/app/modules/notifications/models.py`, `backend/migrations/versions/0005_notifications.py`)**
+   - `notifications`: stores recipient-scoped alerts for all 8 coordinated lifecycle event types (`registration`, `document_review`, `resource_assignment`, `lesson_booking`, `lesson_cancellation`, `instructor_reassignment`, `test_appointment`, `payment_reminder`), structured JSON `payload`, unique `dedupe_key`, and read timestamps.
+   - `notification_deliveries`: logs optional external dispatch outcomes (`pending`, `sent`, `skipped`, `failed`) per `(notification_id, channel)`.
+
+3. **Rollback-Safe Transactional Staging & Deduplication (`backend/app/modules/notifications/service.py`)**
+   - `stage_notification(db, ...)` inserts the in-app notification inside the caller's active SQLAlchemy transaction and attaches `after_commit` / `after_rollback` listeners on the session.
+   - If the business transaction (booking, document review, payment, etc.) **rolls back**, the in-app notification row rolls back automatically AND all queued external adapter dispatches are discarded — zero phantom alerts ever fire.
+   - Re-sending with an existing `dedupe_key` returns `deduplicated=True` without creating duplicate rows or re-firing external channels.
+
+4. **API Endpoints (`backend/app/modules/notifications/router.py`, mounted under `/api/v1/notifications`)**
+   - `GET /api/v1/notifications` — paginated user notification centre (`unread_only`, `event_type` filters).
+   - `GET /api/v1/notifications/unread-count` — fast header badge count.
+   - `PATCH /api/v1/notifications/{notification_id}/read` & `POST /api/v1/notifications/read-all` — recipient-scoped read controls.
+   - `POST /api/v1/notifications/events` — staff/system idempotent event & reminder emitter.
+   - `GET /api/v1/notifications/adapters` — inspect configured optional email/SMS/WhatsApp adapters.
+
+5. **Frontend UI (`frontend/src/features/notifications/NotificationCentrePage.jsx`, `frontend/src/app/routes.jsx`)**
+   - Added `/notifications` with event-type & unread filters, Mark Read / Mark All Read, deep-link action buttons, staff reminder composer with `dedupe_key`, adapter status panel, and live unread badge in the top navigation bar.
+
+6. **Verification**
+   - Added `backend/tests/test_notifications.py` verifying deduplication, per-user isolation (`403`), **transaction rollback safety** (0 DB rows and 0 external calls on rollback), post-commit external delivery, and replaceable adapters.
+   - Verified `pytest` (11/11 passed), `alembic upgrade head --sql` (`0004_practical_assessments` -> `0005_notifications`), and `npm run build`.

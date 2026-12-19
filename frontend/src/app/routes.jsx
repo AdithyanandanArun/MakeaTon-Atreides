@@ -7,6 +7,8 @@ import { LessonAssessmentPage } from '../features/assessments/LessonAssessmentPa
 import { AssessmentPage } from '../features/learning/AssessmentPage.jsx';
 import { LearningCentrePage } from '../features/learning/LearningCentrePage.jsx';
 import { ResourceAdminPage } from '../features/learning/ResourceAdminPage.jsx';
+import { NotificationCentrePage } from '../features/notifications/NotificationCentrePage.jsx';
+import { getUnreadCount } from '../features/notifications/notificationsApi.js';
 
 function SessionTokenBar() {
   const { token, user, setToken, clearToken } = useAuth();
@@ -71,6 +73,25 @@ function SessionTokenBar() {
 }
 
 function Layout() {
+  const { token, user } = useAuth();
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (!token || !user) {
+      setUnreadCount(0);
+      return;
+    }
+    let active = true;
+    getUnreadCount(token)
+      .then((res) => {
+        if (active) setUnreadCount(res.unread_count || 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [token, user]);
+
   const navClass = ({ isActive }) =>
     isActive ? 'font-semibold text-blue-700' : 'text-slate-700 hover:text-blue-700';
 
@@ -84,6 +105,9 @@ function Layout() {
           <NavLink to="/learning/exams" className={navClass}>Quizzes &amp; Exams</NavLink>
           <NavLink to="/assessments" className={navClass}>Skill Assessments</NavLink>
           <NavLink to="/learning/manage" className={navClass}>Manage Resources</NavLink>
+          <NavLink to="/notifications" className={navClass}>
+            Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
+          </NavLink>
           <NavLink to="/project" className={navClass}>Project status</NavLink>
           <SessionTokenBar />
         </nav>
@@ -145,6 +169,7 @@ export function AppRoutes() {
         <Route path="learning/exams" element={<AssessmentPage />} />
         <Route path="assessments" element={<LessonAssessmentPage />} />
         <Route path="learning/manage" element={<ResourceAdminPage />} />
+        <Route path="notifications" element={<NotificationCentrePage />} />
         <Route path="project" element={<ProjectStatus />} />
         <Route
           path="*"
