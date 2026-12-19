@@ -8,7 +8,7 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 |---|---|---|
 | [#21](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/21) | Build the learning centre and resource assignments | Completed |
 | [#22](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/22) | Implement quizzes, practice exams and learner’s licence mock tests | Completed |
-| [#23](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/23) | Record practical skills, instructor feedback and driving readiness | Pending |
+| [#23](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/23) | Record practical skills, instructor feedback and driving readiness | Completed |
 | [#26](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/26) | Implement in-app notifications and reminders | Pending |
 | [#27](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/27) | Visualize journey stages and student progress | Pending |
 | [#24](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/24) | Build the student dashboard and aggregate journey data | Pending |
@@ -90,3 +90,33 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 5. **Verification**
    - Added `backend/tests/test_learning_exams.py` testing question-bank RBAC, hidden answer keys prior to submission, server-side grading, explanation reveal, duplicate submit blocking (`409`), timer expiry (`timed_out`), weak-topic calculation, and LL mock test readiness.
    - Verified `pytest` (7/7 passed), `alembic upgrade head --sql` (`0002_learning_resources` -> `0003_learning_exams`), and `npm run build`.
+
+---
+
+## Issue #23 — Record practical skills, instructor feedback and driving readiness
+
+### What was built
+1. **Skill Rubrics, Assessments & Readiness Schema (`backend/app/modules/assessments/models.py`, `backend/migrations/versions/0004_practical_assessments.py`)**
+   - `skill_rubric_items`: weighted 2W (5 default skills) and 4W (6 default skills) practical skill rubrics, extensible by managers/technical staff.
+   - `lesson_assessments`: persisted strictly against completed lessons (`lesson_status = 'completed'` enforced by validation & DB `CHECK` constraint) with unique `(lesson_id, student_id)`, storing `instructor_id`, `instructor_name`, `objectives`, `weaknesses`, `feedback`, `next_lesson_focus`, and `test_recommendation`.
+   - `lesson_skill_ratings`: 1–5 skill scores per rubric item per completed lesson.
+   - `driving_readiness_records`: explicit driving-test readiness approvals/deferrals (`not_ready`, `in_review`, `ready_for_test`, `deferred`) storing rationale, approver, source assessment link, and `mastery_snapshot_pct`.
+
+2. **Cross-Instructor Handover & Separate Mastery vs. Readiness (`backend/app/modules/assessments/service.py`)**
+   - Any authorized instructor or staff member can inspect prior assessments across instructors (`GET /api/v1/assessments/students/{student_id}/lessons`) including recurring weakness frequencies and next-lesson focus notes.
+   - **Mastery (`get_student_mastery`)** computes weighted overall mastery % (0–100%), per-skill latest/average scores, trend (`improving` / `steady` / `declining`), and weak skills (`score <= 2` or average `< 3.0`).
+   - **Readiness (`get_student_readiness`)** is calculated **independently** from mastery so 100% skill mastery does not automatically mark a student `ready_for_test` until an authorized instructor/manager records a formal readiness approval; exposed for licensing (#6), operations, and dashboards (#24, #25, #27).
+
+3. **API Endpoints (`backend/app/modules/assessments/router.py`, mounted under `/api/v1/assessments`)**
+   - `GET /api/v1/assessments/rubrics` & `POST /api/v1/assessments/rubrics` — list/add 2W & 4W rubric items.
+   - `POST /api/v1/assessments/lessons` — persist assessment against a completed lesson (instructor, manager, admin).
+   - `GET /api/v1/assessments/students/{student_id}/lessons` — paginated cross-instructor handover history.
+   - `GET /api/v1/assessments/students/{student_id}/mastery` — separate weighted skill mastery & recurring weaknesses.
+   - `POST /api/v1/assessments/students/{student_id}/readiness` & `GET /api/v1/assessments/students/{student_id}/readiness` — record & publish driving-test readiness decisions.
+
+4. **Frontend UI (`frontend/src/features/assessments/LessonAssessmentPage.jsx`, `frontend/src/app/routes.jsx`)**
+   - Added `/assessments` supporting query deep-links (`?student_id=...&lesson_id=...&vehicle_category=...`), side-by-side Practical Mastery & Driving Test Readiness panels, interactive 1–5 rubric scoring form, explicit readiness decision form, and full cross-instructor handover history.
+
+5. **Verification**
+   - Added `backend/tests/test_practical_assessments.py` testing default 2W/4W rubrics, non-completed lesson rejection (`422`), category mismatch rejection (`422`), duplicate lesson assessment blocking (`409`), cross-instructor handover & improving trends, strict separation between 100% mastery and readiness approval, and student self-isolation (`403`).
+   - Verified `pytest` (9/9 passed), `alembic upgrade head --sql` (`0003_learning_exams` -> `0004_practical_assessments`), and `npm run build`.

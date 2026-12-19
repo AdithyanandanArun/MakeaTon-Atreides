@@ -2,6 +2,7 @@
 from fastapi import APIRouter
 
 from app.api.contracts import ErrorResponse
+from app.modules.assessments.router import router as assessments_router
 from app.modules.learning.router import router as learning_router
 
 api_router = APIRouter(responses={
@@ -9,3 +10,4 @@ api_router = APIRouter(responses={
     for code in (400, 401, 403, 404, 409, 422, 500)
 })
 api_router.include_router(learning_router)
+api_router.include_router(assessments_router)
