@@ -42,6 +42,10 @@ class Booking(Base):
         CheckConstraint(
             "kind IN ('trial', 'practical', 'test', 'maintenance')", name="valid_kind"
         ),
+        CheckConstraint(
+            "journey_state IN ('scheduled', 'en_route', 'arrived', 'in_progress', 'completed', 'cancelled', 'no_show')",
+            name="valid_journey_state",
+        ),
         # The half-open range allows adjacent lessons. btree_gist is enabled in
         # the project's PostgreSQL migration by the migration owner.
         ExcludeConstraint(
@@ -92,6 +96,15 @@ class Booking(Base):
     pickup: Mapped[str | None] = mapped_column(String(240), nullable=True)
     dropoff: Mapped[str | None] = mapped_column(String(240), nullable=True)
     note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    journey_state: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="scheduled", server_default="scheduled"
+    )
+    actual_teaching_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    actual_teaching_ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -116,6 +129,7 @@ class SchedulingSettings(Base):
     booking_horizon_days: Mapped[int] = mapped_column(Integer, nullable=False, default=90)
     minimum_notice_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     cancellation_notice_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    late_cancellation_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
     max_trial_bookings: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -207,6 +221,42 @@ class SchedulingEvent(Base):
     )
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class BookingJourneyEvent(Base):
+    """Private, append-only pickup and teaching lifecycle updates for a booking."""
+
+    __tablename__ = "booking_journey_events"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('en_route', 'arrived', 'in_progress', 'completed', 'location')",
+            name="valid_event_type",
+        ),
+        CheckConstraint(
+            "latitude IS NULL OR latitude BETWEEN -90 AND 90",
+            name="valid_latitude",
+        ),
+        CheckConstraint(
+            "longitude IS NULL OR longitude BETWEEN -180 AND 180",
+            name="valid_longitude",
+        ),
+        Index("ix_booking_journey_booking_created", "booking_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    booking_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("bookings.id", ondelete="CASCADE"), nullable=False
+    )
+    actor_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("operations_accounts.id"), nullable=False
+    )
+    event_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    latitude: Mapped[float | None] = mapped_column(nullable=True)
+    longitude: Mapped[float | None] = mapped_column(nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

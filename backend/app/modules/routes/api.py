@@ -2,6 +2,7 @@ from typing import Literal, Annotated
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
+from app.integrations.maps import google_directions_url
 from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from .models import Route
 
@@ -28,6 +29,29 @@ def routes(db: DatabaseSession, user: OperationsUser):
     return db.scalars(
         query if user.role in ("manager", "staff", "instructor") else query.where(Route.active)
     ).all()
+
+
+@router.get("/{route_id}/directions")
+def directions(
+    route_id: int,
+    pickup: str,
+    dropoff: str,
+    db: DatabaseSession,
+    user: OperationsUser,
+):
+    route = db.get(Route, route_id)
+    if not route or not route.active:
+        raise HTTPException(404, "Active route not found.")
+    if pickup not in route.pickups or dropoff not in route.dropoffs:
+        raise HTTPException(422, "Choose pickup and drop-off stops from this route.")
+    return {
+        "route_id": route.id,
+        "route_name": route.name,
+        "pickup": pickup,
+        "dropoff": dropoff,
+        "waypoints": route.checkpoints,
+        "directions_url": google_directions_url(pickup, dropoff, route.checkpoints),
+    }
 
 
 @router.post("")

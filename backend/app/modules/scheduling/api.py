@@ -7,15 +7,20 @@ from pydantic import AwareDatetime
 from sqlalchemy import select
 
 from app.api.dependencies import OperationsUser, DatabaseSession
+from app.modules.scheduling import special as special_api
 from app.modules.scheduling import service
 from app.modules.scheduling.models import (
     Booking,
+    BookingJourneyEvent,
     RecurringSchedule,
     SchedulingEvent,
     WaitlistEntry,
 )
 from app.modules.scheduling.schemas import (
     AvailabilitySlot,
+    BookingJourneyEventRead,
+    BookingJourneyUpdate,
+    BookingReallocationBatch,
     BookingCreate,
     BookingRead,
     BookingReschedule,
@@ -25,6 +30,7 @@ from app.modules.scheduling.schemas import (
     SchedulingEventRead,
     SchedulingSettingsRead,
     SchedulingSettingsUpdate,
+    TeachingTimeCorrection,
     WaitlistAccept,
     WaitlistCreate,
     WaitlistRead,
@@ -134,6 +140,25 @@ def availability(
     )
 
 
+@router.get("/scheduling/capacity")
+def capacity(
+    db: DatabaseSession,
+    user: OperationsUser,
+    category: Literal["two_wheeler", "four_wheeler"],
+    kind: Literal["trial", "practical", "test"],
+    start_at: AwareDatetime,
+    end_at: AwareDatetime,
+):
+    _require_staff(user)
+    return service.capacity_report(
+        db,
+        category=category,
+        kind=kind,
+        range_start=start_at,
+        range_end=end_at,
+    )
+
+
 @router.post(
     "/scheduling/bookings", response_model=BookingRead, status_code=status.HTTP_201_CREATED
 )
@@ -177,6 +202,37 @@ def bookings(
 @router.get("/scheduling/bookings/{booking_id}", response_model=BookingRead)
 def booking(booking_id: int, db: DatabaseSession, user: OperationsUser):
     return service.booking_views(db, [service.get_visible_booking(db, booking_id, user)])[0]
+
+
+@router.get(
+    "/scheduling/bookings/{booking_id}/alternatives",
+    response_model=list[AvailabilitySlot],
+)
+def booking_alternatives(
+    booking_id: int,
+    db: DatabaseSession,
+    user: OperationsUser,
+    start_at: AwareDatetime,
+    end_at: AwareDatetime,
+):
+    row = service.get_visible_booking(db, booking_id, user)
+    if row.status != "confirmed" or row.kind == "maintenance":
+        raise HTTPException(409, "Only confirmed lessons and tests can be rescheduled.")
+    instructor_id = user.id if user.role == "instructor" else None
+    return service.list_availability(
+        db,
+        omit_booking_id=row.id,
+        category=row.category,
+        kind=row.kind,
+        range_start=start_at,
+        range_end=end_at,
+        student_id=row.student_id,
+        instructor_id=instructor_id,
+        preferred_instructor_id=row.instructor_id,
+        route_id=row.route_id,
+        pickup=row.pickup,
+        dropoff=row.dropoff,
+    )[:50]
 
 
 @router.get(
@@ -224,6 +280,67 @@ def update_booking_status(
     result = service.update_status(db, row, user, request)
     _commit(db)
     return service.booking_views(db, [result])[0]
+
+
+@router.post(
+    "/scheduling/bookings/{booking_id}/journey",
+    response_model=BookingRead,
+)
+def update_journey(
+    booking_id: int,
+    request: BookingJourneyUpdate,
+    db: DatabaseSession,
+    user: OperationsUser,
+):
+    row = service.get_visible_booking(db, booking_id, user, for_update=True)
+    result = service.record_journey_update(db, row, user, request)
+    _commit(db)
+    return service.booking_views(db, [result])[0]
+
+
+@router.get(
+    "/scheduling/bookings/{booking_id}/journey",
+    response_model=list[BookingJourneyEventRead],
+)
+def booking_journey(
+    booking_id: int, db: DatabaseSession, user: OperationsUser
+):
+    service.get_visible_booking(db, booking_id, user)
+    return db.scalars(
+        select(BookingJourneyEvent)
+        .where(BookingJourneyEvent.booking_id == booking_id)
+        .order_by(BookingJourneyEvent.created_at, BookingJourneyEvent.id)
+    ).all()
+
+
+@router.patch(
+    "/scheduling/bookings/{booking_id}/teaching-times",
+    response_model=BookingRead,
+)
+def correct_teaching_times(
+    booking_id: int,
+    request: TeachingTimeCorrection,
+    db: DatabaseSession,
+    user: OperationsUser,
+):
+    row = service.get_visible_booking(db, booking_id, user, for_update=True)
+    result = service.correct_teaching_times(db, row, user, request)
+    _commit(db)
+    return service.booking_views(db, [result])[0]
+
+
+@router.post(
+    "/scheduling/reallocation",
+    response_model=list[BookingRead],
+)
+def reallocate_bookings(
+    request: BookingReallocationBatch,
+    db: DatabaseSession,
+    user: OperationsUser,
+):
+    result = service.reallocate_bookings(db, user, request)
+    _commit(db)
+    return service.booking_views(db, result)
 
 
 @router.get("/scheduling/timetable", response_model=list[BookingRead])
@@ -295,3 +412,6 @@ def leave_waitlist(entry_id: int, db: DatabaseSession, user: OperationsUser):
     result = service.cancel_waitlist_entry(db, entry, user)
     _commit(db)
     return result
+
+
+router.include_router(special_api.router)

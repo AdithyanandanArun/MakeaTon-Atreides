@@ -1,16 +1,17 @@
 from datetime import datetime, timedelta, UTC
 from collections import Counter
 from sqlalchemy import select, func
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from app.modules.documents.models import Document
 from app.modules.licensing.models import Application
 from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from app.modules.billing.service import summary
 from app.modules.enquiries.models import Enquiry
 from app.modules.fleet.models import Vehicle
-from app.modules.instructors.models import Instructor
-from app.modules.instructors.service import SCHOOL, eligible
+from app.modules.fleet.service import eligible_vehicle
+from app.modules.instructors.service import SCHOOL, InstructorCalendar
 from app.modules.scheduling.models import Booking
+from app.modules.scheduling.service import booking_views
 from app.modules.students.models import Student
 from app.modules.identity.models import OperationsAccount as Account
 
@@ -32,40 +33,75 @@ def dashboard(db: DatabaseSession, user: OperationsUser):
         )
         .order_by(Booking.start_at)
     ).all()
-    busy = [
-        b
-        for b in bookings
-        if b.start_at <= now < b.end_at and b.status in ("confirmed", "attended")
-    ]
-    teachers = db.scalars(select(Instructor).where(Instructor.active)).all()
-    vehicles = db.scalars(select(Vehicle).where(Vehicle.active)).all()
+    upcoming = db.scalars(
+        select(Booking)
+        .where(Booking.status == "confirmed", Booking.start_at >= now)
+        .order_by(Booking.start_at, Booking.id)
+        .limit(6)
+    ).all()
+    busy_teachers, busy_vehicles = set(), set()
+    seconds = Counter()
+    for booking in bookings:
+        begin = booking.start_at
+        finish = booking.end_at
+        if begin.tzinfo is None:
+            begin = begin.replace(tzinfo=UTC)
+            finish = finish.replace(tzinfo=UTC)
+        if begin <= now < finish and booking.status in ("confirmed", "attended"):
+            busy_teachers.add(booking.instructor_id)
+            busy_vehicles.add(booking.vehicle_id)
+        if booking.kind != "maintenance" and booking.status != "no_show":
+            seconds[booking.vehicle_id] += (min(finish, end) - max(begin, start)).total_seconds()
+    until = now + timedelta(minutes=1)
+    calendar = InstructorCalendar(db, now, until)
     free = sum(
-        any(
-            eligible(db, t.id, c, now, now + timedelta(minutes=1)) for c in t.categories
-        )
-        and all(b.instructor_id != t.id for b in busy)
-        for t in teachers
+        teacher.id not in busy_teachers
+        and any(calendar.eligible(teacher.id, c, now, until) for c in teacher.categories)
+        for teacher in calendar.instructors.values()
     )
-    students = db.execute(select(Student, Account.name).join(Account)).all()
+    vehicles = db.execute(
+        select(Vehicle.id, Vehicle.plate, eligible_vehicle(until).label("eligible"))
+        .where(Vehicle.active)
+    ).all()
+    reviews = select(Document.student_id).where(Document.status == "pending")
+    applications = select(Application.student_id).where(
+        Application.status.not_in(("issued", "expired"))
+    )
+    reviewing = Student.id.in_(reviews)
+    applying = Student.id.in_(applications)
+    total, pending, review_count, application_count = db.execute(
+        select(
+            func.count(Student.id),
+            func.count().filter(Student.enrolled_at.is_(None)),
+            func.count().filter(reviewing),
+            func.count().filter(applying),
+        )
+    ).one()
+    # Keep names for today's timetable as well as the most recent admissions.
+    recent = select(Student.id).order_by(Student.id.desc()).limit(50)
+    students = db.execute(
+        select(Student.id, Account.name, reviewing, applying)
+        .join(Account, Account.id == Student.id)
+        .where(Student.id.in_(recent) | Student.id.in_([b.student_id for b in bookings]))
+        .order_by(Student.id.desc())
+    ).all()
     callbacks = db.scalar(
         select(func.count())
         .select_from(Enquiry)
         .where(Enquiry.status == "open", Enquiry.follow_up_at <= now)
     )
-    review_ids = set(db.scalars(select(Document.student_id).where(Document.status == "pending")))
-    licence_ids = set(db.scalars(select(Application.student_id).where(Application.status != "issued")))
     stats = dict(
-        students=len(students),
+        students=total,
         today_bookings=len(bookings),
         available_instructors=free,
         available_vehicles=sum(
-            all(b.vehicle_id != v.id for b in busy) for v in vehicles
+            v.eligible and v.id not in busy_vehicles for v in vehicles
         ),
         trials=sum(b.kind == "trial" for b in bookings),
         tests=sum(b.kind == "test" for b in bookings),
-        pending_registrations=sum(not s.enrolled_at for s, _ in students),
-        document_reviews=sum(s.id in review_ids for s, _ in students),
-        licence_applications=sum(s.id in licence_ids for s, _ in students),
+        pending_registrations=pending,
+        document_reviews=review_count,
+        licence_applications=application_count,
         callbacks_due=callbacks,
     )
     if user.role == "manager":
@@ -77,29 +113,14 @@ def dashboard(db: DatabaseSession, user: OperationsUser):
     return dict(
         stats=stats,
         bookings=bookings,
+        upcoming=booking_views(db, upcoming),
         workload=workload,
         vehicle_hours={
-            v.plate: round(
-                sum(
-                    (min(b.end_at, end) - max(b.start_at, start)).total_seconds()
-                    for b in bookings
-                    if b.vehicle_id == v.id
-                    and b.kind != "maintenance"
-                    and b.status != "no_show"
-                )
-                / 3600,
-                2,
-            )
-            for v in vehicles
+            v.plate: round(seconds[v.id] / 3600, 2) for v in vehicles
         },
         students=[
-            dict(
-                id=s.id,
-                name=n,
-                review_pending=s.id in review_ids,
-                application_pending=s.id in licence_ids,
-            )
-            for s, n in students
+            dict(id=sid, name=name, review_pending=review, application_pending=application)
+            for sid, name, review, application in students
         ],
     )
 

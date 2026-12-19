@@ -92,9 +92,9 @@ def student_snapshot(db: Session, student_id: str, category=None) -> StudentLife
         ) if lesson else None,
         credits_summary=_credits(db, sid, category), upcoming_appointments=[],
     )
-    for app in db.scalars(select(Application).filter_by(**scope)):
+    for app in db.scalars(select(Application).filter_by(**scope).where(Application.status != "expired")):
         attempts = db.scalars(select(TestAttempt).filter_by(application_id=app.id)
-                              .order_by(TestAttempt.number.desc())).all()
+                              .where(TestAttempt.outcome.is_distinct_from("cancelled")).order_by(TestAttempt.number.desc())).all()
         last = attempts[0] if attempts else None
         issued = db.get(IssuedLicence, app.id)
         if app.kind == "learner":

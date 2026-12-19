@@ -1,24 +1,40 @@
 """Manage the fleet and reserve vehicles for maintenance and driving tests."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.contracts import Page
-from app.api.dependencies import OperationsUser, DatabaseSession, staff
+from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from app.core.pagination import Pagination
 from app.modules.identity.models import OperationsAccount
 from app.modules.scheduling.models import Booking
-from .models import Vehicle
+
+from .models import Incident, Vehicle
+from .operations import router as operations_router
+from .service import eligible_vehicle
 
 router = APIRouter(prefix="/fleet", tags=["fleet"])
+router.include_router(operations_router)
 
 Category = Literal["two_wheeler", "four_wheeler"]
-Plate = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=2, max_length=32)]
+Plate = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, to_upper=True, min_length=2, max_length=32
+    ),
+]
 ActiveReservation = Booking.status.not_in(("cancelled", "no_show"))
 
 
@@ -29,6 +45,8 @@ class VehicleCreate(BaseModel):
 
     category: Category
     plate: Plate
+    model: str | None = Field(None, max_length=100)
+    dual_control: bool | None = None
 
 
 class VehicleUpdate(BaseModel):
@@ -39,6 +57,8 @@ class VehicleUpdate(BaseModel):
     category: Category | None = None
     active: bool | None = None
     plate: Plate | None = None
+    model: str | None = Field(None, max_length=100)
+    dual_control: bool | None = None
 
 
 class VehicleRead(BaseModel):
@@ -50,6 +70,8 @@ class VehicleRead(BaseModel):
     category: Category
     active: bool
     plate: str
+    model: str | None = None
+    dual_control: bool | None = None
 
 
 class FleetReservationCreate(BaseModel):
@@ -93,7 +115,9 @@ class BookingRead(BaseModel):
     dropoff: str | None
 
 
-def _has_vehicle_conflict(db: DatabaseSession, vehicle_id: int, start_at, end_at) -> bool:
+def _has_vehicle_conflict(
+    db: DatabaseSession, vehicle_id: int, start_at, end_at
+) -> bool:
     """Check all lesson, test and maintenance bookings for an interval overlap."""
     conflict = select(Booking.id).where(
         Booking.vehicle_id == vehicle_id,
@@ -111,7 +135,9 @@ def require_fleet_access(user: OperationsAccount) -> None:
 
 @router.get("/vehicles", response_model=Page[VehicleRead])
 def list_vehicles(
-    db: DatabaseSession, user: OperationsUser, pagination: Annotated[Pagination, Depends()]
+    db: DatabaseSession,
+    user: OperationsUser,
+    pagination: Annotated[Pagination, Depends()],
 ) -> Page[VehicleRead]:
     """List fleet records, hiding inactive vehicles from non-staff accounts."""
     query = select(Vehicle)
@@ -142,8 +168,10 @@ def list_fleet_bookings(
     """List maintenance and test reservations for the fleet calendar."""
     require_fleet_access(user)
     query = select(Booking).where(Booking.kind.in_(("maintenance", "test")))
-    count_query = select(func.count()).select_from(Booking).where(
-        Booking.kind.in_(("maintenance", "test"))
+    count_query = (
+        select(func.count())
+        .select_from(Booking)
+        .where(Booking.kind.in_(("maintenance", "test")))
     )
     if user.role == "instructor":
         visible = (Booking.kind == "maintenance") | (Booking.instructor_id == user.id)
@@ -169,13 +197,18 @@ def list_fleet_bookings(
     )
 
 
-@router.post("/vehicles", response_model=VehicleRead, status_code=201)
+@router.post(
+    "/vehicles",
+    response_model=VehicleRead,
+    response_model_exclude_none=True,
+    status_code=201,
+)
 def create_vehicle(
     payload: VehicleCreate, db: DatabaseSession, user: OperationsUser
 ) -> Vehicle:
     """Register a vehicle; staff and managers own fleet administration."""
-    require_fleet_access(user)
-    vehicle = Vehicle(category=payload.category, plate=payload.plate)
+    staff(user)
+    vehicle = Vehicle(**payload.model_dump())
     db.add(vehicle)
     try:
         db.commit()
@@ -191,10 +224,25 @@ def update_vehicle(
     vehicle_id: int, payload: VehicleUpdate, db: DatabaseSession, user: OperationsUser
 ) -> Vehicle:
     """Edit vehicle classification, registration plate or active availability."""
-    require_fleet_access(user)
-    vehicle = db.get(Vehicle, vehicle_id)
+    staff(user)
+    vehicle = db.get(Vehicle, vehicle_id, with_for_update=True)
     if vehicle is None:
         raise HTTPException(404, "Vehicle not found.")
+    if payload.active and db.scalar(
+        select(Incident.id).filter_by(vehicle_id=vehicle_id, resolved_at=None)
+    ):
+        raise HTTPException(409, "A manager must close the incident before release.")
+    if (
+        (payload.category and payload.category != vehicle.category)
+        or payload.active is False
+        or payload.dual_control is False
+    ):
+        from .service import affected_query
+
+        if db.scalar(affected_query(vehicle_id).limit(1)):
+            raise HTTPException(
+                409, "Reallocate upcoming reservations or report a breakdown first."
+            )
     for field, value in payload.model_dump(exclude_unset=True).items():
         if value is not None:
             setattr(vehicle, field, value)
@@ -221,7 +269,7 @@ def vehicle_availability(
     if start_at is not None and end_at <= start_at:
         raise HTTPException(422, "end_at must be later than start_at.")
 
-    query = select(Vehicle).where(Vehicle.active.is_(True))
+    query = select(Vehicle).where(eligible_vehicle(end_at or datetime.now(UTC)))
     if category is not None:
         query = query.where(Vehicle.category == category)
     if start_at is not None:
@@ -251,11 +299,22 @@ def reserve_vehicle(
     if vehicle is None:
         raise HTTPException(404, "Vehicle not found.")
     if payload.kind == "test" and payload.student_id is not None:
-        from app.modules.scheduling.service import create_booking
         from app.modules.scheduling.schemas import BookingCreate
-        booking = create_booking(db, user, BookingCreate(**payload.model_dump(), category=vehicle.category))
+        from app.modules.scheduling.service import create_booking
+
+        booking = create_booking(
+            db, user, BookingCreate(**payload.model_dump(), category=vehicle.category)
+        )
         db.commit()
         return booking
+    if payload.kind == "test" and not db.scalar(
+        select(Vehicle.id).where(
+            Vehicle.id == vehicle.id, eligible_vehicle(payload.end_at)
+        )
+    ):
+        raise HTTPException(
+            409, "Vehicle is unavailable or its required documents have expired."
+        )
     if not vehicle.active:
         raise HTTPException(409, "Inactive vehicles cannot be reserved.")
     if _has_vehicle_conflict(db, vehicle.id, payload.start_at, payload.end_at):
@@ -279,6 +338,8 @@ def reserve_vehicle(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "The reservation conflicts with existing fleet data.") from exc
+        raise HTTPException(
+            409, "The reservation conflicts with existing fleet data."
+        ) from exc
     db.refresh(booking)
     return booking

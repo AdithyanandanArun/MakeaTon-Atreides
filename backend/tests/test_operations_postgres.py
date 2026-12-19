@@ -302,15 +302,164 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
         booking = call("POST", "/scheduling/bookings", lesson)
         login(coach_login)
         assert call("GET", "/scheduling/bookings")[0]["student_name"] == "Student"
+        from app.modules.scheduling import service as scheduling
+        from app.modules.billing.models import TeachingRecord
+
+        class LessonClock(datetime):
+            current = start
+
+            @classmethod
+            def now(cls, tz=None):
+                return cls.current.astimezone(tz)
+
+        monkeypatch.setattr(scheduling, "datetime", LessonClock)
         for state in ["attended", "completed", "completed"]:
+            if state == "completed":
+                LessonClock.current = start + timedelta(minutes=47)
             call(
                 "PATCH",
                 f"/scheduling/bookings/{booking['id']}/status",
                 dict(status=state),
             )
+        with sessions() as db:
+            assert db.scalars(select(TeachingRecord.actual_minutes)).one() == 47
         record = call("GET", f"/lessons/{booking['id']}/record")
         assert [e["event_type"] for e in record["history"]].count(
             "lesson.completed"
         ) == 1
         login(account)
         assert call("GET", "/billing/overview")["balances"][0]["used"] == 1
+
+
+def test_peak_demand_waitlist_and_reallocation(sessions):
+    """15 independent learners race for eight staff–vehicle pairs in one window."""
+    from sqlalchemy import event
+    from app.modules.scheduling import service
+    from app.modules.scheduling.models import WaitlistEntry
+    from app.modules.scheduling.schemas import WaitlistCreate
+
+    with sessions.begin() as db:
+        students = [convert(db, f"Learner {i}", f"98870000{i:02d}", "trial").id for i in range(15)]
+        coaches = [Account(name=f"Coach {i}", role="instructor") for i in range(8)]
+        vehicles = [Vehicle(plate=f"PK-{i}", category=category) for i in range(8)]
+        route = Route(name="Market", categories=[category], pickups=["North"], dropoffs=["East"],
+                      checkpoints=[], distance_km=8, duration_minutes=60, difficulty="beginner", active=True)
+        db.add_all([*coaches, *vehicles, route])
+        db.flush()
+        for coach in coaches:
+            db.add(Instructor(id=coach.id, qualifications="A", categories=[category],
+                              weekdays=list(range(7)), opens="06:00", closes="20:00", leave=[], active=True))
+
+    common = dict(kind="trial", category=category, route_id=route.id, pickup="North", dropoff="East")
+    barrier = Barrier(len(students))
+
+    def attempt(index):
+        pair = index % len(coaches)
+        sid = students[index]
+        with sessions() as db:
+            actor = db.get(Account, sid)
+            barrier.wait(timeout=30)
+            try:
+                booking = create_booking(db, actor, BookingCreate(
+                    **common, instructor_id=coaches[pair].id,
+                    start_at=start, end_at=start + hour,
+                ))
+                db.commit()
+                return booking.id
+            except HTTPException as exc:
+                assert exc.status_code == 409
+                db.rollback()
+                wait = WaitlistCreate(**common, date_from=start.date(), date_to=start.date())
+                entry = service.create_waitlist_entry(db, actor, wait)
+                assert service.create_waitlist_entry(db, actor, wait).id == entry.id
+                db.commit()
+                return None
+
+    with ThreadPoolExecutor(len(students)) as pool:
+        outcomes = list(pool.map(attempt, range(len(students))))
+    assert outcomes.count(None) == 7
+    with sessions.begin() as db:
+        bookings = db.scalars(select(Booking)).all()
+        assert len(bookings) == len({b.vehicle_id for b in bookings}) == len({b.instructor_id for b in bookings}) == 8
+        waiting = db.scalars(select(WaitlistEntry).order_by(WaitlistEntry.created_at, WaitlistEntry.id)).all()
+        assert len(waiting) == 7
+        queries = []
+        event.listen(db.connection(), "before_cursor_execute", lambda *args: queries.append(args[2]))
+        report = service.capacity_report(db, category=category, kind="trial", range_start=start,
+                                         range_end=start + timedelta(days=7))
+        assert len(queries) <= 12, f"{len(queries)} SQL calls for a week of slots"
+        first = report[0]
+        assert first["compatible_capacity"] == first["confirmed_allocations"] == 8
+        assert first["available_capacity"] == 0
+        assert first["unresolved_demand"] == first["waiting_requests"] == 7
+        queries.clear()
+        alternatives = service.list_availability(db, category=category, kind="trial", range_start=start,
+                                                 range_end=start + 3 * hour, student_id=waiting[0].student_id)
+        assert alternatives[0].start_at == start + hour
+        assert len(queries) <= 18, f"{len(queries)} SQL calls for alternative slots"
+        from app.modules.scheduling.schemas import BookingReschedule
+        original = bookings[0]
+        actor = db.get(Account, original.student_id)
+        alternative = service.list_availability(
+            db, category=category, kind="trial", range_start=start, range_end=start + 2 * hour,
+            student_id=actor.id, omit_booking_id=original.id,
+        )
+        assert any(slot.start_at == start + timedelta(minutes=30) for slot in alternative)
+        with pytest.raises(HTTPException) as conflict:
+            service.reschedule_booking(db, original, actor, BookingReschedule(
+                instructor_id=bookings[1].instructor_id, start_at=start + timedelta(minutes=30),
+                end_at=start + timedelta(minutes=90),
+            ))
+        assert conflict.value.status_code == 409
+        db.refresh(original)
+        assert original.status == "confirmed" and original.start_at == start
+        # Ineligible first entry is skipped. The next eligible invitation is single use.
+        db.get(Account, waiting[0].student_id).active = False
+        db.flush()
+        original = bookings[0]
+        service.cancel_booking(db, original, db.get(Account, original.student_id))
+        assert [w.status for w in waiting] == ["waiting", "offered"] + ["waiting"] * 5
+        offered = waiting[1]
+        learner = db.get(Account, offered.student_id)
+        replacement = service.accept_waitlist_offer(db, offered, learner, original.vehicle_id)
+        assert replacement.start_at == start
+        with pytest.raises(HTTPException) as err:
+            service.accept_waitlist_offer(db, offered, learner, original.vehicle_id)
+        assert err.value.status_code == 409
+        assert db.scalar(select(func.count()).select_from(Booking).where(Booking.status == "confirmed")) == 8
+
+
+@pytest.mark.parametrize(("minutes", "school", "consumed"), [
+    (179, False, 1), (180, False, 0), (181, False, 0), (10, True, 0),
+])
+def test_exact_cancellation_policy(sessions, monkeypatch, minutes, school, consumed):
+    from app.modules.billing.models import CreditLedger
+    from app.modules.scheduling import service
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (start - timedelta(minutes=minutes)).astimezone(tz)
+
+    monkeypatch.setattr(service, "datetime", Clock)
+    with sessions.begin() as db:
+        student = convert(db, "Learner", "9444234567", "enrolment")
+        manager = Account(name="Manager", role="manager")
+        vehicle = Vehicle(plate="CANCEL-TEST", category=category)
+        account = CreditAccount(student_id=student.id, category=category)
+        db.add_all([manager, vehicle, account])
+        db.flush()
+        lot = CreditLot(account_id=account.id, student_id=student.id, category=category,
+                        original_credits=1, available_credits=1)
+        booking = Booking(student_id=student.id, vehicle_id=vehicle.id, category=category,
+                          kind="practical", start_at=start, end_at=start + hour)
+        db.add_all([lot, booking])
+        db.flush()
+        reserve_credit(db, booking)
+        actor = manager if school else db.get(Account, student.id)
+        service.cancel_booking(db, booking, actor)
+        service.cancel_booking(db, booking, actor)
+        assert (lot.used_credits, lot.reserved_credits, lot.available_credits) == (consumed, 0, 1 - consumed)
+        assert list(db.scalars(select(CreditLedger.event_type).order_by(CreditLedger.id))) == [
+            "reserve", "late_cancel" if consumed else "cancel_release",
+        ]

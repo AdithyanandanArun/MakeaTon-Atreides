@@ -2,14 +2,18 @@
 
 from datetime import date, datetime
 from typing import Literal
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import ForeignKey, DateTime, func, select
+from sqlalchemy import DateTime, ForeignKey, func, select
 from sqlalchemy.orm import Mapped, mapped_column
+
 from app.api.dependencies import DatabaseSession, OperationsUser
-from .api import require_fleet_access
 from app.db.base import Base
+
+from .api import require_fleet_access
 from .models import Vehicle
+from .service import open_incident
 
 router = APIRouter(prefix="/fleet/logs")
 
@@ -60,7 +64,7 @@ def record(data: Entry, db: DatabaseSession, user: OperationsUser):
     if not vehicle:
         raise HTTPException(404, "Unknown vehicle.")
     if data.kind == "breakdown":
-        vehicle.active = False
+        open_incident(db, vehicle, user.id, data.details, "major")
     if data.kind == "fuel" and not data.litres:
         raise HTTPException(422, "Enter litres purchased.")
     if data.kind == "odometer" and data.odometer is None:

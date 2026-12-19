@@ -64,12 +64,16 @@ class BookingRead(BaseModel):
     pickup: str | None
     dropoff: str | None
     note: str | None
+    journey_state: str = "scheduled"
+    actual_teaching_started_at: datetime | None = None
+    actual_teaching_ended_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     student_name: str | None = None
     instructor_name: str | None = None
     vehicle_plate: str | None = None
     route_name: str | None = None
+    directions_url: str | None = None
 
 
 class SchedulingEventRead(BaseModel):
@@ -103,6 +107,7 @@ class SchedulingSettingsRead(BaseModel):
     booking_horizon_days: int
     minimum_notice_minutes: int
     cancellation_notice_hours: int
+    late_cancellation_minutes: int = 180
     max_trial_bookings: int
 
 
@@ -115,6 +120,7 @@ class SchedulingSettingsUpdate(BaseModel):
     booking_horizon_days: int = Field(ge=1, le=365)
     minimum_notice_minutes: int = Field(ge=0, le=10080)
     cancellation_notice_hours: int = Field(ge=0, le=720)
+    late_cancellation_minutes: int = Field(default=180, ge=0, le=10080)
     max_trial_bookings: int = Field(ge=1, le=10)
 
 
@@ -139,6 +145,7 @@ class RecurringScheduleRead(RecurringScheduleCreate):
 
 
 class WaitlistCreate(BaseModel):
+    student_id: int | None = Field(default=None, gt=0)
     category: Category
     kind: Literal["trial", "practical"]
     date_from: date
@@ -177,3 +184,82 @@ class WaitlistRead(BaseModel):
 
 class WaitlistAccept(BaseModel):
     vehicle_id: int
+
+
+class BookingJourneyUpdate(BaseModel):
+    state: Literal["en_route", "arrived", "in_progress", "completed"]
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    note: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_coordinates(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("latitude and longitude must be supplied together")
+        return self
+
+
+class BookingJourneyEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    booking_id: int
+    actor_id: int
+    event_type: str
+    latitude: float | None
+    longitude: float | None
+    note: str | None
+    created_at: datetime
+
+
+class TeachingTimeCorrection(BaseModel):
+    actual_teaching_started_at: AwareDatetime
+    actual_teaching_ended_at: AwareDatetime
+    reason: str = Field(min_length=5, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_duration(self):
+        if self.actual_teaching_ended_at <= self.actual_teaching_started_at:
+            raise ValueError("Actual teaching end must be after its start")
+        return self
+
+
+class BookingReallocationItem(BaseModel):
+    booking_id: int = Field(gt=0)
+    instructor_id: int | None = Field(default=None, gt=0)
+    vehicle_id: int | None = Field(default=None, gt=0)
+    start_at: AwareDatetime | None = None
+    end_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_replacement_interval(self):
+        if (self.start_at is None) != (self.end_at is None):
+            raise ValueError("Supply both replacement start_at and end_at")
+        if self.start_at is not None and self.end_at <= self.start_at:
+            raise ValueError("end_at must be after start_at")
+        return self
+
+
+class BookingReallocationBatch(BaseModel):
+    bookings: list[BookingReallocationItem] = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_unique_bookings(self):
+        ids = [item.booking_id for item in self.bookings]
+        if len(ids) != len(set(ids)):
+            raise ValueError("A booking may only appear once in a reallocation batch")
+        return self
+
+
+class CapacityPeriod(BaseModel):
+    start_at: datetime
+    end_at: datetime
+    category: Category
+    kind: StudentBookingKind
+    compatible_capacity: int
+    confirmed_allocations: int
+    available_capacity: int
+    waiting_requests: int
+    offered_requests: int
+    utilization: float
+    unresolved_demand: int

@@ -15,6 +15,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateTable
 
 from app.db.base import Base
+from app.modules.courses import models as course_models  # noqa: F401
+from app.modules.billing import models as billing_models  # noqa: F401
+from app.modules.notifications import models as notification_models  # noqa: F401
 from app.modules.fleet.models import Vehicle  # register external foreign-key targets
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
@@ -79,6 +82,7 @@ def test_status_settlement_is_after_transition_and_exactly_once(monkeypatch):
         settlement_statuses.append(current_booking.status)
 
     monkeypatch.setattr(service, "_credit_service", lambda: (lambda *_: None, settle_credit))
+    monkeypatch.setattr(service, "_teaching_service", lambda: lambda *_a, **_kw: None)
     monkeypatch.setattr(
         service,
         "_event",
@@ -133,7 +137,7 @@ def test_scheduling_router_exposes_booking_availability_and_timetable_contracts(
     assert "/api/v1/scheduling/waitlist" in paths
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def isolated_postgres():
     """Opt-in only; creates and removes a private schema in a dedicated *_test DB."""
     database_url = os.environ.get("SCHEDULING_TEST_DATABASE_URL")
@@ -258,10 +262,16 @@ def test_postgres_simultaneous_bookings_for_same_vehicle_have_one_winner(
     student_ids = list(students)
     instructor_ids = list(instructors)
     vehicle_id, route_id = vehicle.id, route.id
+    from app.modules.billing.models import CreditAccount, CreditLot
+    for sid in student_ids:
+        account = CreditAccount(student_id=sid, category="two_wheeler")
+        setup.add(account)
+        setup.flush()
+        setup.add(CreditLot(account_id=account.id, student_id=sid, category="two_wheeler",
+                            original_credits=1, available_credits=1))
     setup.commit()
     setup.close()
 
-    monkeypatch.setattr(service, "_credit_service", lambda: (lambda *_: None, lambda *_: None))
     original_conflict = service._booking_conflict
     barrier = __import__("threading").Barrier(2)
 
@@ -342,3 +352,57 @@ def test_preferences_prioritize_slots_and_limit_automatic_offers(isolated_postgr
         service.cancel_booking(db, booking, manager)
         entries = {row.student_id: row.status for row in db.scalars(select(WaitlistEntry))}
         assert entries == {students[1]: "waiting", students[2]: "offered"}
+
+
+def test_fifteen_concurrent_trials_share_eight_vehicles(isolated_postgres):
+    from threading import Barrier
+
+    with Session(isolated_postgres) as db:
+        manager, students, instructors, _, route = _seed_scheduling_data(db, extra_resources=15)
+        db.add_all([
+            Vehicle(category="two_wheeler", active=True, plate=f"POOL-{i}") for i in range(7)
+        ])
+        actor = SimpleNamespace(id=manager.id, role="manager")
+        route_id = route.id
+        db.commit()
+
+    start = (datetime.now(UTC) + timedelta(days=2)).replace(hour=6, minute=30, second=0, microsecond=0)
+    end = start + timedelta(hours=1)
+    ready = Barrier(15, timeout=15)
+    allocated = Barrier(15, timeout=15)
+
+    def reserve(index):
+        with Session(isolated_postgres) as db:
+            request = BookingCreate(
+                student_id=students[index], instructor_id=instructors[index], route_id=route_id,
+                category="two_wheeler", kind="trial", start_at=start, end_at=end,
+                pickup="School", dropoff="Campus",
+            )
+            db.connection()
+            ready.wait()
+            try:
+                service.create_booking(db, actor, request)
+            except HTTPException as error:
+                db.rollback()
+                assert error.status_code == 409 and "No vehicle" in error.detail
+                allocated.wait()
+                return students[index]
+            # Keep successful allocations uncommitted until every contender has tried.
+            allocated.wait()
+            db.commit()
+            return None
+
+    with ThreadPoolExecutor(max_workers=15) as pool:
+        rejected = [sid for sid in pool.map(reserve, range(15)) if sid is not None]
+    assert len(rejected) == 7
+    with Session(isolated_postgres) as db:
+        bookings = db.scalars(select(Booking)).all()
+        assert len(bookings) == len({row.vehicle_id for row in bookings}) == 8
+        assert all(row.status == "confirmed" for row in bookings)
+        assert {row.student_id for row in bookings} == set(students) - set(rejected)
+        for sid in rejected:
+            alternatives = service.list_availability(
+                db, student_id=sid, category="two_wheeler", kind="trial",
+                range_start=start, range_end=end + timedelta(hours=2),
+            )
+            assert alternatives and all(slot.start_at >= end for slot in alternatives)

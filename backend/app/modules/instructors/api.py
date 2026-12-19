@@ -1,13 +1,18 @@
-from datetime import date
+from datetime import date, time
 from typing import Annotated
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, AwareDatetime
+from pydantic import BaseModel, Field, AwareDatetime, ConfigDict, model_validator
 from sqlalchemy import select, func
 from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from app.modules.routes.api import Category
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.students.models import Student
-from .models import Instructor, Allocation
+from .models import (
+    Allocation,
+    Instructor,
+    InstructorAvailabilityBlock,
+    InstructorShift,
+)
 from .service import eligible
 
 router = APIRouter(prefix="/instructors")
@@ -23,6 +28,53 @@ class Profile(BaseModel):
     closes: Clock
     leave: list[date] = []
     active: bool = True
+
+
+class ShiftCreate(BaseModel):
+    weekday: int = Field(ge=0, le=6)
+    opens: Clock
+    closes: Clock
+    category: Category | None = None
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        if self.opens >= self.closes:
+            raise ValueError("Shift close time must be after open time")
+        return self
+
+
+class ShiftRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    instructor_id: int
+    weekday: int
+    opens: time
+    closes: time
+    category: Category | None
+    active: bool
+
+
+class AvailabilityBlockCreate(BaseModel):
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+    reason: str | None = Field(default=None, max_length=240)
+
+    @model_validator(mode="after")
+    def validate_range(self):
+        if self.end_at <= self.start_at:
+            raise ValueError("end_at must be after start_at")
+        return self
+
+
+class AvailabilityBlockRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    instructor_id: int
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+    reason: str | None
 
 
 @router.get("")
@@ -87,6 +139,110 @@ def save(data: Profile, db: DatabaseSession, user: OperationsUser):
         db.merge(InstructorAccountLink(account_id=account_id, instructor_id=data.id))
     db.commit()
     return profile
+
+
+def _manage_availability(user, instructor_id: int) -> None:
+    if user.role in ("manager", "staff"):
+        return
+    if user.role == "instructor" and user.id == instructor_id:
+        return
+    raise HTTPException(403, "You may only manage your own instructor availability.")
+
+
+@router.get("/{instructor_id}/shifts", response_model=list[ShiftRead])
+def shifts(instructor_id: int, db: DatabaseSession, user: OperationsUser):
+    _manage_availability(user, instructor_id)
+    return db.scalars(
+        select(InstructorShift)
+        .where(InstructorShift.instructor_id == instructor_id, InstructorShift.active.is_(True))
+        .order_by(InstructorShift.weekday, InstructorShift.opens, InstructorShift.id)
+    ).all()
+
+
+@router.post("/{instructor_id}/shifts", response_model=ShiftRead, status_code=201)
+def add_shift(
+    instructor_id: int,
+    data: ShiftCreate,
+    db: DatabaseSession,
+    user: OperationsUser,
+):
+    _manage_availability(user, instructor_id)
+    if db.get(Instructor, instructor_id) is None:
+        raise HTTPException(404, "Instructor not found.")
+    row = InstructorShift(
+        instructor_id=instructor_id,
+        weekday=data.weekday,
+        opens=time.fromisoformat(data.opens),
+        closes=time.fromisoformat(data.closes),
+        category=data.category,
+        active=True,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+@router.delete("/{instructor_id}/shifts/{shift_id}", status_code=204)
+def remove_shift(
+    instructor_id: int,
+    shift_id: int,
+    db: DatabaseSession,
+    user: OperationsUser,
+):
+    _manage_availability(user, instructor_id)
+    row = db.get(InstructorShift, shift_id)
+    if row is None or row.instructor_id != instructor_id:
+        raise HTTPException(404, "Instructor shift not found.")
+    row.active = False
+    db.commit()
+
+
+@router.get("/{instructor_id}/blocks", response_model=list[AvailabilityBlockRead])
+def availability_blocks(
+    instructor_id: int, db: DatabaseSession, user: OperationsUser
+):
+    _manage_availability(user, instructor_id)
+    return db.scalars(
+        select(InstructorAvailabilityBlock)
+        .where(InstructorAvailabilityBlock.instructor_id == instructor_id)
+        .order_by(InstructorAvailabilityBlock.start_at)
+    ).all()
+
+
+@router.post("/{instructor_id}/blocks", response_model=AvailabilityBlockRead, status_code=201)
+def add_availability_block(
+    instructor_id: int,
+    data: AvailabilityBlockCreate,
+    db: DatabaseSession,
+    user: OperationsUser,
+):
+    _manage_availability(user, instructor_id)
+    if db.get(Instructor, instructor_id) is None:
+        raise HTTPException(404, "Instructor not found.")
+    row = InstructorAvailabilityBlock(
+        instructor_id=instructor_id,
+        start_at=data.start_at,
+        end_at=data.end_at,
+        reason=data.reason,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+@router.delete("/{instructor_id}/blocks/{block_id}", status_code=204)
+def remove_availability_block(
+    instructor_id: int,
+    block_id: int,
+    db: DatabaseSession,
+    user: OperationsUser,
+):
+    _manage_availability(user, instructor_id)
+    row = db.get(InstructorAvailabilityBlock, block_id)
+    if row is None or row.instructor_id != instructor_id:
+        raise HTTPException(404, "Instructor availability block not found.")
+    db.delete(row)
+    db.commit()
 
 
 @router.put("/allocation/{student_id}")

@@ -14,9 +14,11 @@ from sqlalchemy.exc import IntegrityError
 from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
+from app.modules.fleet.service import document_limits, eligible_vehicle, last_day
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.scheduling.models import (
     Booking,
+    BookingJourneyEvent,
     RecurringSchedule,
     SchedulingEvent,
     SchedulingSettings,
@@ -24,14 +26,19 @@ from app.modules.scheduling.models import (
 )
 from app.modules.scheduling.schemas import (
     AvailabilitySlot,
+    BookingJourneyUpdate,
+    BookingReallocationBatch,
     BookingCreate,
     BookingRead,
     BookingStatusUpdate,
     BookingReschedule,
     SchedulingSettingsUpdate,
+    TeachingTimeCorrection,
     WaitlistCreate,
 )
 from app.modules.students.models import Student
+from app.modules.instructors.service import InstructorCalendar
+from app.modules.scheduling.calendar import Reservations
 
 ACTIVE_STATUSES = ("confirmed", "attended")
 TERMINAL_STATUSES = ("completed", "cancelled", "no_show")
@@ -47,6 +54,7 @@ DEFAULT_SETTINGS = {
     "booking_horizon_days": 90,
     "minimum_notice_minutes": 60,
     "cancellation_notice_hours": 24,
+    "late_cancellation_minutes": 180,
     "max_trial_bookings": 1,
 }
 
@@ -114,6 +122,12 @@ def _credit_service():
     return reserve_credit, settle_credit
 
 
+def _teaching_service():
+    from app.modules.billing.service import record_teaching_duration
+
+    return record_teaching_duration
+
+
 def _booking_conflict(
     db: Session,
     *,
@@ -141,7 +155,25 @@ def _booking_conflict(
     clauses.append(or_(*resources))
     if omit_booking_id is not None:
         clauses.append(Booking.id != omit_booking_id)
-    return db.scalar(select(Booking.id).where(*clauses).limit(1)) is not None
+    if db.scalar(select(Booking.id).where(*clauses).limit(1)) is not None:
+        return True
+    if student_id is not None:
+        # Special simulator/theory reservations live in their own resource
+        # ledger. Student-row locking in both reservation paths serializes this
+        # cross-table check with concurrent regular booking requests.
+        from app.modules.scheduling.special import SpecialSession
+
+        return db.scalar(
+            select(SpecialSession.id)
+            .where(
+                SpecialSession.student_id == student_id,
+                SpecialSession.status == "reserved",
+                SpecialSession.start_at < end_at,
+                SpecialSession.end_at > start_at,
+            )
+            .limit(1)
+        ) is not None
+    return False
 
 
 def _validate_window(
@@ -178,7 +210,7 @@ def _validate_window(
             if r.weekday == start.weekday() and r.category in (None, category)
         ]
         if schedules
-        else [(time(8), time(18))]
+        else [(time(6), time(20))]
     )
     if start.date() != end.date() or not any(
         opens <= start.time() < end.time() <= closes
@@ -200,19 +232,24 @@ def _validate_student(
     lock: bool = False,
     omit_booking_id: int | None = None,
 ) -> Student:
-    query = select(Student).where(Student.id == student_id)
+    query = select(Student).join(Account, Account.id == Student.id).where(
+        Student.id == student_id, Account.active
+    )
     if lock:
-        query = query.with_for_update()
+        query = query.with_for_update(of=Student)
     student = db.scalar(query)
     if student is None:
         raise HTTPException(404, "Student not found.")
     if kind in ("practical", "test"):
-        from app.modules.licensing.service import practical_eligibility
+        from app.modules.licensing.service import practical_eligibility, require_test_window
         from app.modules.instructors.service import SCHOOL
 
-        eligibility = practical_eligibility(db, student.id, category, on=start_at.astimezone(SCHOOL).date())
+        day = start_at.astimezone(SCHOOL).date()
+        eligibility = practical_eligibility(db, student.id, category, on=day)
         if not eligibility.eligible:
             raise HTTPException(403, eligibility.reason)
+        if kind == "test":
+            require_test_window(db, student.id, category, day)
     if kind == "trial":
         max_trials = settings_for(db)["max_trial_bookings"]
         used_count = (
@@ -228,6 +265,13 @@ def _validate_student(
         )
         if used_count >= max_trials:
             raise HTTPException(409, "The student's trial allowance has been used.")
+    if kind == "practical":
+        from app.modules.billing.service import has_available_lesson_credit
+
+        if not has_available_lesson_credit(
+            db, student_id, category, booking_id=omit_booking_id
+        ):
+            raise HTTPException(409, "No lesson credits are available for this category.")
     return student
 
 
@@ -267,6 +311,8 @@ def _validate_resources(
     if instructor_id is not None:
         from app.modules.instructors.service import eligible
 
+        # Serialize contenders for this instructor before choosing an automatic vehicle.
+        db.scalar(select(_Instructor.id).where(_Instructor.id == instructor_id).with_for_update())
         if not eligible(db, instructor_id, category, start_at, end_at):
             raise HTTPException(
                 409, "The instructor is unavailable for this category and time."
@@ -288,31 +334,35 @@ def _validate_resources(
         raise HTTPException(422, "Choose a predefined training route.")
 
     vehicle_query = select(Vehicle).where(
-        Vehicle.active.is_(True), Vehicle.category == category
+        eligible_vehicle(end_at), Vehicle.category == category
     )
     if vehicle_id is not None:
         vehicle_query = vehicle_query.where(Vehicle.id == vehicle_id)
-    vehicles = db.scalars(vehicle_query.order_by(Vehicle.id)).all()
-    if vehicle_id is not None and not vehicles:
-        raise HTTPException(
-            404, "An active vehicle in the selected category was not found."
+        selected_vehicle = db.scalar(vehicle_query)
+        if selected_vehicle is None:
+            raise HTTPException(404, "An active vehicle in the selected category was not found.")
+        if _booking_conflict(db, vehicle_id=vehicle_id, start_at=start_at, end_at=end_at,
+                             omit_booking_id=omit_booking_id):
+            raise HTTPException(409, "That vehicle is already booked during this time.")
+    else:
+        # Concurrent automatic allocations should choose different unlocked vehicles.
+        overlap = select(Booking.id).where(
+            Booking.vehicle_id == Vehicle.id, Booking.status.in_(ACTIVE_STATUSES),
+            Booking.start_at < end_at, Booking.end_at > start_at,
         )
-    selected_vehicle = next(
-        (
-            candidate
-            for candidate in vehicles
-            if not _booking_conflict(
-                db,
-                vehicle_id=candidate.id,
-                start_at=start_at,
-                end_at=end_at,
-                omit_booking_id=omit_booking_id,
-            )
-        ),
-        None,
-    )
+        if omit_booking_id is not None:
+            overlap = overlap.where(Booking.id != omit_booking_id)
+        selected_vehicle = db.scalar(vehicle_query.where(~overlap.exists())
+                                     .order_by(Vehicle.id).limit(1).with_for_update(skip_locked=True))
     if selected_vehicle is None:
         raise HTTPException(409, "No vehicle is available for this category and time.")
+    # Serialize allocation with breakdowns and document renewals, then recheck
+    # on a fresh statement after any lock wait.
+    db.scalar(select(Vehicle.id).where(Vehicle.id == selected_vehicle.id).with_for_update())
+    if not db.scalar(select(Vehicle.id).where(
+        Vehicle.id == selected_vehicle.id, Vehicle.category == category, eligible_vehicle(end_at)
+    )):
+        raise HTTPException(409, "Vehicle eligibility changed. Choose a different slot.")
     return selected_vehicle.id, instructor_id
 
 
@@ -394,6 +444,8 @@ def _offer_waitlist(db: Session, booking: Booking) -> None:
         select(WaitlistEntry)
         .where(
             WaitlistEntry.status == "waiting",
+            WaitlistEntry.student_id != booking.student_id,
+            Account.active,
             WaitlistEntry.category == booking.category,
             WaitlistEntry.kind == booking.kind,
             WaitlistEntry.date_from <= booking_day,
@@ -409,6 +461,26 @@ def _offer_waitlist(db: Session, booking: Booking) -> None:
     for entry, windows in entries:
         if windows and not matches_preferred_time(windows, booking.start_at, booking.end_at, zone):
             continue
+        # A cancellation must succeed even if the slot or a waiting learner
+        # is no longer eligible. Recheck everything again at acceptance.
+        try:
+            _validate_window(booking.start_at, booking.end_at, booking.kind, db, booking.category)
+            _validate_student(db, entry.student_id, entry.kind, entry.category, booking.start_at)
+            _route_service()(db, entry.route_id, entry.category, entry.pickup, entry.dropoff)
+        except HTTPException as exc:
+            if exc.status_code not in (403, 404, 409, 422):
+                raise
+            continue
+        if _booking_conflict(db, student_id=entry.student_id, instructor_id=booking.instructor_id,
+                             vehicle_id=booking.vehicle_id, start_at=booking.start_at, end_at=booking.end_at):
+            continue
+        from app.modules.instructors.service import eligible
+        Vehicle, _ = _external_models()
+        if not eligible(db, booking.instructor_id, booking.category, booking.start_at, booking.end_at):
+            return
+        if not db.scalar(select(Vehicle.id).where(Vehicle.id == booking.vehicle_id,
+                                                  eligible_vehicle(booking.end_at))):
+            return
         candidate = db.scalar(select(WaitlistEntry).where(
             WaitlistEntry.id == entry.id, WaitlistEntry.status == "waiting",
         ).with_for_update(skip_locked=True, of=WaitlistEntry).execution_options(populate_existing=True))
@@ -422,6 +494,13 @@ def _offer_waitlist(db: Session, booking: Booking) -> None:
     candidate.offered_start_at = booking.start_at
     candidate.offered_end_at = booking.end_at
     candidate.offered_vehicle_id = booking.vehicle_id
+    notify_student(
+        db,
+        candidate.student_id,
+        "lesson_booking",
+        "A lesson slot is available",
+        f"A {booking.kind} slot is available on {booking.start_at.isoformat()}. Accept it to confirm.",
+    )
     _event(
         db,
         "scheduling.waitlist_offer",
@@ -440,15 +519,23 @@ def cancel_booking(db: Session, booking: Booking, actor: Account) -> Booking:
         return booking
     if booking.status != "confirmed":
         raise HTTPException(409, "Only confirmed bookings can be cancelled.")
+    late_cancellation = False
     if actor.role == "student":
-        lead = timedelta(hours=settings_for(db)["cancellation_notice_hours"])
-        if booking.start_at.astimezone(UTC) < datetime.now(UTC) + lead:
-            raise HTTPException(409, "This booking is within the cancellation window.")
+        now = datetime.now(UTC)
+        if booking.start_at.astimezone(UTC) <= now:
+            raise HTTPException(409, "A lesson that has started cannot be cancelled.")
+        late_cancellation = booking.start_at.astimezone(UTC) < now + timedelta(
+            minutes=settings_for(db)["late_cancellation_minutes"]
+        )
     booking.status = "cancelled"
+    booking.journey_state = "cancelled"
     db.flush()
     if booking.kind == "practical" and booking.student_id is not None:
         _reserve_credit, settle_credit = _credit_service()
-        settle_credit(db, booking)
+        if late_cancellation:
+            settle_credit(db, booking, consume_cancellation=True)
+        else:
+            settle_credit(db, booking)
     if booking.student_id:
         notify_student(db, booking.student_id, "lesson_cancellation", "Booking cancelled",
                        f"{booking.kind.title()} session on {booking.start_at.isoformat()} cancelled.")
@@ -498,7 +585,12 @@ def reschedule_booking(
     booking.end_at = request.end_at
     booking.vehicle_id = selected_vehicle_id
     booking.instructor_id = instructor_id
-    db.flush()
+    booking.journey_state = "scheduled"
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "The replacement slot was just reserved. Your original booking is intact.") from exc
     _event(
         db,
         "booking.rescheduled",
@@ -529,6 +621,27 @@ def update_status(
         raise HTTPException(403, "Students cannot update attendance or completion.")
     if actor.role == "instructor" and booking.instructor_id != actor.id:
         raise HTTPException(403, "Instructors can only update their assigned sessions.")
+    now = datetime.now(UTC)
+    if target == "attended":
+        booking.actual_teaching_started_at = (
+            getattr(booking, "actual_teaching_started_at", None) or now
+        )
+        booking.journey_state = "in_progress"
+    elif target == "completed":
+        started_at = getattr(booking, "actual_teaching_started_at", None)
+        if started_at is None:
+            raise HTTPException(409, "Teaching must be started before it can be completed.")
+        if started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=UTC)
+            booking.actual_teaching_started_at = started_at
+        if now <= started_at:
+            raise HTTPException(409, "Teaching end time must be after its start time.")
+        booking.actual_teaching_ended_at = (
+            getattr(booking, "actual_teaching_ended_at", None) or now
+        )
+        booking.journey_state = "completed"
+    elif target == "no_show":
+        booking.journey_state = "no_show"
     booking.status = target
     if request.note is not None:
         booking.note = request.note
@@ -540,6 +653,8 @@ def update_status(
     ):
         _reserve_credit, settle_credit = _credit_service()
         settle_credit(db, booking)
+    if target == "completed" and booking.kind == "practical":
+        _teaching_service()(db, booking, actor_id=actor.id)
     event_type = {
         "attended": "lesson.attended",
         "completed": "lesson.completed",
@@ -613,6 +728,7 @@ def booking_views(db: Session, bookings: list[Booking]) -> list[dict]:
 
     from app.modules.fleet.models import Vehicle
     from app.modules.routes.models import Route
+    from app.integrations.maps import google_directions_url
 
     student_account = aliased(Account)
     instructor_account = aliased(Account)
@@ -623,6 +739,7 @@ def booking_views(db: Session, bookings: list[Booking]) -> list[dict]:
             instructor_account.name,
             Vehicle.plate,
             Route.name,
+            Route.checkpoints,
         )
         .select_from(Booking)
         .outerjoin(student_account, student_account.id == Booking.student_id)
@@ -631,14 +748,21 @@ def booking_views(db: Session, bookings: list[Booking]) -> list[dict]:
         .outerjoin(Route, Route.id == Booking.route_id)
         .where(Booking.id.in_([booking.id for booking in bookings]))
     ).all()
+    booking_by_id = {booking.id: booking for booking in bookings}
     by_id = {
         row.id: {
             "student_name": row[1],
             "instructor_name": row[2],
             "vehicle_plate": row[3],
             "route_name": row[4],
+            "directions_url": (
+                google_directions_url(booking.pickup, booking.dropoff, row[5] or [])
+                if booking.route_id and booking.pickup and booking.dropoff
+                else None
+            ),
         }
         for row in details
+        for booking in (booking_by_id[row.id],)
     }
     return [
         BookingRead.model_validate(booking).model_dump() | by_id.get(booking.id, {})
@@ -672,6 +796,7 @@ def list_availability(
     route_id: int | None = None,
     pickup: str | None = None,
     dropoff: str | None = None,
+    omit_booking_id: int | None = None,
 ) -> list[AvailabilitySlot]:
     """Generate open appointment starts from recurring hours and resource state."""
     if (
@@ -683,14 +808,14 @@ def list_availability(
     if range_end - range_start > timedelta(days=MAX_AVAILABILITY_DAYS):
         raise HTTPException(422, "Availability can be requested for at most 31 days.")
     duration = duration_for(db, kind)
-    if student_id is not None:
-        _validate_student(db, student_id, kind, category, range_start)
+    if student_id is not None and kind != "test":
+        _validate_student(db, student_id, kind, category, range_start, omit_booking_id=omit_booking_id)
     if route_id is not None:
         _route_service()(db, route_id, category, pickup, dropoff)
 
-    Vehicle, Instructor = _external_models()
+    Vehicle, _ = _external_models()
     vehicle_query = select(Vehicle).where(
-        Vehicle.active.is_(True), Vehicle.category == category
+        eligible_vehicle(range_start), Vehicle.category == category
     )
     if vehicle_id is not None:
         vehicle_query = vehicle_query.where(Vehicle.id == vehicle_id)
@@ -698,17 +823,14 @@ def list_availability(
     if not vehicles:
         return []
 
-    instructor_ids: list[int | None]
-    if kind in ("trial", "practical"):
-        instructor_query = select(Instructor.id)
-        if instructor_id is not None:
-            instructor_query = instructor_query.where(Instructor.id == instructor_id)
-        instructors = list(db.scalars(instructor_query.order_by(Instructor.id)).all())
-        if preferred_instructor_id in instructors:
-            instructors.sort(key=lambda item: (item != preferred_instructor_id, item))
-        instructor_ids = instructors
-    else:
-        instructor_ids = [instructor_id] if instructor_id is not None else [None]
+    expiry = dict(db.execute(document_limits()).all())
+    calendar = InstructorCalendar(db, range_start, range_end, instructor_id)
+    reservations = Reservations(db, range_start, range_end, student_id, omit_booking_id)
+    instructor_ids: list[int | None] = list(calendar.instructors)
+    if kind == "test" and instructor_id is None:
+        instructor_ids = [None]
+    elif preferred_instructor_id in instructor_ids:
+        instructor_ids.sort(key=lambda item: item != preferred_instructor_id)
 
     settings = settings_for(db)
     zone = _timezone(settings["timezone_name"])
@@ -729,6 +851,14 @@ def list_availability(
     slots: list[AvailabilitySlot] = []
     current_day = local_start
     while current_day <= local_end:
+        if student_id is not None and kind == "test":
+            try:
+                _validate_student(db, student_id, kind, category, datetime.combine(current_day, time.min, tzinfo=zone))
+            except HTTPException as exc:
+                if exc.status_code not in (403, 409):
+                    raise
+                current_day += timedelta(days=1)
+                continue
         day_schedules = [
             item
             for item in schedules
@@ -741,7 +871,7 @@ def list_availability(
         windows = (
             [(item.start_time, item.end_time) for item in day_schedules]
             if day_schedules
-            else [(time(8, 0), time(18, 0))]
+            else [(time(6), time(20))]
         )
         for opens, closes in windows:
             local_cursor = datetime.combine(current_day, opens, tzinfo=zone)
@@ -756,38 +886,25 @@ def list_availability(
                     UTC
                 ) or slot_end > range_end.astimezone(UTC):
                     continue
-                if _booking_conflict(
-                    db,
-                    student_id=student_id,
-                    start_at=slot_start,
-                    end_at=slot_end,
+                occupied = reservations.overlaps(slot_start, slot_end)
+                if student_id is not None and (
+                    any(row.student_id == student_id for row in occupied)
+                    or any(a < slot_end and b > slot_start for a, b in reservations.other_sessions)
                 ):
                     continue
+                busy_instructors = {row.instructor_id for row in occupied}
+                busy_vehicles = {row.vehicle_id for row in occupied}
                 preferred_time = matches_preferred_time(preferred_windows, slot_start, slot_end, zone)
                 if not preferred_time and len(slots) >= MAX_AVAILABILITY_RESULTS:
                     continue
                 for assigned_instructor in instructor_ids:
-                    if assigned_instructor is not None:
-                        from app.modules.instructors.service import eligible
-
-                        if not eligible(
-                            db, assigned_instructor, category, slot_start, slot_end
-                        ):
-                            continue
-                        if _booking_conflict(
-                            db,
-                            instructor_id=assigned_instructor,
-                            start_at=slot_start,
-                            end_at=slot_end,
-                        ):
-                            continue
+                    if assigned_instructor is not None and (
+                        assigned_instructor in busy_instructors
+                        or not calendar.eligible(assigned_instructor, category, slot_start, slot_end)
+                    ):
+                        continue
                     for vehicle in vehicles:
-                        if _booking_conflict(
-                            db,
-                            vehicle_id=vehicle.id,
-                            start_at=slot_start,
-                            end_at=slot_end,
-                        ):
+                        if vehicle.id in busy_vehicles or expiry.get(vehicle.id, date.max) < last_day(slot_end):
                             continue
                         results = preferred_slots if preferred_time else slots
                         if len(results) >= MAX_AVAILABILITY_RESULTS:
@@ -843,11 +960,35 @@ def create_waitlist_entry(
     if user.role == "student":
         student_id = user.id
     elif user.role in ("manager", "staff"):
-        # Staff may create a waitlist entry on behalf of a selected student.
-        raise HTTPException(422, "Staff-created waitlist entries require a student id.")
+        if request.student_id is None:
+            raise HTTPException(422, "Choose a learner to join the waitlist.")
+        student_id = request.student_id
     else:
         raise HTTPException(403, "This account cannot join the waitlist.")
-    _validate_student(db, student_id, request.kind, request.category, datetime.now(UTC))
+    if request.student_id is not None and student_id != request.student_id:
+        raise HTTPException(403, "You can only join the waitlist for yourself.")
+    zone = _timezone(settings_for(db)["timezone_name"])
+    if request.date_to < datetime.now(zone).date():
+        raise HTTPException(422, "Choose a current or future date.")
+    _validate_student(db, student_id, request.kind, request.category,
+                      datetime.combine(request.date_from, time.min, tzinfo=zone), lock=True)
+    existing = db.scalar(
+        select(WaitlistEntry)
+        .where(
+            WaitlistEntry.student_id == student_id,
+            WaitlistEntry.category == request.category,
+            WaitlistEntry.kind == request.kind,
+            WaitlistEntry.status.in_(("waiting", "offered")),
+            WaitlistEntry.date_from == request.date_from,
+            WaitlistEntry.date_to == request.date_to,
+            WaitlistEntry.preferred_instructor_id == request.preferred_instructor_id,
+            WaitlistEntry.route_id == request.route_id,
+        )
+        .order_by(WaitlistEntry.created_at, WaitlistEntry.id)
+        .limit(1)
+    )
+    if existing is not None:
+        return existing
     if request.route_id is not None:
         _route_service()(
             db, request.route_id, request.category, request.pickup, request.dropoff
@@ -924,6 +1065,327 @@ def accept_waitlist_offer(
     entry.status = "booked"
     db.flush()
     return booking
+
+
+def record_journey_update(
+    db: Session,
+    booking: Booking,
+    actor: Account,
+    request: BookingJourneyUpdate,
+) -> Booking:
+    """Advance the pickup/teaching journey and persist any supplied location once."""
+    if actor.role not in ("instructor", "manager", "staff"):
+        raise HTTPException(403, "Only the assigned instructor or staff may update a lesson journey.")
+    if actor.role == "instructor" and booking.instructor_id != actor.id:
+        raise HTTPException(403, "Instructors can only update their assigned sessions.")
+    if booking.kind not in ("trial", "practical"):
+        raise HTTPException(409, "Journey tracking is only available for teaching sessions.")
+
+    transitions = {
+        "scheduled": "en_route",
+        "en_route": "arrived",
+        "arrived": "in_progress",
+        "in_progress": "completed",
+    }
+    if transitions.get(booking.journey_state) != request.state:
+        raise HTTPException(409, "That lesson journey transition is not allowed.")
+    if request.state == "in_progress":
+        update_status(db, booking, actor, BookingStatusUpdate(status="attended"))
+    elif request.state == "completed":
+        update_status(db, booking, actor, BookingStatusUpdate(status="completed"))
+    else:
+        booking.journey_state = request.state
+        db.flush()
+
+    event = BookingJourneyEvent(
+        booking_id=booking.id,
+        actor_id=actor.id,
+        event_type=request.state,
+        latitude=request.latitude,
+        longitude=request.longitude,
+        note=request.note,
+    )
+    db.add(event)
+    _event(
+        db,
+        f"lesson.journey.{request.state}",
+        booking,
+        latitude=request.latitude,
+        longitude=request.longitude,
+    )
+    db.flush()
+    return booking
+
+
+def correct_teaching_times(
+    db: Session,
+    booking: Booking,
+    actor: Account,
+    request: TeachingTimeCorrection,
+) -> Booking:
+    """Apply an authorized, audited correction without repeating billing settlement."""
+    if actor.role not in ("manager", "staff"):
+        raise HTTPException(403, "Only staff may correct actual teaching times.")
+    if booking.status != "completed":
+        raise HTTPException(409, "Only completed lessons have correctable teaching times.")
+    previous = {
+        "actual_teaching_started_at": (
+            booking.actual_teaching_started_at.isoformat()
+            if booking.actual_teaching_started_at
+            else None
+        ),
+        "actual_teaching_ended_at": (
+            booking.actual_teaching_ended_at.isoformat()
+            if booking.actual_teaching_ended_at
+            else None
+        ),
+    }
+    booking.actual_teaching_started_at = request.actual_teaching_started_at
+    booking.actual_teaching_ended_at = request.actual_teaching_ended_at
+    _teaching_service()(db, booking, actor_id=actor.id, replace=True)
+    _event(
+        db,
+        "lesson.teaching_times_corrected",
+        booking,
+        previous=previous,
+        actual_teaching_started_at=request.actual_teaching_started_at.isoformat(),
+        actual_teaching_ended_at=request.actual_teaching_ended_at.isoformat(),
+        reason=request.reason,
+        actor_id=actor.id,
+    )
+    db.flush()
+    return booking
+
+
+def reallocate_bookings(
+    db: Session, actor: Account, request: BookingReallocationBatch
+) -> list[Booking]:
+    """Validate and apply a staff-only batch of future resource/time replacements atomically."""
+    if actor.role not in ("manager", "staff"):
+        raise HTTPException(403, "Only staff may reallocate bookings.")
+    requested = {item.booking_id: item for item in request.bookings}
+    rows = db.scalars(
+        select(Booking)
+        .where(Booking.id.in_(requested))
+        .order_by(Booking.id)
+        .with_for_update()
+    ).all()
+    if len(rows) != len(requested):
+        raise HTTPException(404, "One or more bookings were not found.")
+    if any(row.status != "confirmed" for row in rows):
+        raise HTTPException(409, "Only confirmed future bookings can be reallocated.")
+    now = datetime.now(UTC)
+    if any(row.start_at.astimezone(UTC) <= now for row in rows):
+        raise HTTPException(409, "Only future bookings can be reallocated.")
+
+    original = {
+        row.id: {
+            "status": row.status,
+            "start_at": row.start_at,
+            "end_at": row.end_at,
+            "instructor_id": row.instructor_id,
+            "vehicle_id": row.vehicle_id,
+        }
+        for row in rows
+    }
+    # Hide the batch's previous reservations in this transaction so assignments
+    # can be checked against unaffected bookings, then checked pairwise below.
+    for row in rows:
+        row.status = "cancelled"
+    db.flush()
+
+    for row in rows:
+        change = requested[row.id]
+        start_at = change.start_at or row.start_at
+        end_at = change.end_at or row.end_at
+        instructor_id = (
+            change.instructor_id
+            if change.instructor_id is not None
+            else row.instructor_id
+        )
+        _validate_window(start_at, end_at, row.kind, db, row.category)
+        vehicle_id, instructor_id = _validate_resources(
+            db,
+            kind=row.kind,
+            category=row.category,
+            student_id=row.student_id,
+            instructor_id=instructor_id,
+            vehicle_id=change.vehicle_id,
+            route_id=row.route_id,
+            pickup=row.pickup,
+            dropoff=row.dropoff,
+            start_at=start_at,
+            end_at=end_at,
+            omit_booking_id=row.id,
+        )
+        row.start_at = start_at
+        row.end_at = end_at
+        row.instructor_id = instructor_id
+        row.vehicle_id = vehicle_id
+        row.journey_state = "scheduled"
+
+    for index, left in enumerate(rows):
+        for right in rows[index + 1 :]:
+            overlaps = left.start_at < right.end_at and left.end_at > right.start_at
+            same_resource = (
+                left.student_id == right.student_id
+                or left.instructor_id == right.instructor_id
+                or left.vehicle_id == right.vehicle_id
+            )
+            if overlaps and same_resource:
+                raise HTTPException(409, "The reallocation batch contains overlapping resource assignments.")
+
+    for row in rows:
+        row.status = original[row.id]["status"]
+    db.flush()
+    for row in rows:
+        _event(
+            db,
+            "booking.reallocated",
+            row,
+            previous={
+                key: value.isoformat() if isinstance(value, datetime) else value
+                for key, value in original[row.id].items()
+            },
+            start_at=row.start_at.isoformat(),
+            end_at=row.end_at.isoformat(),
+            instructor_id=row.instructor_id,
+            vehicle_id=row.vehicle_id,
+        )
+        if row.student_id:
+            notify_student(
+                db,
+                row.student_id,
+                "lesson_rescheduled",
+                "Lesson allocation updated",
+                f"Your lesson on {row.start_at.isoformat()} has updated resources or timing.",
+            )
+    db.flush()
+    return rows
+
+
+def capacity_report(
+    db: Session,
+    *,
+    category: str,
+    kind: str,
+    range_start: datetime,
+    range_end: datetime,
+) -> list[dict]:
+    """Summarize real compatible capacity, confirmed usage and FIFO wait demand per slot."""
+    if range_start.tzinfo is None or range_end.tzinfo is None or range_end <= range_start:
+        raise HTTPException(422, "A valid timezone-aware search window is required.")
+    if range_end - range_start > timedelta(days=MAX_AVAILABILITY_DAYS):
+        raise HTTPException(422, "Capacity can be requested for at most 31 days.")
+    duration = duration_for(db, kind)
+    settings = settings_for(db)
+    zone = _timezone(settings["timezone_name"])
+    range_start_utc, range_end_utc = range_start.astimezone(UTC), range_end.astimezone(UTC)
+    local_start, local_end = range_start.astimezone(zone).date(), range_end.astimezone(zone).date()
+    schedules = db.scalars(
+        select(RecurringSchedule).where(RecurringSchedule.active.is_(True))
+    ).all()
+    Vehicle, _ = _external_models()
+    vehicles = db.scalars(
+        select(Vehicle).where(eligible_vehicle(range_start), Vehicle.category == category)
+    ).all()
+    expiry = dict(db.execute(document_limits()).all())
+    calendar = InstructorCalendar(db, range_start, range_end)
+    reservations = Reservations(db, range_start, range_end)
+    active_waitlist = db.execute(
+        select(WaitlistEntry, Account.preferred_windows)
+        .join(Account, Account.id == WaitlistEntry.student_id)
+        .where(
+            WaitlistEntry.category == category,
+            WaitlistEntry.kind == kind,
+            WaitlistEntry.status.in_(("waiting", "offered")),
+            WaitlistEntry.date_from <= local_end,
+            WaitlistEntry.date_to >= local_start,
+        )
+    ).all()
+
+    periods: list[dict] = []
+    current_day = local_start
+    now = datetime.now(UTC)
+    earliest = now + timedelta(minutes=settings["minimum_notice_minutes"])
+    latest = now + timedelta(days=settings["booking_horizon_days"])
+    while current_day <= local_end:
+        day_schedules = [
+            row for row in schedules
+            if row.weekday == current_day.weekday()
+            and row.category in (None, category)
+        ]
+        if schedules and not day_schedules:
+            current_day += timedelta(days=1)
+            continue
+        windows = (
+            [(row.start_time, row.end_time) for row in day_schedules]
+            if day_schedules
+            else [(time(6), time(20))]
+        )
+        for opens, closes in windows:
+            cursor = datetime.combine(current_day, opens, tzinfo=zone)
+            closing = datetime.combine(current_day, closes, tzinfo=zone)
+            while cursor + timedelta(minutes=duration) <= closing:
+                local_end_at = cursor + timedelta(minutes=duration)
+                start_at, end_at = cursor.astimezone(UTC), local_end_at.astimezone(UTC)
+                cursor += timedelta(minutes=settings["slot_step_minutes"])
+                if (
+                    start_at < range_start_utc
+                    or end_at > range_end_utc
+                    or not earliest <= start_at <= latest
+                ):
+                    continue
+
+                compatible_vehicles = [v for v in vehicles if expiry.get(v.id, date.max) >= last_day(end_at)]
+                occupied = reservations.overlaps(start_at, end_at)
+                busy_vehicles = {row.vehicle_id for row in occupied}
+                compatible_capacity = len(compatible_vehicles)
+                available_capacity = sum(v.id not in busy_vehicles for v in compatible_vehicles)
+                if kind in ("trial", "practical"):
+                    instructors = {
+                        uid for uid in calendar.instructors
+                        if calendar.eligible(uid, category, start_at, end_at)
+                    }
+                    busy_instructors = {row.instructor_id for row in occupied}
+                    compatible_capacity = min(compatible_capacity, len(instructors))
+                    available_capacity = min(available_capacity, len(instructors - busy_instructors))
+                confirmed = sum(row.category == category and row.kind == kind for row in occupied)
+                waiting = offered = 0
+                for entry, preferred_windows in active_waitlist:
+                    if not entry.date_from <= current_day <= entry.date_to:
+                        continue
+                    if entry.status == "offered":
+                        if entry.offered_start_at == start_at:
+                            offered += 1
+                    elif preferred_windows and not matches_preferred_time(
+                        preferred_windows, start_at, end_at, zone
+                    ):
+                        continue
+                    else:
+                        waiting += 1
+                unresolved = max(0, waiting + offered - available_capacity)
+                periods.append(
+                    {
+                        "start_at": start_at,
+                        "end_at": end_at,
+                        "category": category,
+                        "kind": kind,
+                        "compatible_capacity": compatible_capacity,
+                        "confirmed_allocations": confirmed,
+                        "available_capacity": available_capacity,
+                        "waiting_requests": waiting,
+                        "offered_requests": offered,
+                        "utilization": (
+                            min(1.0, confirmed / compatible_capacity)
+                            if compatible_capacity
+                            else 0.0
+                        ),
+                        "unresolved_demand": unresolved,
+                    }
+                )
+        current_day += timedelta(days=1)
+    return periods
 
 
 def commit_or_conflict(db: Session) -> None:
