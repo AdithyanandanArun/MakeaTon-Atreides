@@ -51,6 +51,7 @@ function Brand({ to }) {
 export function shortcuts(role) {
   if (role === 'parent') return [['users', '/family', 'My family', 'View linked learners']];
   if (role === 'student') return [
+    ['calendar', '/operations?page=recovery', 'Lesson changes', 'Review proposed timetable changes'],
     ['registration', '/enrolment', 'Training registration', 'Manage your profile and enrolment'],
     ['docs', '/documents', 'Your documents', 'Upload files and check verification'],
     ['licence', '/licensing', 'Licence applications', 'Track applications and test dates'],

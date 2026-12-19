@@ -1,3 +1,4 @@
+import { operationId } from "../api/operationId";
 import Checkout from "./Checkout";
 import SchoolPolicy from "./SchoolPolicy";
 import Recovery from "./Recovery";
@@ -54,7 +55,7 @@ const roles = {
     "billing",
     "reports",
   ],
-  student: ["scheduling", "checkout", "matching", "automation", "courses", "routes", "instructors", "billing"],
+  student: ["scheduling", "recovery", "checkout", "matching", "automation", "courses", "routes", "instructors", "billing"],
   instructor: ["scheduling", "recovery", "routes", "fleet", "courses"],
 };
 export default function Operations() {
@@ -71,7 +72,7 @@ export default function Operations() {
       /^\/scheduling\/(bookings|sessions\/\d+\/join)$/.test(path);
     const fingerprint = booking && JSON.stringify([account.userId, path, options.body]);
     if (booking) {
-      const key = pendingBookings.current.get(fingerprint) || crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join("-");
+      const key = pendingBookings.current.get(fingerprint) || operationId();
       pendingBookings.current.set(fingerprint, key);
       options = { ...options, headers: { ...options.headers, "Idempotency-Key": key } };
     }
