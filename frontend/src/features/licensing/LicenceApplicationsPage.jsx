@@ -34,6 +34,7 @@ export function ApplicationSummary({ application }) {
       {application.kind} licence · {application.category.replaceAll('_', ' ')}
       <span className="state" data-state={application.status}>{application.status}</span>
     </h2>
+    {application.test_eligible_from && <p>Driving test eligible from {application.test_eligible_from}</p>}
     {application.external_reference && <p>External reference {application.external_reference}</p>}
     {application.pending_requirements.map(item => <p key={item}>{item}</p>)}
     <ul className="my-2 grid gap-1">

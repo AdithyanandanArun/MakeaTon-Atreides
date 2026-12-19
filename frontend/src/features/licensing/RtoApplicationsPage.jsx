@@ -15,16 +15,17 @@ export function RtoApplicationsPage() {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [kind, setKind] = useState('learner');
+  const [category, setCategory] = useState('two_wheeler');
   const [paperwork, setPaperwork] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
     setPaperwork(null);
-    apiRequest(`${path}/paperwork?kind=${kind}`, { signal: controller.signal })
+    apiRequest(`${path}/paperwork?kind=${kind}&category=${category}`, { signal: controller.signal })
       .then(setPaperwork)
       .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
-  }, [path, kind]);
+  }, [path, kind, category]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -57,7 +58,7 @@ export function RtoApplicationsPage() {
     <Link className="underline" to={`/students/${studentId}/documents`}>Review supporting documents</Link>
     <a className="desk-link" href="https://sarathi.parivahan.gov.in/" target="_blank" rel="noreferrer">Open Sarathi portal</a>
     <Panel label="Record an existing licence">
-      <Action path={path+'/existing'} label="Record verified licence" onDone={a=>setApplications(list=>[...list,a])}>
+      <Action path={`/students/${studentId}/licensing/existing`} label="Record verified licence" onDone={a=>setApplications(list=>[...list,a])}>
         <Field name="kind" choices={['learner','driving']}/><Field name="category" choices={['two_wheeler','four_wheeler']}/>
         <Field name="document_id" label="Verified proof" choices={[[ '', 'Choose proof'],...(documents?.documents||[]).filter(d=>d.status==='verified' && d.kind.endsWith('_licence')).map(d=>[d.id,d.kind.replaceAll('_',' ')+' · '+d.id.slice(0,6)])]}/>
         <Field name="number" label="Licence number"/><Field name="valid_from" type="date"/><Field name="valid_until" type="date"/>
@@ -72,7 +73,7 @@ export function RtoApplicationsPage() {
     <form className="auth-form my-6 max-w-md" onSubmit={event => submit(
       event, path, 'POST', values => ({ category: values.get('category'), kind: values.get('kind') }),
     )}>
-      <label>Category<select name="category"><option value="two_wheeler">Two-wheeler</option><option value="four_wheeler">Four-wheeler</option></select></label>
+      <label>Category<select name="category" value={category} onChange={event => setCategory(event.target.value)}><option value="two_wheeler">Two-wheeler</option><option value="four_wheeler">Four-wheeler</option></select></label>
       <label>Licence type<select name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="learner">Learner licence</option><option value="driving">Driving licence</option></select></label>
       <button disabled={pending}>Prepare application</button>
     </form>
@@ -81,7 +82,7 @@ export function RtoApplicationsPage() {
         <ApplicationSummary application={application} />
         <a className="my-2 inline-block underline" href={`${apiOrigin}${path}/${application.id}/paperwork`}>Download preparation worksheet</a>
         {application.status==='scheduled' && <Panel label="Cancel appointment">
-          <Action path={path+'/'+application.id+'/cancel'} method="PUT" label="Cancel appointment" confirmText="Cancel this appointment?" prepare={v=>({...v,attempt_number:application.attempts.at(-1).number})} onDone={a=>setApplications(rows=>rows.map(r=>r.id===a.id?a:r))}><Field name="reason"/></Action>
+          <Action path={`/students/${studentId}/licensing/${application.id}/cancel`} method="PUT" label="Cancel appointment" confirmText="Cancel this appointment?" prepare={v=>({...v,attempt_number:application.attempts.at(-1).number})} onDone={a=>setApplications(rows=>rows.map(r=>r.id===a.id?a:r))}><Field name="reason"/></Action>
         </Panel>}
         <ApplicationAction application={application} path={`${path}/${application.id}`} documents={documents}
           pending={pending} submit={submit} />
