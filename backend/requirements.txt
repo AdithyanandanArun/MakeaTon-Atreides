@@ -10,3 +10,6 @@ pwdlib[argon2]>=0.2,<1
 python-multipart>=0.0.20,<1
 reportlab>=4,<5
 Pillow>=11,<14
+razorpay>=1.4,<2
+# Razorpay 1.x imports pkg_resources on Python 3.12.
+setuptools>=78.1.1,<81
