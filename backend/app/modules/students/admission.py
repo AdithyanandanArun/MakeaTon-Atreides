@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 
 from app.integrations import operations
 from app.modules.enquiries.models import Enquiry
-from app.modules.enquiries.service import EnquiryNotFound, get_enquiry
 from app.modules.identity.models import Account, OperationsAccount
 from app.modules.students import service
 from app.modules.students.models import Registration, Student
@@ -36,13 +35,6 @@ def admit(db: Session, actor: Account, data: AdmissionInput) -> tuple[Student, b
     email = data.email.casefold() if data.email else None
     trial = data.path == "trial"
 
-    enquiry: Enquiry | None = None
-    if data.enquiry_id is not None:
-        try:
-            enquiry = get_enquiry(db, data.enquiry_id)
-        except EnquiryNotFound as exc:
-            raise HTTPException(404, "Enquiry not found.") from exc
-
     created = False
     if data.student_id is not None:
         student = db.get(Student, data.student_id, with_for_update=True)
@@ -62,6 +54,12 @@ def admit(db: Session, actor: Account, data: AdmissionInput) -> tuple[Student, b
         db.add(student)
         db.flush()
         created = True
+
+    enquiry: Enquiry | None = None
+    if data.enquiry_id is not None:
+        enquiry = db.get(Enquiry, data.enquiry_id, with_for_update=True)
+        if enquiry is None:
+            raise HTTPException(404, "Enquiry not found.")
 
     awarded = {assignment.category: assignment.course_id for assignment in data.courses}
     for category, course_id in awarded.items():
@@ -85,6 +83,8 @@ def admit(db: Session, actor: Account, data: AdmissionInput) -> tuple[Student, b
             record = Registration(student_id=student.id, category=category, status="submitted")
             db.add(record)
             db.flush()
+        record.enquiry_id = data.enquiry_id
+        record.trial_booking_id = None
         service.transition(db, record, actor, "trial_requested" if trial else "submitted")
         if category in awarded:
             service.decide(db, record, actor, ReviewInput(status="approved", course_id=awarded[category]))

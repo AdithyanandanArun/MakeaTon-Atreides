@@ -27,3 +27,14 @@ Initial result was 6 passed and 5 failed in 9.14 seconds. No production changes 
 ## Coverage limits and design gaps
 
 The existing tests in test_family_admissions.py cover invitation expiry and reuse, cross-family denials, link revocation and signature recording. These new variants do not certify full browser usability. In §4 the identity router supports authenticated password change and staff activation, but has no forgotten-password recovery or manager-configurable per-staff permission grants. The authorized parent can sign in the current implementation despite the specification's read-only parent role. Confirm the intended signature exception before removing this ability. In §6 admission approval creates a learning course link and registration. A separate course purchase and invoice are still required for paid V2 credits. A single combined admission and initial payment workflow was not verified.
+
+## Phase 2 corrections
+
+- F1 now links new admissions to the exact enquiry ID on the registration. Staff approval after a completed trial updates only that enquiry and preserves the trial date. The regression covers a second, independent four-wheeler trial lead for the same person. Historical registrations have no reliable lead key, so the migration leaves their attribution unchanged.
+- F2 now decodes PNG structure and pixels, rejects blank, truncated and animated images, and limits signature dimensions to two megapixels alongside the existing 256 KiB limit. The previous synthetic byte prefixes in successful tests were replaced with decodable images.
+- F3 now checks actual JPEG or PNG pixels before persisting a photo. The photo limit is 24 megapixels and the upload limit remains 8 MiB. The regression verifies originals can be downloaded byte-for-byte.
+- F4 now preserves WhatsApp and parent source values in request validation, responses, filters and PostgreSQL. Downgrading maps both values to other with the original channel in source detail, limited to the old 160 characters.
+- Verified migration rollback to v2_release, re-upgrade to v2_family_audit and upgrade to the merged head. Alembic reported no schema drift.
+- Final targeted run passed all 39 tests across test_audit_family, test_family_rules, test_family_admissions, test_enquiries, test_student_workflow and test_courses. One Starlette TestClient deprecation warning remains.
+
+A cross-database probe found that SQLite silently ignored DISTINCT ON and returned a superseded verified identity proof when the newest upload was pending. PostgreSQL used the intended order. The shared query now ranks each kind by upload time and ID and selects only the newest version on both engines. Document expiry and review dates use the school calendar.

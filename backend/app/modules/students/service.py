@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.integrations import operations
 from app.modules.audit.service import is_assigned, record_change
+from app.modules.enquiries.models import Enquiry
 from app.modules.identity.models import Account, OperationsAccount, Role
 from app.modules.learning.models import LearningCourseEnrolment
 from app.modules.notifications.service import notify_student
@@ -81,11 +82,16 @@ def submit(db: Session, student: Student, actor: Account, data: ApplicationInput
             if record.status == status:
                 continue
             raise HTTPException(409, "This category already has an active registration.")
+        if status == "trial_requested":
+            record.trial_booking_id = None
+            record.enquiry_id = None
         transition(db, record, actor, status)
     db.commit()
 
 
 def registration_for(db: Session, student: Student, registration_id: int) -> Registration:
+    # Serialize admission and approval for this learner before taking registration or lead locks.
+    db.execute(select(Student.id).where(Student.id == student.id).with_for_update()).scalar_one()
     record = db.scalar(select(Registration).filter_by(
         id=registration_id, student_id=student.id,
     ).with_for_update())
@@ -122,6 +128,13 @@ def decide(db: Session, record: Registration, actor: Account, data: ReviewInput)
         record.course_id = data.course_id
         student = db.get(Student, record.student_id)
         student.enrolled_at = student.enrolled_at or datetime.now(UTC)
+        if record.enquiry_id is not None and record.trial_booking_id is not None:
+            # One learner can have several independent trial leads. Advance only
+            # the one recorded at admission, retaining its initial trial date.
+            lead = db.get(Enquiry, record.enquiry_id, with_for_update=True)
+            if lead and lead.converted_student_id == student.id and lead.converted_kind == "trial":
+                lead.converted_kind = "enrolment"
+                lead.updated_at = datetime.now(UTC)
         enrolment = insert(LearningCourseEnrolment).values(
             student_id=str(student.id), course_id=str(record.course_id),
             vehicle_category="both" if course.category == "combined" else record.category,

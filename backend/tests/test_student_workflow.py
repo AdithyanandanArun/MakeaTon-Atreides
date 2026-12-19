@@ -7,15 +7,16 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from app.modules.scheduling.models import Booking
+
+from app.db.session import SessionLocal
+from app.main import app
 from app.modules.audit.models import AuditEvent
 from app.modules.billing.models import Payment
-
-from app.db.session import SessionLocal, engine
-from app.main import app
 from app.modules.identity.models import Role
 from app.modules.identity.schemas import Signup
 from app.modules.identity.service import create_account
+from app.modules.instructors.service import SCHOOL
+from app.modules.scheduling.models import Booking
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("FIRSTGEAR_TEST_POSTGRES") != "1",
@@ -70,6 +71,7 @@ def test_registration_to_driving_licence():
         four = next(row for row in submitted["registrations"] if row["category"] == "four_wheeler")
         two = next(row for row in submitted["registrations"] if row["category"] == "two_wheeler")
         now = datetime.now(UTC)
+        today = now.astimezone(SCHOOL).date()
         course = checked(admin.post("/api/v1/courses", json={
             "name": "Road training", "category": "combined", "price": 1000, "duration_days": 10,
             "lesson_count": 1, "curriculum": "Roads", "requirements": "",
@@ -140,13 +142,13 @@ def test_registration_to_driving_licence():
         assert packet.headers["cache-control"] == "private, no-store"
         checked(student.get(f"{learner_path}/paperwork"), 403)
         checked(admin.post(f"{learner_path}/appointments", json={
-            "starts_at": (now - timedelta(hours=5)).isoformat(), "location": "Test centre",
+            "starts_at": (now - timedelta(days=32)).isoformat(), "location": "Test centre",
         }))
         checked(admin.put(f"{learner_path}/result", json={"attempt_number": 1, "outcome": "passed"}))
         learner_doc = proof(student, admin, documents, "learner_licence")
         checked(admin.put(f"{learner_path}/licence", json={
             "document_id": learner_doc, "number": "LICENCE-TEST",
-            "valid_from": (now - timedelta(days=30)).date().isoformat(),
+            "valid_from": (today - timedelta(days=31)).isoformat(),
             "valid_until": (now + timedelta(days=30)).date().isoformat(),
         }))
         assert checked(student.get(eligibility))["eligible"]
@@ -170,7 +172,7 @@ def test_registration_to_driving_licence():
         driving_doc = proof(student, admin, documents, "driving_licence")
         issued = checked(admin.put(f"{driving_path}/licence", json={
             "document_id": driving_doc, "number": "DRIVING-TEST",
-            "valid_from": now.date().isoformat(), "valid_until": (now + timedelta(days=365)).date().isoformat(),
+            "valid_from": today.isoformat(), "valid_until": (now + timedelta(days=365)).date().isoformat(),
         }))
         assert issued["status"] == "issued"
         dashboard = checked(student.get("/api/v1/dashboard/student?vehicle_category=four_wheeler"))

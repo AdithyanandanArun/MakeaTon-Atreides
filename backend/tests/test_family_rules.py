@@ -4,12 +4,13 @@ import base64
 from hashlib import sha256
 
 import pytest
+from image_samples import sample_image
 from fastapi import HTTPException
 
 from app.modules.students.phone import digits_only, same_phone
 from app.modules.students.signatures import CURRENT_VERSION, decode_signature, form_view
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"pixels"
+PNG = sample_image()
 
 
 def data_url(content: bytes, prefix: str = "data:image/png;base64,") -> str:
@@ -52,3 +53,10 @@ def test_form_version_digest_matches_its_text():
     with pytest.raises(HTTPException) as missing:
         form_view("1999-01")
     assert missing.value.status_code == 404
+
+
+@pytest.mark.parametrize("content", [sample_image(blank=True), PNG[:40], PNG[:-20]])
+def test_signature_rejects_blank_or_corrupt_image(content):
+    with pytest.raises(HTTPException) as invalid:
+        decode_signature(data_url(content))
+    assert invalid.value.status_code == 422

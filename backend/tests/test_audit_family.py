@@ -55,6 +55,11 @@ def test_same_category_trial_approval_counts_against_original_lead(clients):
     }), 201)
     student = admit(manager, lead["name"], phone=phone, path="trial", enquiry_id=lead["id"])["student"]
     registration = student["registrations"][0]
+    other_lead = checked(manager.post(f"{API}/enquiries", json={
+        "name": "Other Trial", "phone": phone, "source": "walk_in",
+    }), 201)
+    admit(manager, other_lead["name"], phone=phone, path="trial", categories=("four_wheeler",),
+          enquiry_id=other_lead["id"], student_id=student["id"])
     vehicle = make_vehicle()
     now = datetime.now(UTC)
     with SessionLocal() as db:
@@ -72,6 +77,7 @@ def test_same_category_trial_approval_counts_against_original_lead(clients):
     assert updated["converted_student_id"] == student["id"]
     assert updated["trial_converted_at"]
     assert updated["converted_kind"] == "enrolment"
+    assert checked(manager.get(f"{API}/enquiries/{other_lead['id']}"))["converted_kind"] == "trial"
 
 
 def test_signature_rejects_interrupted_png_upload(clients):
@@ -116,3 +122,16 @@ def test_suspension_blocks_existing_session_after_reactivation(clients):
     checked(manager.patch(path, json={"active": True}))
     assert learner.get(f"{API}/students/me").status_code == 401
     assert clients.sign_in(email).get(f"{API}/students/me").status_code == 200
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "PNG"])
+def test_photo_is_readable_and_preserves_original_bytes(clients, fmt):
+    from image_samples import sample_image
+    manager = clients.staff(Role.MANAGER)
+    sid = admit(manager, "Photo Applicant")["student"]["id"]
+    path = f"{API}/students/{sid}/documents"
+    raw = sample_image(fmt)
+    row = checked(manager.post(path, data={"kind": "photo"}, files={
+        "file": (f"portrait.{fmt.lower()}", raw, f"image/{fmt.lower()}"),
+    }), 201)
+    assert manager.get(f"{path}/{row['id']}/file").content == raw

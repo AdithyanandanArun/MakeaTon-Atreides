@@ -12,6 +12,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from image_samples import sample_image
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 
@@ -32,7 +33,7 @@ pytestmark = pytest.mark.skipif(
 
 API = "/api/v1"
 PASSWORD = "family test passphrase"
-PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"signature-pad-test"
+PNG_BYTES = sample_image()
 PNG_URL = "data:image/png;base64," + base64.b64encode(PNG_BYTES).decode()
 CONSENT = "Guardian consent confirmed at the front desk"
 

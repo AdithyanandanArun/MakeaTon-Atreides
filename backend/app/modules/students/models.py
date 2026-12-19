@@ -44,6 +44,7 @@ class Registration(Base):
     category: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20))
     course_id: Mapped[int | None]
+    enquiry_id: Mapped[int | None] = mapped_column(ForeignKey("enquiries.id"))
     trial_booking_id: Mapped[int | None]
 
 

@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.integrations.document_storage import validate_image
 from app.modules.families.service import active_link
 from app.modules.identity.models import REGISTRATION_ROLES, Account, Role
 from app.modules.students.models import EnrolmentSignature, Student
@@ -69,6 +70,7 @@ def decode_signature(data_url: str) -> bytes:
         raise HTTPException(422, "The signature image could not be read.") from exc
     if not content.startswith(PNG_SIGNATURE) or len(content) > MAX_SIGNATURE_BYTES:
         raise HTTPException(422, "The signature must be a PNG image under 256 KB.")
+    validate_image(content, signature=True)
     return content
 
 

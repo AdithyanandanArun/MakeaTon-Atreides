@@ -19,7 +19,7 @@ class Enquiry(Base):
     __table_args__ = (
         CheckConstraint("status IN ('open', 'closed', 'converted')", name="valid_status"),
         CheckConstraint(
-            "source IN ('walk_in', 'phone', 'website', 'referral', 'social_media', 'other')",
+            "source IN ('walk_in', 'phone', 'website', 'referral', 'social_media', 'other', 'whatsapp', 'parent')",
             name="valid_source",
         ),
         CheckConstraint(

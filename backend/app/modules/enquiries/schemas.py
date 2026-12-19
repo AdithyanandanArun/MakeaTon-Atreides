@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-EnquirySource = Literal["walk_in", "phone", "website", "referral", "social_media", "other"]
+EnquirySource = Literal["walk_in", "phone", "website", "referral", "social_media", "other", "whatsapp", "parent"]
 EnquiryStatus = Literal["open", "closed", "converted"]
 ConversionKind = Literal["trial", "enrolment"]
 VehiclePreference = Literal["two_wheeler", "four_wheeler", "both", "undecided"]

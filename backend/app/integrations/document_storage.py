@@ -1,9 +1,11 @@
 """Validate uploads before the document repository stores the content."""
 
+from io import BytesIO
 from pathlib import PurePath
 from typing import BinaryIO
 
 from fastapi import HTTPException
+from PIL import Image
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 FILE_TYPES = {
@@ -12,6 +14,31 @@ FILE_TYPES = {
     ".jpeg": ("image/jpeg", b"\xff\xd8\xff"),
     ".png": ("image/png", b"\x89PNG\r\n\x1a\n"),
 }
+
+
+def validate_image(content: bytes, *, signature: bool = False) -> None:
+    """Check image structure, decode pixels and bound memory used by compressed uploads."""
+    try:
+        formats = ("PNG",) if signature else ("JPEG", "PNG")
+        with Image.open(BytesIO(content), formats=formats) as image:
+            if image.width * image.height > (2_000_000 if signature else 24_000_000):
+                raise ValueError("Image dimensions too large")
+            if getattr(image, "is_animated", False):
+                raise ValueError("Expected a still image")
+            image.verify()
+        with Image.open(BytesIO(content), formats=formats) as image:
+            image.load()
+            if signature:
+                rgba = image.convert("RGBA")
+                background = Image.new("RGBA", rgba.size, "white")
+                visible = Image.alpha_composite(background, rgba).convert("L")
+                low, high = visible.getextrema()
+                if low == high:
+                    raise ValueError("Empty signature pad")
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        message = ("Provide a legible PNG signature up to 2 megapixels." if signature
+                   else "Provide a readable JPEG or PNG photo up to 24 megapixels.")
+        raise HTTPException(422, message) from exc
 
 
 def read_upload(stream: BinaryIO, filename: str | None) -> tuple[str, str, bytes]:
