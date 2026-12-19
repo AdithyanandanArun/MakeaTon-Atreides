@@ -6,7 +6,7 @@ translates between the two without reading mutable catalogue pricing.
 """
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -85,6 +85,17 @@ def invoice_terms(
     lesson_key = f"{selected_category}:practical"
     lesson_count = int((enrolment.credits_total or {}).get(lesson_key, 0))
     price = Decimal(enrolment.purchased_price).quantize(Decimal("0.01"))
+    # One package price covers every selected category. Share that price by
+    # practical lesson count. Round cumulative shares so the last gets exactly
+    # the remaining paise, regardless of the order in which staff invoice them.
+    weights = {key: int(enrolment.credits_total.get(f"{key}:practical", 0))
+               for key in sorted(eligible_categories)}
+    total = sum(weights.values())
+    if total and len(weights) > 1:
+        prior = sum(n for key, n in weights.items() if key < selected_category)
+        def share(n):
+            return (price * n / total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        price = share(prior + lesson_count) - share(prior)
     course_name = str(purchased_terms.get("course_name") or "").strip()
     if price <= 0 or lesson_count <= 0 or not course_name:
         raise HTTPException(

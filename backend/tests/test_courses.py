@@ -198,3 +198,19 @@ def test_combined_course_purchases_keep_vehicle_credits_independent(course_clien
     assert enrolments[0]["id"] != enrolments[1]["id"]
     assert enrolments[0]["credits_remaining"] == {"two_wheeler:practical": 10}
     assert enrolments[1]["credits_remaining"] == {"four_wheeler:practical": 10}
+
+
+def test_per_lesson_pricing_preserves_unit_and_total(course_client):
+    client, _, actor, manager_id, learner_id, _ = course_client
+    actor["user"] = OperationsAccount(id=manager_id, name="Manager", role="manager", active=True)
+    response = client.post("/api/v1/courses", json={
+        "name": "Three refresher sessions", "category": "four_wheeler",
+        "price": "699.99", "pricing_unit": "per_lesson", "duration_days": 14, "lesson_count": 3,
+    })
+    assert response.status_code == 200, response.text
+    purchase = client.post("/api/v1/courses/enrolments", json={
+        "course_id": response.json()["id"], "student_id": learner_id,
+    })
+    assert purchase.status_code == 201, purchase.text
+    assert Decimal(purchase.json()["purchased_price"]) == Decimal("2099.97")
+    assert Decimal(purchase.json()["purchased_terms"]["price"]) == Decimal("699.99")

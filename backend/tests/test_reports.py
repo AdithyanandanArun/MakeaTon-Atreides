@@ -15,7 +15,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.modules.billing.models import (
     InstructorRate, Invoice, InvoiceAdjustment, Payment, PaymentAllocation,
-    PayrollPayment, TeachingRecord,
+    PayrollAdjustment, PayrollLine, PayrollPayment, PayrollRun, TeachingRecord,
 )
 from app.modules.courses.models import Course
 from app.modules.fleet.models import Incident, Vehicle, VehicleCost
@@ -53,6 +53,9 @@ def reports_client():
         InvoiceAdjustment.__table__,
         InstructorRate.__table__,
         TeachingRecord.__table__,
+        PayrollRun.__table__,
+        PayrollLine.__table__,
+        PayrollAdjustment.__table__,
         PayrollPayment.__table__,
         Booking.__table__,
         Expense.__table__,

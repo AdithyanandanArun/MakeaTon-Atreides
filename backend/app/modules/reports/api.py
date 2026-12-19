@@ -14,6 +14,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from sqlalchemy import select
 
 from app.api.dependencies import OperationsUser, DatabaseSession
+from app.modules.instructors.service import SCHOOL
 from app.modules.reports import service
 from app.modules.billing.models import InstructorRate, PayrollRun
 from app.modules.reports.schemas import (
@@ -138,8 +139,8 @@ def _export_pdf(report: dict, expenses: list) -> bytes:
     elements = [
         Paragraph("FirstGear operational report", styles["Title"]),
         Paragraph(
-            f"Period: {report['start_at'].date()} to "
-            f"{(report['end_at'].date()).isoformat()} (end exclusive)",
+            f"Period: {report['start_at'].astimezone(SCHOOL).date()} to "
+            f"{report['end_at'].astimezone(SCHOOL).date().isoformat()} (end exclusive)",
             styles["Normal"],
         ),
         Spacer(1, 14),

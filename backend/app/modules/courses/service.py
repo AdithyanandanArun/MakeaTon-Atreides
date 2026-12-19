@@ -81,7 +81,7 @@ def save_course(
     db: Session, data: CourseDefinition, *, actor_id: int, course_id: int | None = None
 ) -> Course:
     """Create a catalogue entry or publish a new, non-destructive version."""
-    course = db.get(Course, course_id) if course_id is not None else None
+    course = db.get(Course, course_id, with_for_update=True) if course_id is not None else None
     if course_id is not None and course is None:
         raise HTTPException(404, "Unknown course.")
     if course is None:
@@ -268,7 +268,7 @@ def purchase_enrolment(
 ) -> CourseEnrolmentRead:
     if db.get(Student, data.student_id) is None:
         raise HTTPException(404, "Student not found.")
-    course = db.get(Course, data.course_id)
+    course = db.get(Course, data.course_id, with_for_update={"read": True})
     if course is None:
         raise HTTPException(404, "Unknown course.")
     if not course.active:
@@ -291,12 +291,20 @@ def purchase_enrolment(
         })
 
     totals = _credit_totals(version, selected_categories)
+    purchase_price = version.price
+    if version.pricing_unit == "per_lesson":
+        practical = sum(count for key, count in totals.items() if key.endswith(":practical"))
+        if not practical:
+            raise HTTPException(422, "A per-lesson enrolment needs at least one practical lesson.")
+        purchase_price *= practical
+        if purchase_price >= 10 ** 10:
+            raise HTTPException(422, "Enrolment total exceeds the supported amount.")
     enrolment = CourseEnrolment(
         student_id=data.student_id,
         course_id=course.id,
         course_version_id=version.id,
         vehicle_categories=selected_categories,
-        purchased_price=version.price,
+        purchased_price=purchase_price,
         purchased_terms=_purchased_terms(version, selected_categories),
         credits_total=totals,
         credits_remaining=dict(totals),

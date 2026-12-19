@@ -69,6 +69,14 @@ def _credit_account(db: Session, student_id: int, category: str, *, create: bool
     return account
 
 
+def spendable_lot():
+    """Hold remaining credits if an approved adjustment reopened the invoice."""
+    return ~select(Invoice.id).where(
+        Invoice.id == CreditLot.invoice_id,
+        Invoice.status.in_(("unpaid", "partially_paid")),
+    ).exists()
+
+
 def reserve_credit(db: Session, booking) -> CreditLedger | None:
     """Reserve one unexpired practical/test credit; safe to retry for a booking.
 
@@ -101,6 +109,7 @@ def reserve_credit(db: Session, booking) -> CreditLedger | None:
         .where(
             CreditLot.account_id == account.id,
             CreditLot.available_credits > 0,
+            spendable_lot(),
             (CreditLot.expires_at.is_(None) | (CreditLot.expires_at > now)),
         )
         .order_by(CreditLot.expires_at.asc().nulls_last(), CreditLot.id.asc())
@@ -226,6 +235,7 @@ def has_available_lesson_credit(
             CreditAccount.student_id == student_id,
             CreditAccount.category == category,
             CreditLot.available_credits > 0,
+            spendable_lot(),
             CreditLot.expires_at.is_(None) | (CreditLot.expires_at > now),
         )
         .limit(1)
@@ -293,6 +303,13 @@ def ensure_credit_account(db: Session, student_id: int, category: str) -> Credit
     return account
 
 
+def adjusted_total(db: Session, invoice: Invoice) -> Decimal:
+    adjustments = db.scalar(select(func.sum(InvoiceAdjustment.amount_delta)).where(
+        InvoiceAdjustment.invoice_id == invoice.id
+    )) or Decimal("0.00")
+    return invoice.total_amount + adjustments
+
+
 def issue_invoice_credits(db: Session, invoice: Invoice) -> CreditLedger | None:
     """Issue one lot when the invoice is fully settled, exactly once."""
     invoice = db.scalar(select(Invoice).where(Invoice.id == invoice.id).with_for_update())
@@ -301,7 +318,8 @@ def issue_invoice_credits(db: Session, invoice: Invoice) -> CreditLedger | None:
     paid = db.scalar(select(func.coalesce(func.sum(
         case((Payment.kind == "refund", -Payment.amount), else_=Payment.amount)
     ), 0)).where(Payment.invoice_id == invoice.id)) or Decimal("0.00")
-    if Decimal(paid) < invoice.total_amount:
+    total = adjusted_total(db, invoice)
+    if Decimal(paid) < total:
         return None
     account = ensure_credit_account(db, invoice.student_id, invoice.category)
     lot = CreditLot(
@@ -322,7 +340,7 @@ def issue_invoice_credits(db: Session, invoice: Invoice) -> CreditLedger | None:
         credit_lot_id=lot.id,
         invoice_id=invoice.id,
         available_delta=invoice.total_lessons,
-        amount_delta=invoice.total_amount,
+        amount_delta=total,
         idempotency_key=f"invoice:{invoice.id}:credits",
         note=f"{invoice.total_lessons} credits issued for {invoice.invoice_number}",
         created_by_id=invoice.created_by_id,
@@ -402,6 +420,7 @@ def apply_credit_adjustment(
         select(CreditLot).where(
             CreditLot.account_id == account.id,
             CreditLot.available_credits > 0,
+            spendable_lot(),
             (CreditLot.expires_at.is_(None) | (CreditLot.expires_at > now)),
         ).order_by(CreditLot.expires_at.asc().nulls_last(), CreditLot.id.asc()).with_for_update()
     ).all()
@@ -438,13 +457,16 @@ def apply_credit_adjustment(
 
 def reverse_refunded_credits(db: Session, invoice: Invoice, refund_amount: Decimal, actor_id: int) -> None:
     """Revoke proportional unused package credits before recording a refund."""
-    if invoice.credits_issued_at is None or invoice.total_amount <= 0:
+    if invoice.credits_issued_at is None:
+        return
+    total = adjusted_total(db, invoice)
+    if total <= 0:
         return
     already_refunded = db.scalar(select(func.coalesce(func.sum(Payment.amount), 0)).where(
         Payment.invoice_id == invoice.id, Payment.kind == "refund"
     )) or Decimal("0.00")
     cumulative = Decimal(already_refunded) + refund_amount
-    target = int((Decimal(invoice.total_lessons) * cumulative / invoice.total_amount).to_integral_value(rounding=ROUND_FLOOR))
+    target = int((Decimal(invoice.total_lessons) * cumulative / total).to_integral_value(rounding=ROUND_FLOOR))
     already_revoked = db.scalar(select(func.coalesce(func.sum(-CreditLedger.available_delta), 0)).where(
         CreditLedger.invoice_id == invoice.id, CreditLedger.event_type == "refund_reversal"
     )) or 0

@@ -15,6 +15,7 @@ from app.modules.billing.models import (
 )
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
+from app.modules.instructors.service import SCHOOL
 from app.modules.licensing.models import Application as LicenceApplication, TestAttempt
 from app.modules.reports.models import Expense
 from app.modules.scheduling.models import Booking
@@ -36,7 +37,15 @@ def _month_key(value) -> tuple[int, int]:
     return int(value[0]), int(value[1])
 
 
+def _school_time(value: datetime) -> datetime:
+    """Normalize a report boundary to the school's calendar timezone."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc).astimezone(SCHOOL)
+    return value.astimezone(SCHOOL)
+
+
 def _months_in_range(start_at: datetime, end_at: datetime) -> list[tuple[int, int]]:
+    start_at, end_at = _school_time(start_at), _school_time(end_at)
     year, month = start_at.year, start_at.month
     months = []
     while (year, month) <= (end_at.year, end_at.month):
@@ -53,12 +62,17 @@ def _months_in_range(start_at: datetime, end_at: datetime) -> list[tuple[int, in
     return months
 
 
-def _month_columns(column):
-    return extract("year", column), extract("month", column)
+def _month_columns(db: Session, column):
+    """Extract calendar buckets in the school timezone on supported DBs."""
+    if db.get_bind().dialect.name == "sqlite":
+        local_column = func.datetime(column, "+330 minutes")
+    else:
+        local_column = func.timezone("Asia/Kolkata", column)
+    return extract("year", local_column), extract("month", local_column)
 
 
 def _add_monthly_values(db: Session, monthly: dict, *, column, fields: dict, where) -> None:
-    year, month = _month_columns(column)
+    year, month = _month_columns(db, column)
     statement = select(year, month, *fields.values()).where(*where).group_by(year, month)
     for row in db.execute(statement):
         key = _month_key(row[:2])
@@ -420,18 +434,42 @@ def record_payroll_payment(db: Session, *, run_id: int, instructor_id: int, amou
 
 
 def payroll_accrual_summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
-    """Cash-period actual-teaching payroll basis plus missing-rate count."""
-    records = db.scalars(select(TeachingRecord).where(
-        TeachingRecord.taught_at >= start_at, TeachingRecord.taught_at < end_at
-    )).all()
+    """Accrue teaching at frozen run amounts, then estimate only unposted lessons.
+
+    A run-level correction is recognized once, on the first teaching date of
+    that instructor in that run. This keeps adjacent custom ranges additive.
+    """
+    applicable_rate = select(InstructorRate.hourly_rate).where(
+        InstructorRate.instructor_id == TeachingRecord.instructor_id,
+        InstructorRate.effective_from <= TeachingRecord.taught_at,
+        InstructorRate.effective_to.is_(None) | (InstructorRate.effective_to > TeachingRecord.taught_at),
+    ).order_by(InstructorRate.effective_from.desc(), InstructorRate.id.desc()).limit(1).scalar_subquery()
+    rows = db.execute(
+        select(TeachingRecord.actual_minutes, PayrollLine.amount, applicable_rate)
+        .outerjoin(PayrollLine, PayrollLine.teaching_record_id == TeachingRecord.id)
+        .where(TeachingRecord.taught_at >= start_at, TeachingRecord.taught_at < end_at)
+    )
     payable = Decimal("0.00")
     missing_rate_count = 0
-    for record in records:
-        rate = _rate_for(db, record.instructor_id, record.taught_at)
-        if rate is None:
+    for minutes, frozen, rate in rows:
+        if frozen is not None:
+            payable += frozen
+        elif rate is None:
             missing_rate_count += 1
         else:
-            payable += (Decimal(record.actual_minutes) * rate.hourly_rate / Decimal("60")).quantize(CENT, rounding=ROUND_HALF_UP)
+            payable += (Decimal(minutes) * rate / Decimal("60")).quantize(CENT, rounding=ROUND_HALF_UP)
+    first_lesson = (
+        select(PayrollLine.run_id, PayrollLine.instructor_id, func.min(TeachingRecord.taught_at).label("first_at"))
+        .join(TeachingRecord, TeachingRecord.id == PayrollLine.teaching_record_id)
+        .group_by(PayrollLine.run_id, PayrollLine.instructor_id)
+        .subquery()
+    )
+    payable += db.scalar(
+        select(func.sum(PayrollAdjustment.amount_delta))
+        .join(first_lesson, (first_lesson.c.run_id == PayrollAdjustment.run_id)
+              & (first_lesson.c.instructor_id == PayrollAdjustment.instructor_id))
+        .where(first_lesson.c.first_at >= start_at, first_lesson.c.first_at < end_at)
+    ) or Decimal("0.00")
     paid = db.scalar(select(func.coalesce(func.sum(PayrollPayment.amount), 0)).where(
         PayrollPayment.paid_at >= start_at, PayrollPayment.paid_at < end_at
     )) or Decimal("0.00")
@@ -481,7 +519,7 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
         where=(Student.test_at >= start_at, Student.test_at < end_at),
     )
 
-    year, month = _month_columns(Booking.start_at)
+    year, month = _month_columns(db, Booking.start_at)
     booking_rows = db.execute(
         select(
             year,
@@ -505,7 +543,7 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             monthly[key]["completions"] = int(row[3] or 0)
             monthly[key]["cancellations"] = int(row[4] or 0)
 
-    first_attempt_year, first_attempt_month = _month_columns(TestAttempt.starts_at)
+    first_attempt_year, first_attempt_month = _month_columns(db, TestAttempt.starts_at)
     first_attempt_rows = db.execute(
         select(
             first_attempt_year,
@@ -639,7 +677,7 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             "revenue": "Cash collections less refunds, by payment date",
             "outstanding": "Invoice amounts less gross allocated payments and adjustments, by invoice issue date",
             "expenses": "Recorded expenses, by incurred date",
-            "payroll_due": "Actual attended/completed lesson minutes at the effective historical instructor rate",
+            "payroll_due": "Accrued teaching at frozen payroll amounts or applicable rates, with adjustments on the first instructor lesson in each run",
             "payroll_paid": "Recorded payroll payouts, by payout date",
             "profitability": "Cash-basis revenue less recorded expenses and payroll payouts",
         },

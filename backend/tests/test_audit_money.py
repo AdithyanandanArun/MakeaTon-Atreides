@@ -153,3 +153,36 @@ def test_combined_package_invoice_total_respects_one_purchased_price(bridge_clie
         for category in categories
     ]
     assert sum(Decimal(row["total_amount"]) for row in invoices) == enrolment.purchased_price
+
+
+def test_reopened_package_blocks_spending_until_paid_once(finance_client):
+    from app.modules.billing.service import has_available_lesson_credit
+
+    client, db, _ = finance_client
+    path = "/billing/invoices/" + str(invoice(client)["id"])
+    pay(client, path, "100")
+    adjust(client, path, "50")
+    assert not has_available_lesson_credit(db, 2, "four_wheeler")
+    assert client.get("/billing/overview").json()["balances"][0]["available"] == 0
+    pay(client, path, "50", "adjusted-receipt")
+    assert has_available_lesson_credit(db, 2, "four_wheeler")
+    assert [lot.available_credits for lot in db.scalars(select(CreditLot))] == [2]
+
+
+def test_refund_uses_settled_adjusted_price(finance_client):
+    client, db, _ = finance_client
+    path = "/billing/invoices/" + str(invoice(client)["id"])
+    adjust(client, path, "-50")
+    pay(client, path, "50")
+    post(client, path + "/refunds", amount="50", method="cash", idempotency_key="adjusted-refund")
+    assert [lot.available_credits for lot in db.scalars(select(CreditLot))] == [0]
+
+
+def test_reject_invoice_larger_than_storage_precision(finance_client):
+    client, _, _ = finance_client
+    response = client.post("/billing/invoices", json={
+        "student_id": 2, "course_id": 1, "additional_lines": [
+            {"kind": "other", "description": "Fees", "amount": "9999999999.99"},
+        ],
+    })
+    assert response.status_code == 422

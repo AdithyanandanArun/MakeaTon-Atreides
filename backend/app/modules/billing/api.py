@@ -25,6 +25,8 @@ from app.modules.billing.schemas import (
     InvoiceLineRead, InvoiceRead, PaymentCreate, PaymentRead, RefundCreate,
 )
 from app.modules.billing.service import (
+    adjusted_total,
+    spendable_lot,
     apply_credit_adjustment,
     ensure_credit_account,
     issue_invoice_credits,
@@ -120,15 +122,8 @@ def _invoice_rows(db, invoices):
     return rows
 
 
-def _invoice_adjustment_total(db, invoice_id: int) -> Decimal:
-    value = db.scalar(select(func.coalesce(func.sum(InvoiceAdjustment.amount_delta), 0)).where(
-        InvoiceAdjustment.invoice_id == invoice_id
-    )) or Decimal("0.00")
-    return Decimal(value).quantize(Decimal("0.01"))
-
-
 def _invoice_balance(db, invoice: Invoice) -> Decimal:
-    return max(invoice.total_amount + _invoice_adjustment_total(db, invoice.id) - _invoice_collected(db, invoice.id), Decimal("0.00"))
+    return max(adjusted_total(db, invoice) - _invoice_collected(db, invoice.id), Decimal("0.00"))
 
 
 @router.get("/summary")
@@ -195,16 +190,18 @@ def overview(db: DatabaseSession, user: OperationsUser, student_id: int | None =
     balances = []
     now = datetime.now(timezone.utc)
     grouped_lots = defaultdict(list)
-    for lot in db.scalars(select(CreditLot).where(CreditLot.account_id.in_(account_query.with_only_columns(CreditAccount.id)))):
-        grouped_lots[lot.account_id].append(lot)
+    for lot, spendable in db.execute(select(CreditLot, spendable_lot()).where(
+        CreditLot.account_id.in_(account_query.with_only_columns(CreditAccount.id))
+    )):
+        grouped_lots[lot.account_id].append((lot, spendable))
     for account in accounts:
         lots = grouped_lots[account.id]
         balances.append({
             "student_id": account.student_id,
             "category": account.category,
-            "available": sum(lot.available_credits for lot in lots if _is_unexpired(lot.expires_at, now)),
-            "reserved": sum(lot.reserved_credits for lot in lots),
-            "used": sum(lot.used_credits for lot in lots),
+            "available": sum(lot.available_credits for lot, spendable in lots if spendable and _is_unexpired(lot.expires_at, now)),
+            "reserved": sum(lot.reserved_credits for lot, _ in lots),
+            "used": sum(lot.used_credits for lot, _ in lots),
         })
     return {
         "invoices": _invoice_rows(db, invoices),
@@ -273,6 +270,8 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: Operations
         "tax_rate": payload.school_tax_rate,
     }]
     if payload.additional_lessons:
+        if lesson_price <= 0:
+            raise HTTPException(422, "The configured extra lesson price rounds to zero.")
         line_inputs.append({
             "kind": "school_fee", "description": "Additional driving lessons",
             "amount": lesson_price * payload.additional_lessons,
@@ -290,14 +289,17 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: Operations
     # Allocate any invoice-level discount across items proportionally so GST
     # is computed on the discounted taxable value and each line remains auditable.
     net_bases = []
-    allocated = Decimal("0.00")
-    for index, item in enumerate(line_inputs):
-        if index == len(line_inputs) - 1:
-            discount_share = payload.discount_amount - allocated
-        else:
-            discount_share = (payload.discount_amount * item["amount"] / subtotal).quantize(Decimal("0.01"), rounding=ROUND_FLOOR)
-            allocated += discount_share
-        net_bases.append((item, (item["amount"] - discount_share).quantize(Decimal("0.01"))))
+    remainder = payload.discount_amount
+    remaining_base = subtotal
+    for item in line_inputs:
+        # Apportion only what remains. A rounding residual must never exceed
+        # the value of a small last item or create a negative taxable base.
+        discount_share = (remainder * item["amount"] / remaining_base).quantize(
+            Decimal("0.01"), rounding=ROUND_FLOOR
+        )
+        net_bases.append((item, item["amount"] - discount_share))
+        remaining_base -= item["amount"]
+        remainder -= discount_share
     line_taxes = [
         (base * item["tax_rate"] / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         if item["tax_treatment"] == "taxable" else Decimal("0.00")
@@ -307,6 +309,8 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: Operations
     total = subtotal - payload.discount_amount + tax_amount
     if total <= 0:
         raise HTTPException(status_code=422, detail="Invoice total must be greater than zero.")
+    if max(subtotal, total) >= 10 ** 10:
+        raise HTTPException(422, "Invoice exceeds the supported monetary range.")
     settings = db.get(BillingSettings, 1)
     invoice = Invoice(
         invoice_number=new_reference("INV"),
@@ -383,20 +387,27 @@ def invoice_detail(invoice_id: int, db: DatabaseSession, user: OperationsUser) -
 def adjust_invoice(invoice_id: int, payload: InvoiceAdjustmentCreate, db: DatabaseSession, user: OperationsUser) -> dict:
     if user.role != "manager":
         raise HTTPException(status_code=403, detail="Only managers can adjust invoices.")
+    invoice = db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
+    if invoice is None:
+        raise HTTPException(status_code=404, detail="Invoice not found.")
+    # A concurrent retry can wait on this lock while the first request settles
+    # the invoice. Read its key before validating the already-adjusted balance.
     existing = db.scalar(select(InvoiceAdjustment).where(InvoiceAdjustment.idempotency_key == payload.idempotency_key))
     if existing is not None:
         if existing.invoice_id != invoice_id or existing.amount_delta != payload.amount_delta or existing.reason != payload.reason:
             raise HTTPException(status_code=409, detail="Idempotency key was already used for another adjustment.")
         return {"id": existing.id, "invoice_id": existing.invoice_id, "amount_delta": str(existing.amount_delta)}
-    invoice = db.scalar(select(Invoice).where(Invoice.id == invoice_id).with_for_update())
-    if invoice is None:
-        raise HTTPException(status_code=404, detail="Invoice not found.")
-    current_total = invoice.total_amount + _invoice_adjustment_total(db, invoice_id)
+    current_total = adjusted_total(db, invoice)
     resulting_total = current_total + payload.amount_delta
-    if resulting_total < _invoice_collected(db, invoice_id):
+    collected = _invoice_collected(db, invoice_id)
+    if invoice.status in {"refunded", "partially_refunded"}:
+        raise HTTPException(status_code=409, detail="Cannot reprice a refunded invoice.")
+    if resulting_total >= 10 ** 10:
+        raise HTTPException(422, "Adjusted invoice exceeds the supported monetary range.")
+    if resulting_total < collected:
         raise HTTPException(status_code=409, detail="Adjustment cannot reduce the invoice below payments already collected.")
     adjustment = InvoiceAdjustment(
-        invoice_id=invoice_id, amount_delta=payload.amount_delta, reason=payload.reason.strip(),
+        invoice_id=invoice_id, amount_delta=payload.amount_delta.quantize(Decimal("0.01")), reason=payload.reason.strip(),
         idempotency_key=payload.idempotency_key, created_by_id=user.id,
     )
     db.add(adjustment)
@@ -409,6 +420,11 @@ def adjust_invoice(invoice_id: int, payload: InvoiceAdjustmentCreate, db: Databa
                 and retry.amount_delta == payload.amount_delta and retry.reason == payload.reason:
             return {"id": retry.id, "invoice_id": retry.invoice_id, "amount_delta": str(retry.amount_delta)}
         raise HTTPException(status_code=409, detail="Idempotency key was already used for another invoice adjustment.") from error
+    # Serialize an adjustment reopening a settled invoice with credit spending.
+    ensure_credit_account(db, invoice.student_id, invoice.category)
+    invoice.status = "paid" if resulting_total == collected else "partially_paid" if collected else "unpaid"
+    if invoice.status == "paid":
+        issue_invoice_credits(db, invoice)
     db.commit()
     return {"id": adjustment.id, "invoice_id": invoice_id, "amount_delta": str(adjustment.amount_delta)}
 
@@ -451,7 +467,6 @@ def record_payment(invoice_id: int, payload: PaymentCreate, db: DatabaseSession,
             return retry
         raise HTTPException(status_code=409, detail="Idempotency key was already used for another payment.") from error
     db.add(PaymentAllocation(payment_id=payment.id, invoice_id=invoice.id, amount=payment.amount))
-    gross_paid = _invoice_collected(db, invoice.id)
     invoice.status = "paid" if _invoice_balance(db, invoice) == 0 else "partially_paid"
     issue_invoice_credits(db, invoice)
     db.flush()
