@@ -4,6 +4,7 @@ import { NavLink, Outlet, Route, Routes } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { LessonAssessmentPage } from '../features/assessments/LessonAssessmentPage.jsx';
+import { StudentProgressReportPage } from '../features/dashboard/StudentProgressReportPage.jsx';
 import { AssessmentPage } from '../features/learning/AssessmentPage.jsx';
 import { LearningCentrePage } from '../features/learning/LearningCentrePage.jsx';
 import { ResourceAdminPage } from '../features/learning/ResourceAdminPage.jsx';
@@ -104,6 +105,7 @@ function Layout() {
           <NavLink to="/learning" className={navClass}>Learning Centre</NavLink>
           <NavLink to="/learning/exams" className={navClass}>Quizzes &amp; Exams</NavLink>
           <NavLink to="/assessments" className={navClass}>Skill Assessments</NavLink>
+          <NavLink to="/progress-report" className={navClass}>Progress Report</NavLink>
           <NavLink to="/learning/manage" className={navClass}>Manage Resources</NavLink>
           <NavLink to="/notifications" className={navClass}>
             Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
@@ -168,6 +170,7 @@ export function AppRoutes() {
         <Route path="learning" element={<LearningCentrePage />} />
         <Route path="learning/exams" element={<AssessmentPage />} />
         <Route path="assessments" element={<LessonAssessmentPage />} />
+        <Route path="progress-report" element={<StudentProgressReportPage />} />
         <Route path="learning/manage" element={<ResourceAdminPage />} />
         <Route path="notifications" element={<NotificationCentrePage />} />
         <Route path="project" element={<ProjectStatus />} />

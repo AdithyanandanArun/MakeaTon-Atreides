@@ -9,6 +9,7 @@ from sqlalchemy import create_engine, pool
 from app.core.config import get_settings
 from app.db.base import Base
 import app.modules.assessments.models  # noqa: F401 - register assessment tables on Base.metadata
+import app.modules.dashboard.models  # noqa: F401 - register dashboard snapshot table on Base.metadata
 import app.modules.learning.models  # noqa: F401 - register learning tables on Base.metadata
 import app.modules.notifications.models  # noqa: F401 - register notification tables on Base.metadata
 

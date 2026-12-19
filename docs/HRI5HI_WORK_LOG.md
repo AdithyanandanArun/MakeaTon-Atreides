@@ -10,7 +10,7 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 | [#22](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/22) | Implement quizzes, practice exams and learner’s licence mock tests | Completed |
 | [#23](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/23) | Record practical skills, instructor feedback and driving readiness | Completed |
 | [#26](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/26) | Implement in-app notifications and reminders | Completed |
-| [#27](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/27) | Visualize journey stages and student progress | Pending |
+| [#27](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/27) | Visualize journey stages and student progress | Completed |
 | [#24](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/24) | Build the student dashboard and aggregate journey data | Pending |
 | [#25](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/25) | Build the instructor learning dashboard | Pending |
 
@@ -152,3 +152,28 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 6. **Verification**
    - Added `backend/tests/test_notifications.py` verifying deduplication, per-user isolation (`403`), **transaction rollback safety** (0 DB rows and 0 external calls on rollback), post-commit external delivery, and replaceable adapters.
    - Verified `pytest` (11/11 passed), `alembic upgrade head --sql` (`0004_practical_assessments` -> `0005_notifications`), and `npm run build`.
+
+---
+
+## Issue #27 — Visualize journey stages and student progress
+
+### What was built
+1. **Cross-Module Lifecycle Snapshot Model (`backend/app/modules/dashboard/models.py`, `backend/migrations/versions/0006_journey_snapshots.py`)**
+   - Added `student_lifecycle_snapshots` to store synced registration, document verification, learner's licence, practical lesson counts, driving test attempts/results, licence issuance, next booking, and billing credits from licensing and operations modules.
+
+2. **Six-Stage Journey Engine & Progress Reports (`backend/app/modules/dashboard/service.py`, `backend/app/modules/dashboard/router.py`)**
+   - Derives the canonical 6 stages: `registration`, `documents`, `learners_licence`, `practical_training`, `driving_test`, and `licence_issuance`, each with `completed` / `current` / `attention_needed` / `upcoming` state, attempt counters, repeat-attempt flags (`is_repeat_attempt`), and actionable `pending_actions`.
+   - Gracefully handles **brand-new enrolments** and **missing external data** without failing, returning helpful `data_completeness_notes`.
+   - Endpoints under `/api/v1/dashboard`:
+     - `PUT /api/v1/dashboard/students/{student_id}/lifecycle` — sync external lifecycle/booking/billing snapshot (staff).
+     - `GET /api/v1/dashboard/students/{student_id}/journey` — reusable 6-stage journey tracker payload.
+     - `GET /api/v1/dashboard/students/{student_id}/progress-report` — full student progress report including 6 stages, lesson counts, skill & theory chart series, assessment history, and separate theory & driving-test readiness indicators.
+
+3. **Reusable Visual Components (`frontend/src/features/dashboard/`)**
+   - `JourneyProgress.jsx`: reusable 6-stage visual stepper with repeat-attempt indicators, overall progress bar, and pending actions panel (embedded in dashboards #24/#25 and reports).
+   - `ProgressCharts.jsx`: reusable `<SkillMasteryChart />` and `<TheoryScoreChart />` SVG/Tailwind visualizations with graceful empty states.
+   - `StudentProgressReportPage.jsx` (`/progress-report`): printable student progress report view.
+
+4. **Verification**
+   - Added `backend/tests/test_journey_progress.py` covering brand-new enrolments with missing data, repeat LL & driving-test attempts, chart series population, full 6/6 completion, and student self-isolation (`403`).
+   - Verified `pytest` (13/13 passed), `alembic upgrade head --sql` (`0005_notifications` -> `0006_journey_snapshots`), and `npm run build`.
