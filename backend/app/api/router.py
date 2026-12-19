@@ -18,6 +18,7 @@ from app.modules.enquiries import api as enquiries
 from app.modules.scheduling import api as scheduling
 from app.modules.dashboard import api as dashboard
 from app.modules.fleet import logbook
+from app.modules.reports import api as reports
 
 for module in (
     identity,
@@ -30,5 +31,6 @@ for module in (
     scheduling,
     dashboard,
     logbook,
+    reports,
 ):
     api_router.include_router(module.router)

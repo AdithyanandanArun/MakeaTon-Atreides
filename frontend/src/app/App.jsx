@@ -1,3 +1,4 @@
+import Reports from "../features/reports/ReportsPage";
 import Scheduling from "../features/scheduling/SchedulingPage";
 import Logbook from "../features/fleet/Logbook";
 import { useState, useCallback } from "react";
@@ -18,6 +19,7 @@ const pages = {
   routes: Catalog,
   fleet: Fleet,
   billing: Billing,
+  reports: Reports,
   accounts: Accounts,
 };
 const roles = {
@@ -31,6 +33,7 @@ const roles = {
     "routes",
     "fleet",
     "billing",
+    "reports",
   ],
   student: ["scheduling", "courses", "routes", "instructors", "billing"],
   instructor: ["routes", "courses"],
