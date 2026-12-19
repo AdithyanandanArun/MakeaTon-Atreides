@@ -7,7 +7,7 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 | Issue | Title | Status |
 |---|---|---|
 | [#21](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/21) | Build the learning centre and resource assignments | Completed |
-| [#22](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/22) | Implement quizzes, practice exams and learner’s licence mock tests | Pending |
+| [#22](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/22) | Implement quizzes, practice exams and learner’s licence mock tests | Completed |
 | [#23](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/23) | Record practical skills, instructor feedback and driving readiness | Pending |
 | [#26](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/26) | Implement in-app notifications and reminders | Pending |
 | [#27](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/27) | Visualize journey stages and student progress | Pending |
@@ -59,3 +59,34 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 6. **Verification**
    - Added `backend/tests/test_learning_centre.py` covering RBAC (`401`/`403`), all resource types, YouTube & PDF validation, private PDF download, duplicate assignment rejection (`409`), overlapping course + direct assignment deduplication, and single-record completion tracking.
    - Verified `pytest` (all tests pass), `alembic upgrade head --sql` (clean DDL from `0001_foundation` -> `0002_learning_resources`), and `npm run build` (clean production bundle).
+
+---
+
+## Issue #22 — Implement quizzes, practice exams and learner’s licence mock tests
+
+### What was built
+1. **Question Bank & Exam Schema (`backend/app/modules/learning/models.py`, `backend/migrations/versions/0003_learning_exams.py`)**
+   - `learning_questions`: stores `mcq` and `road_sign` questions, answer options (`JSON`), server-only `correct_option_index`, `explanation`, `topic`, `vehicle_category`, `difficulty`, and optional `road_sign_code` / `road_sign_image_url`.
+   - `learning_exams` & `learning_exam_questions`: defines ordered `road_sign_quiz`, `practice_exam`, and `ll_mock_test` assessments with `time_limit_minutes` and `pass_score_pct`.
+   - `learning_exam_attempts` & `learning_exam_answers`: retains every attempt (`in_progress`, `submitted`, `timed_out`), timestamps (`started_at`, `expires_at`, `submitted_at`), server-graded score, pass status, and per-question answers with topic snapshots.
+
+2. **Server-Side Grading, Anti-Leak & Weak-Topic Analytics (`backend/app/modules/learning/exam_service.py`)**
+   - **Zero answer leakage**: students cannot access `GET /api/v1/learning/questions` (`403`), and starting or fetching an `in_progress` attempt returns `ExamQuestionPrompt` without `correct_option_index` or `explanation`.
+   - **Authoritative server grading**: `POST /api/v1/learning/attempts/{attempt_id}/submit` validates option indices, detects expired timers (`timed_out`), scores against database answer keys, blocks re-submission (`409`), and reveals per-question explanations + topic breakdown.
+   - **Theory progress contract (`get_student_theory_progress`)**: publishes `average_score_pct`, `best_score_pct`, `best_mock_test_score_pct`, `mock_test_passed`, `ll_theory_ready`, full `topic_performance`, and `weak_topics` (< 70% accuracy) for students, licensing eligibility checks, and staff dashboards (#24, #25, #27).
+
+3. **API Endpoints (`backend/app/modules/learning/router.py`)**
+   - `POST /api/v1/learning/questions`, `GET /api/v1/learning/questions`, `PATCH /api/v1/learning/questions/{question_id}` — staff question bank CRUD.
+   - `POST /api/v1/learning/exams`, `GET /api/v1/learning/exams`, `GET /api/v1/learning/exams/{exam_id}` — manage & browse quizzes, practice exams, and LL mock tests.
+   - `POST /api/v1/learning/exams/{exam_id}/attempts` — start a timed attempt.
+   - `POST /api/v1/learning/attempts/{attempt_id}/submit` — grade on server & return explanations.
+   - `GET /api/v1/learning/attempts/{attempt_id}` — resume in-progress or review graded attempt.
+   - `GET /api/v1/learning/students/{student_id}/attempts` — paginated historical attempts.
+   - `GET /api/v1/learning/students/{student_id}/theory-progress` — weak topics & LL theory readiness summary.
+
+4. **Frontend UI (`frontend/src/features/learning/AssessmentPage.jsx`, `frontend/src/app/routes.jsx`)**
+   - Added `/learning/exams` with theory readiness summary cards, weak-topic badges, live countdown exam runner with auto-submit on expiry, graded explanation review, attempt history, and a staff Question Bank & Exam Builder tab.
+
+5. **Verification**
+   - Added `backend/tests/test_learning_exams.py` testing question-bank RBAC, hidden answer keys prior to submission, server-side grading, explanation reveal, duplicate submit blocking (`409`), timer expiry (`timed_out`), weak-topic calculation, and LL mock test readiness.
+   - Verified `pytest` (7/7 passed), `alembic upgrade head --sql` (`0002_learning_resources` -> `0003_learning_exams`), and `npm run build`.

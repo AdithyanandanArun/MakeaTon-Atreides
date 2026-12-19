@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { NavLink, Outlet, Route, Routes } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { AssessmentPage } from '../features/learning/AssessmentPage.jsx';
 import { LearningCentrePage } from '../features/learning/LearningCentrePage.jsx';
 import { ResourceAdminPage } from '../features/learning/ResourceAdminPage.jsx';
 
@@ -79,6 +80,7 @@ function Layout() {
           <span className="mr-auto text-xl font-bold text-slate-900">FirstGear</span>
           <NavLink to="/" end className={navClass}>Overview</NavLink>
           <NavLink to="/learning" className={navClass}>Learning Centre</NavLink>
+          <NavLink to="/learning/exams" className={navClass}>Quizzes &amp; Exams</NavLink>
           <NavLink to="/learning/manage" className={navClass}>Manage Resources</NavLink>
           <NavLink to="/project" className={navClass}>Project status</NavLink>
           <SessionTokenBar />
@@ -138,6 +140,7 @@ export function AppRoutes() {
       <Route element={<Layout />}>
         <Route index element={<Overview />} />
         <Route path="learning" element={<LearningCentrePage />} />
+        <Route path="learning/exams" element={<AssessmentPage />} />
         <Route path="learning/manage" element={<ResourceAdminPage />} />
         <Route path="project" element={<ProjectStatus />} />
         <Route

@@ -16,23 +16,36 @@ from app.core.security import (
     assert_student_self_or_staff,
     require_roles,
 )
-from app.modules.learning import service
+from app.modules.learning import exam_service, service
 from app.modules.learning.schemas import (
     AssignmentCreate,
     AssignmentRead,
     AssignmentTargetType,
+    AttemptResultRead,
+    AttemptStartRead,
+    AttemptSubmitRequest,
+    AttemptSummaryRead,
     CompletionRead,
     CompletionStatus,
     CompletionUpdate,
     EnrolmentRead,
     EnrolmentStatus,
     EnrolmentSyncRequest,
+    ExamCreate,
+    ExamRead,
+    ExamType,
     LearningCompletionSummary,
+    QuestionCreate,
+    QuestionDifficulty,
+    QuestionStaffRead,
+    QuestionType,
+    QuestionUpdate,
     ResourceCreate,
     ResourceRead,
     ResourceType,
     ResourceUpdate,
     StudentAssignedResourceRead,
+    TheoryProgressRead,
     VehicleCategory,
 )
 
@@ -260,3 +273,152 @@ def update_student_resource_completion(
         payload=payload,
         actor=actor,
     )
+
+
+# --- Issue #22: Question bank, quizzes, practice exams and LL mock tests ---
+
+
+@router.post("/questions", response_model=QuestionStaffRead, status_code=status.HTTP_201_CREATED)
+def create_question(
+    payload: QuestionCreate,
+    db: DatabaseSession,
+    actor: AuthorUser,
+) -> QuestionStaffRead:
+    """Add an MCQ or road-sign question with server-side answer key and explanation."""
+    return exam_service.create_question(db, payload, actor)
+
+
+@router.get("/questions", response_model=Page[QuestionStaffRead])
+def list_questions(
+    db: DatabaseSession,
+    _actor: StaffUser,
+    pagination: Annotated[Pagination, Depends()],
+    question_type: QuestionType | None = Query(default=None),
+    topic: str | None = Query(default=None),
+    vehicle_category: VehicleCategory | None = Query(default=None),
+    difficulty: QuestionDifficulty | None = Query(default=None),
+    include_inactive: bool = Query(default=False),
+) -> Page[QuestionStaffRead]:
+    """List question bank items for staff (students never receive answer keys directly)."""
+    return exam_service.list_questions(
+        db,
+        pagination,
+        question_type=question_type,
+        topic=topic,
+        vehicle_category=vehicle_category,
+        difficulty=difficulty,
+        include_inactive=include_inactive,
+    )
+
+
+@router.patch("/questions/{question_id}", response_model=QuestionStaffRead)
+def update_question(
+    question_id: str,
+    payload: QuestionUpdate,
+    db: DatabaseSession,
+    _actor: AuthorUser,
+) -> QuestionStaffRead:
+    """Update a question bank entry."""
+    return exam_service.update_question(db, question_id, payload)
+
+
+@router.post("/exams", response_model=ExamRead, status_code=status.HTTP_201_CREATED)
+def create_exam(
+    payload: ExamCreate,
+    db: DatabaseSession,
+    actor: AuthorUser,
+) -> ExamRead:
+    """Create a timed road-sign quiz, practice exam or learner's licence mock test."""
+    return exam_service.create_exam(db, payload, actor)
+
+
+@router.get("/exams", response_model=Page[ExamRead])
+def list_exams(
+    db: DatabaseSession,
+    actor: CurrentUser,
+    pagination: Annotated[Pagination, Depends()],
+    exam_type: ExamType | None = Query(default=None),
+    vehicle_category: VehicleCategory | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+) -> Page[ExamRead]:
+    """List available quizzes, practice exams and mock tests."""
+    return exam_service.list_exams(
+        db,
+        actor,
+        pagination,
+        exam_type=exam_type,
+        vehicle_category=vehicle_category,
+        include_archived=include_archived,
+    )
+
+
+@router.get("/exams/{exam_id}", response_model=ExamRead)
+def get_exam(
+    exam_id: str,
+    db: DatabaseSession,
+    actor: CurrentUser,
+) -> ExamRead:
+    """Fetch metadata for one quiz, practice exam or mock test."""
+    return exam_service.get_exam(db, exam_id, actor)
+
+
+@router.post(
+    "/exams/{exam_id}/attempts",
+    response_model=AttemptStartRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def start_exam_attempt(
+    exam_id: str,
+    db: DatabaseSession,
+    actor: CurrentUser,
+    student_id: str | None = Query(default=None),
+) -> AttemptStartRead:
+    """Start a timed attempt and return sanitized question prompts without answer keys."""
+    target_student = student_id or actor.effective_student_id or actor.user_id
+    assert_student_self_or_staff(actor, target_student)
+    return exam_service.start_exam_attempt(db, exam_id, target_student, actor)
+
+
+@router.post("/attempts/{attempt_id}/submit", response_model=AttemptResultRead)
+def submit_exam_attempt(
+    attempt_id: str,
+    payload: AttemptSubmitRequest,
+    db: DatabaseSession,
+    actor: CurrentUser,
+) -> AttemptResultRead:
+    """Grade an attempt on the server, persist scores and return explanations."""
+    return exam_service.submit_exam_attempt(db, attempt_id, payload, actor)
+
+
+@router.get("/attempts/{attempt_id}", response_model=AttemptStartRead | AttemptResultRead)
+def get_exam_attempt(
+    attempt_id: str,
+    db: DatabaseSession,
+    actor: CurrentUser,
+) -> AttemptStartRead | AttemptResultRead:
+    """Inspect an attempt (omits answer keys while in progress; shows full review once graded)."""
+    return exam_service.get_attempt_detail(db, attempt_id, actor)
+
+
+@router.get("/students/{student_id}/attempts", response_model=Page[AttemptSummaryRead])
+def list_student_exam_attempts(
+    student_id: str,
+    db: DatabaseSession,
+    actor: CurrentUser,
+    pagination: Annotated[Pagination, Depends()],
+    exam_type: ExamType | None = Query(default=None),
+) -> Page[AttemptSummaryRead]:
+    """List a student's historical quiz, practice exam and mock test attempts."""
+    assert_student_self_or_staff(actor, student_id)
+    return exam_service.list_student_attempts(db, student_id, pagination, exam_type=exam_type)
+
+
+@router.get("/students/{student_id}/theory-progress", response_model=TheoryProgressRead)
+def get_student_theory_progress(
+    student_id: str,
+    db: DatabaseSession,
+    actor: CurrentUser,
+) -> TheoryProgressRead:
+    """Publish weak topics, attempt scores and LL theory readiness for students, licensing and staff."""
+    assert_student_self_or_staff(actor, student_id)
+    return exam_service.get_student_theory_progress(db, student_id)

@@ -1,4 +1,4 @@
-"""Define validated HTTP request and response shapes for learning centre endpoints."""
+"""Define validated HTTP request and response shapes for learning centre and exam endpoints."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -36,6 +36,29 @@ class CompletionStatus(StrEnum):
     NOT_STARTED = "not_started"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
+
+
+class QuestionType(StrEnum):
+    MCQ = "mcq"
+    ROAD_SIGN = "road_sign"
+
+
+class QuestionDifficulty(StrEnum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class ExamType(StrEnum):
+    ROAD_SIGN_QUIZ = "road_sign_quiz"
+    PRACTICE_EXAM = "practice_exam"
+    LL_MOCK_TEST = "ll_mock_test"
+
+
+class AttemptStatus(StrEnum):
+    IN_PROGRESS = "in_progress"
+    SUBMITTED = "submitted"
+    TIMED_OUT = "timed_out"
 
 
 class ResourceCreate(BaseModel):
@@ -197,3 +220,203 @@ class LearningCompletionSummary(BaseModel):
     in_progress_count: int
     not_started_count: int
     completion_rate_pct: float
+
+
+# --- Issue #22: Question bank, quizzes, practice exams and LL mock tests ---
+
+
+class QuestionCreate(BaseModel):
+    question_type: QuestionType = QuestionType.MCQ
+    prompt: str = Field(min_length=5, max_length=2000)
+    options: list[str] = Field(min_length=2, max_length=6)
+    correct_option_index: int = Field(ge=0)
+    explanation: str = Field(min_length=3, max_length=3000)
+    topic: str = Field(default="general", min_length=1, max_length=100)
+    vehicle_category: VehicleCategory = VehicleCategory.BOTH
+    difficulty: QuestionDifficulty = QuestionDifficulty.MEDIUM
+    road_sign_code: str | None = Field(default=None, max_length=64)
+    road_sign_image_url: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_options_and_index(self) -> "QuestionCreate":
+        cleaned = [opt.strip() for opt in self.options if opt and opt.strip()]
+        if len(cleaned) != len(self.options):
+            raise ValueError("All answer options must be non-empty.")
+        if self.correct_option_index >= len(self.options):
+            raise ValueError("correct_option_index must refer to one of the provided options.")
+        return self
+
+
+class QuestionUpdate(BaseModel):
+    prompt: str | None = Field(default=None, min_length=5, max_length=2000)
+    options: list[str] | None = Field(default=None, min_length=2, max_length=6)
+    correct_option_index: int | None = Field(default=None, ge=0)
+    explanation: str | None = Field(default=None, min_length=3, max_length=3000)
+    topic: str | None = Field(default=None, min_length=1, max_length=100)
+    vehicle_category: VehicleCategory | None = None
+    difficulty: QuestionDifficulty | None = None
+    road_sign_code: str | None = Field(default=None, max_length=64)
+    road_sign_image_url: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+
+
+class QuestionStaffRead(BaseModel):
+    """Full question view for staff authoring (includes answer key and explanation)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    question_type: QuestionType
+    prompt: str
+    options: list[str]
+    correct_option_index: int
+    explanation: str
+    topic: str
+    vehicle_category: VehicleCategory
+    difficulty: QuestionDifficulty
+    road_sign_code: str | None = None
+    road_sign_image_url: str | None = None
+    is_active: bool
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ExamQuestionPrompt(BaseModel):
+    """Sanitized question prompt shown to students BEFORE submission (no answer key or explanation)."""
+
+    question_id: str
+    position: int
+    question_type: QuestionType
+    prompt: str
+    options: list[str]
+    topic: str
+    road_sign_code: str | None = None
+    road_sign_image_url: str | None = None
+
+
+class ExamCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    exam_type: ExamType
+    vehicle_category: VehicleCategory = VehicleCategory.BOTH
+    time_limit_minutes: int = Field(default=15, ge=1, le=180)
+    pass_score_pct: int = Field(default=60, ge=1, le=100)
+    question_ids: list[str] = Field(min_length=1, max_length=100)
+    is_published: bool = True
+
+    @model_validator(mode="after")
+    def validate_unique_questions(self) -> "ExamCreate":
+        if len(set(self.question_ids)) != len(self.question_ids):
+            raise ValueError("question_ids must not contain duplicates.")
+        return self
+
+
+class ExamRead(BaseModel):
+    id: str
+    title: str
+    description: str
+    exam_type: ExamType
+    vehicle_category: VehicleCategory
+    time_limit_minutes: int
+    pass_score_pct: int
+    question_count: int
+    topics: list[str]
+    is_published: bool
+    is_archived: bool
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class AttemptStartRead(BaseModel):
+    """Returned when starting or resuming an in-progress attempt (no answer keys leaked)."""
+
+    attempt_id: str
+    exam_id: str
+    exam_title: str
+    exam_type: ExamType
+    student_id: str
+    status: AttemptStatus
+    started_at: datetime
+    expires_at: datetime
+    time_limit_minutes: int
+    pass_score_pct: int
+    total_questions: int
+    questions: list[ExamQuestionPrompt]
+
+
+class SubmittedAnswerInput(BaseModel):
+    question_id: str = Field(min_length=1, max_length=36)
+    selected_option_index: int | None = Field(default=None, ge=0)
+
+
+class AttemptSubmitRequest(BaseModel):
+    answers: list[SubmittedAnswerInput] = Field(default_factory=list)
+
+
+class GradedQuestionReview(BaseModel):
+    question_id: str
+    position: int
+    question_type: QuestionType
+    prompt: str
+    options: list[str]
+    topic: str
+    road_sign_code: str | None = None
+    selected_option_index: int | None = None
+    correct_option_index: int
+    is_correct: bool
+    explanation: str
+
+
+class TopicPerformance(BaseModel):
+    topic: str
+    total_answered: int
+    correct_count: int
+    accuracy_pct: float
+    is_weak: bool
+
+
+class AttemptSummaryRead(BaseModel):
+    attempt_id: str
+    exam_id: str
+    exam_title: str
+    exam_type: ExamType
+    student_id: str
+    status: AttemptStatus
+    started_at: datetime
+    expires_at: datetime
+    submitted_at: datetime | None = None
+    total_questions: int
+    correct_count: int
+    score_pct: float
+    passed: bool
+    pass_score_pct: int
+
+
+class AttemptResultRead(AttemptSummaryRead):
+    """Returned only after submission (includes server-graded answers and explanations)."""
+
+    review: list[GradedQuestionReview]
+    topic_breakdown: list[TopicPerformance]
+
+
+class TheoryProgressRead(BaseModel):
+    """Published theory progress summary for students, licensing eligibility and staff dashboards."""
+
+    student_id: str
+    total_attempts: int
+    graded_attempts: int
+    passed_attempts: int
+    quizzes_completed: int
+    practice_exams_completed: int
+    mock_tests_completed: int
+    average_score_pct: float
+    best_score_pct: float
+    latest_score_pct: float | None = None
+    best_mock_test_score_pct: float | None = None
+    mock_test_passed: bool
+    ll_theory_ready: bool
+    weak_topics: list[TopicPerformance]
+    topic_performance: list[TopicPerformance]
+    recent_attempts: list[AttemptSummaryRead]

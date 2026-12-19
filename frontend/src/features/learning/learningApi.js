@@ -94,3 +94,54 @@ export function updateResourceCompletion(token, studentId, resourceId, payload) 
     { method: 'PUT', token, body: payload },
   );
 }
+
+/* Issue #22: Question bank, timed exams, server grading and theory progress */
+
+export function listQuestions(token, filters = {}) {
+  return apiRequest(`/api/v1/learning/questions${buildQuery(filters)}`, { token });
+}
+
+export function createQuestion(token, payload) {
+  return apiRequest('/api/v1/learning/questions', { method: 'POST', token, body: payload });
+}
+
+export function listExams(token, filters = {}) {
+  return apiRequest(`/api/v1/learning/exams${buildQuery(filters)}`, { token });
+}
+
+export function createExam(token, payload) {
+  return apiRequest('/api/v1/learning/exams', { method: 'POST', token, body: payload });
+}
+
+export function startExamAttempt(token, examId, studentId) {
+  return apiRequest(
+    `/api/v1/learning/exams/${examId}/attempts${buildQuery({ student_id: studentId })}`,
+    { method: 'POST', token },
+  );
+}
+
+export function submitExamAttempt(token, attemptId, answers) {
+  return apiRequest(`/api/v1/learning/attempts/${attemptId}/submit`, {
+    method: 'POST',
+    token,
+    body: { answers },
+  });
+}
+
+export function getExamAttempt(token, attemptId) {
+  return apiRequest(`/api/v1/learning/attempts/${attemptId}`, { token });
+}
+
+export function listStudentAttempts(token, studentId, filters = {}) {
+  return apiRequest(
+    `/api/v1/learning/students/${encodeURIComponent(studentId)}/attempts${buildQuery(filters)}`,
+    { token },
+  );
+}
+
+export function getStudentTheoryProgress(token, studentId) {
+  return apiRequest(
+    `/api/v1/learning/students/${encodeURIComponent(studentId)}/theory-progress`,
+    { token },
+  );
+}
