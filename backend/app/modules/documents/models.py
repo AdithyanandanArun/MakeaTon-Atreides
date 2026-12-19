@@ -15,6 +15,7 @@ class DocumentKind(StrEnum):
     ADDRESS = "address"
     LEARNER_LICENCE = "learner_licence"
     DRIVING_LICENCE = "driving_licence"
+    PHOTO = "photo"
 
 
 class Document(Base):

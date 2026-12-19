@@ -9,7 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.core.security import SESSION_COOKIE
 from app.db.session import get_db
-from app.modules.identity.models import Account, Role, OperationsAccount
+from app.modules.identity.models import (
+    Account,
+    OperationsAccount,
+    Role,
+    operations_role,
+)
 from app.modules.identity.service import session_account
 
 DatabaseSession = Annotated[Session, Depends(get_db)]
@@ -36,7 +41,14 @@ def require_roles(*roles: Role) -> Callable[..., Account]:
 
 
 def operations_user(db: DatabaseSession, account: CurrentUser) -> OperationsAccount:
-    return db.get(OperationsAccount, account.operations_id)
+    # Parent access is restricted to the linked-child APIs, never the shared
+    # operations projection (several older views assume all other roles are staff).
+    if account.role == Role.PARENT:
+        raise HTTPException(403, "Use your linked learner dashboard.")
+    profile = db.get(OperationsAccount, account.operations_id)
+    if not profile or not profile.active or profile.role != operations_role(account.role):
+        raise HTTPException(403, "Your operations profile is unavailable.")
+    return profile
 
 
 OperationsUser = Annotated[OperationsAccount, Depends(operations_user)]

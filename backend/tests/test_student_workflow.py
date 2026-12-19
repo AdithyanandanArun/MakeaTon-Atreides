@@ -101,6 +101,13 @@ def test_registration_to_driving_licence():
                 db.add(booking)
                 db.flush()
                 reservations[number] = booking.id
+        rubrics = checked(instructor.get("/api/v1/assessments/rubrics?vehicle_category=four_wheeler"))
+        checked(instructor.post("/api/v1/assessments/lessons", json={
+            "lesson_id": str(reservations[3]), "student_id": str(student_id),
+            "vehicle_category": "four_wheeler", "objectives": "Test preparation",
+            "feedback": "Demonstrated safe driving.", "test_recommendation": "recommended_for_test",
+            "skill_ratings": [{"rubric_item_id": row["id"], "score": 5} for row in rubrics],
+        }), 201)
         checked(instructor.post(f"/api/v1/assessments/students/{student_id}/readiness", json={
             "vehicle_category": "four_wheeler", "status": "ready_for_test", "rationale": "Ready to test",
         }), 201)

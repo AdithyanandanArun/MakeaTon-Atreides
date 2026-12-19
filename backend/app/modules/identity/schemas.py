@@ -1,9 +1,18 @@
 """Validate account and session requests and expose a public account shape."""
 
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, BaseModel, ConfigDict, EmailStr, SecretStr, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 
 from app.modules.identity.models import Role
 
@@ -76,4 +85,45 @@ class BookingPreferencesView(BookingPreferences):
 
 
 class TechnicalStaffUpdate(BaseModel):
+    active: bool
+
+
+class InvitationPreview(BaseModel):
+    """What an activation link holder may see before choosing a password."""
+
+    purpose: Literal["student", "parent"]
+    display_name: str
+    email: Email | None
+    expires_at: datetime
+
+
+class InvitationActivate(BaseModel):
+    email: Email
+    password: NewPassword
+
+
+class InvitationIssued(BaseModel):
+    """Returned once to the issuing staff member; the token is never stored in plain text."""
+
+    id: int
+    purpose: Literal["student", "parent"]
+    token: str
+    expires_at: datetime
+    email: str | None
+
+
+class DirectoryEntry(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    operations_id: int
+    display_name: str
+    email: str
+    role: Role
+    active: bool
+
+
+class DirectoryAccessUpdate(BaseModel):
+    """Learners and guardians can be suspended without deleting their history."""
+
     active: bool

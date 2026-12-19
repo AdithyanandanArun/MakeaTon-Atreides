@@ -1,18 +1,26 @@
 """Keep registration transitions and record permissions consistent."""
 
 from datetime import UTC, datetime
+
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
 from app.integrations import operations
 from app.modules.audit.service import is_assigned, record_change
-from app.modules.identity.models import Account, Role, OperationsAccount
+from app.modules.identity.models import Account, OperationsAccount, Role
 from app.modules.learning.models import LearningCourseEnrolment
+from app.modules.notifications.service import notify_student
 from app.modules.students.models import Registration, RegistrationEvent, Student
-from app.modules.students.schemas import ApplicationInput, EventView, RegistrationView, ReviewInput, StudentRecord
+from app.modules.students.phone import digits_only, lock_phone, matching_students
+from app.modules.students.schemas import (
+    ApplicationInput,
+    EventView,
+    RegistrationView,
+    ReviewInput,
+    StudentRecord,
+)
 
 REGISTRATION_STAFF = (Role.ADMINISTRATOR, Role.MANAGER, Role.TECHNICAL_STAFF)
 PENDING = {
@@ -98,6 +106,12 @@ def convert_trial(db: Session, student: Student, record: Registration, booking_i
 
 
 def review(db: Session, record: Registration, actor: Account, data: ReviewInput) -> None:
+    decide(db, record, actor, data)
+    db.commit()
+
+
+def decide(db: Session, record: Registration, actor: Account, data: ReviewInput) -> None:
+    """Approve or reject a submitted registration without committing, so admissions stay atomic."""
     if record.status != "submitted":
         raise HTTPException(409, "Only submitted registrations can be reviewed.")
     if data.status == "approved":
@@ -116,7 +130,6 @@ def review(db: Session, record: Registration, actor: Account, data: ReviewInput)
             index_elements=["student_id", "course_id"], set_={"status": "active"},
         ))
     transition(db, record, actor, data.status, data.reason)
-    db.commit()
 
 
 def read_record(db: Session, student: Student) -> StudentRecord:
@@ -144,16 +157,33 @@ def read_record(db: Session, student: Student) -> StudentRecord:
     )
 
 
-def convert(db, name, phone, kind):
-    phone = "".join(c for c in phone if c.isdecimal())
-    if not phone or kind not in ("trial", "enrolment"):
+def convert(db: Session, name: str, phone: str, kind: str, *, student_id: int | None = None,
+            create_new: bool = False) -> Student:
+    """Reuse the one learner profile for a phone number, or require an explicit choice.
+
+    Several profiles can share a number (for example a parent's phone), so an
+    ambiguous match is refused instead of silently merging two people.
+    """
+    digits = digits_only(phone)
+    if not digits or kind not in ("trial", "enrolment"):
         raise HTTPException(422, "Invalid conversion details")
-    student = db.scalar(select(Student).filter_by(phone=phone).with_for_update())
-    if not student:
+    if student_id is not None:
+        student = db.get(Student, student_id, with_for_update=True)
+        if student is None:
+            raise HTTPException(404, "Learner profile not found.")
+    elif create_new:
+        student = None
+    else:
+        lock_phone(db, digits)
+        matches = matching_students(db, digits)
+        if len(matches) > 1:
+            raise HTTPException(409, "Several learner profiles use this phone number. Choose the learner to reuse.")
+        student = matches[0] if matches else None
+    if student is None:
         account = OperationsAccount(name=name, role="student")
         db.add(account)
         db.flush()
-        student = Student(id=account.id, phone=phone)
+        student = Student(id=account.id, phone=digits)
         db.add(student)
     if kind == "trial" and not student.trial_at:
         student.trial_at = datetime.now(UTC)

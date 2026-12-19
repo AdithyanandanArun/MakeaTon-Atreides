@@ -3,11 +3,13 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 EnquirySource = Literal["walk_in", "phone", "website", "referral", "social_media", "other"]
 EnquiryStatus = Literal["open", "closed", "converted"]
 ConversionKind = Literal["trial", "enrolment"]
+VehiclePreference = Literal["two_wheeler", "four_wheeler", "both", "undecided"]
+LicenceStatus = Literal["none", "learner", "driving", "unknown"]
 
 
 def require_aware_datetime(value: datetime | None) -> datetime | None:
@@ -36,6 +38,11 @@ class EnquiryCreate(BaseModel):
     email: str | None = Field(default=None, max_length=320)
     source: EnquirySource
     source_detail: str | None = Field(default=None, max_length=160)
+    vehicle_preference: VehiclePreference | None = None
+    licence_status: LicenceStatus | None = None
+    timing_preference: str | None = Field(default=None, max_length=160)
+    pickup_preference: str | None = Field(default=None, max_length=240)
+    assigned_to_id: int | None = Field(default=None, gt=0)
     notes: str | None = Field(default=None, max_length=4000)
     follow_up_at: datetime | None = None
 
@@ -71,9 +78,15 @@ class EnquiryUpdate(BaseModel):
     email: str | None = Field(default=None, max_length=320)
     source: EnquirySource = Field(default=None)
     source_detail: str | None = Field(default=None, max_length=160)
+    vehicle_preference: VehiclePreference | None = None
+    licence_status: LicenceStatus | None = None
+    timing_preference: str | None = Field(default=None, max_length=160)
+    pickup_preference: str | None = Field(default=None, max_length=240)
+    assigned_to_id: int | None = Field(default=None, gt=0)
     notes: str | None = Field(default=None, max_length=4000)
     follow_up_at: datetime | None = None
     status: Literal["open", "closed"] = Field(default=None)
+    closed_reason: str | None = Field(default=None, max_length=500)
 
     @field_validator("name")
     @classmethod
@@ -102,7 +115,17 @@ class EnquiryUpdate(BaseModel):
 
 
 class EnquiryConvert(BaseModel):
+    """Convert a lead. Pick an existing learner explicitly when several profiles share the phone."""
+
     kind: ConversionKind
+    student_id: int | None = Field(default=None, gt=0)
+    create_new: bool = False
+
+    @model_validator(mode="after")
+    def one_profile_choice(self):
+        if self.student_id is not None and self.create_new:
+            raise ValueError("Reuse an existing learner or create a new profile, not both.")
+        return self
 
 
 class EnquiryRead(BaseModel):
@@ -114,13 +137,21 @@ class EnquiryRead(BaseModel):
     email: str | None
     source: EnquirySource
     source_detail: str | None
+    vehicle_preference: VehiclePreference | None
+    licence_status: LicenceStatus | None
+    timing_preference: str | None
+    pickup_preference: str | None
     notes: str | None
     follow_up_at: datetime | None
     status: EnquiryStatus
+    closed_reason: str | None
+    closed_at: datetime | None
+    assigned_to_id: int | None
     created_by_id: int | None
     converted_student_id: int | None
     converted_kind: ConversionKind | None
     converted_at: datetime | None
+    trial_converted_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
@@ -137,3 +168,19 @@ class ConversionReport(BaseModel):
     converted: int
     conversion_rate: float
     by_source: list[SourceConversionReport]
+
+
+class RateMetric(BaseModel):
+    """A ratio with its counts, so the UI can show 'n of d' and an empty cohort is explicit."""
+
+    numerator: int
+    denominator: int
+    rate: float | None
+
+
+class ConversionFunnel(BaseModel):
+    since: datetime | None
+    until: datetime | None
+    enquiry_to_enrolment: RateMetric
+    trial_to_enrolment: RateMetric
+    definitions: dict[str, str]

@@ -1,19 +1,35 @@
-"""Expose student registration and staff review workflows."""
+"""Expose student registration, admission, activation, consent and staff review workflows."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 
 from app.api.contracts import Page
 from app.api.dependencies import CurrentUser, DatabaseSession, require_roles
 from app.core.pagination import Pagination
 from app.integrations import operations
-from app.modules.identity.models import Account, Role
-from app.modules.students import service
+from app.modules.families.router import router as guardian_router
+from app.modules.identity import invitations
+from app.modules.identity.models import Account, OperationsAccount, Role
+from app.modules.identity.schemas import InvitationIssued
+from app.modules.students import admission, service, signatures
 from app.modules.students.models import Category, Student
-from app.modules.students.schemas import ApplicationInput, ProfileInput, ReviewInput, StudentRecord
+from app.modules.students.schemas import (
+    ActivationInvitationInput,
+    AdmissionInput,
+    AdmissionResult,
+    ApplicationInput,
+    SignatureInput,
+    EnrolmentFormView,
+    LookupResult,
+    ProfileInput,
+    ReviewInput,
+    SignatureView,
+    StudentRecord,
+)
 
 router = APIRouter(prefix="/students", tags=["students"])
 StudentActor = Annotated[Account, Depends(require_roles(Role.STUDENT))]
@@ -55,14 +71,42 @@ def course_options(category: Category, db: DatabaseSession, actor: RegistrationS
     )]
 
 
+# Literal paths below must stay ahead of /{student_id} so they are never read as learner IDs.
+
+@router.get("/lookup", response_model=LookupResult)
+def lookup_people(db: DatabaseSession, actor: RegistrationStaff,
+                  q: Annotated[str, Query(min_length=2, max_length=120)]):
+    """Check learners and enquiries by name, email or phone before creating a new record."""
+    return admission.lookup(db, q)
+
+
+@router.post("/admissions", status_code=201, response_model=AdmissionResult)
+def admit_learner(data: AdmissionInput, db: DatabaseSession, actor: RegistrationStaff):
+    """Walk-in, parent-assisted, trial or returning admission in one transaction."""
+    try:
+        student, created = admission.admit(db, actor, data)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "This admission conflicts with an existing record. Search again and retry.") from exc
+    return AdmissionResult(student=service.read_record(db, student), created_profile=created)
+
+
+@router.get("/enrolment-form", response_model=EnrolmentFormView)
+def current_enrolment_form(actor: CurrentUser):
+    """The declaration text a signer must read before signing; versions are never edited in place."""
+    return signatures.form_view()
+
+
 @router.get("", response_model=Page[StudentRecord])
 def list_students(db: DatabaseSession, actor: RegistrationStaff, page: Paged,
                   search: Annotated[str, Query(max_length=120)] = ""):
-    query = select(Student).join(Account, Account.id == Student.account_id)
+    """Walk-in learners without a login are listed too; accounts are optional."""
+    query = select(Student).join(OperationsAccount, OperationsAccount.id == Student.id)
     if search.strip():
         value = search.strip()
-        query = query.where(or_(Account.display_name.icontains(value, autoescape=True),
-                                Account.email.icontains(value, autoescape=True),
+        query = query.where(or_(OperationsAccount.name.icontains(value, autoescape=True),
+                                OperationsAccount.email.icontains(value, autoescape=True),
                                 Student.phone.icontains(value, autoescape=True)))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     students = db.scalars(query.order_by(Student.id.desc()).offset(page.offset).limit(page.page_size))
@@ -73,6 +117,50 @@ def list_students(db: DatabaseSession, actor: RegistrationStaff, page: Paged,
 @router.get("/{student_id}", response_model=StudentRecord)
 def get_record(student_id: int, db: DatabaseSession, actor: CurrentUser):
     return service.read_record(db, service.get_student(db, student_id, actor, training_access=True))
+
+
+@router.post("/{student_id}/activation-invitation", status_code=201, response_model=InvitationIssued)
+def issue_activation(student_id: int, data: ActivationInvitationInput, db: DatabaseSession,
+                     actor: RegistrationStaff):
+    """Give a walk-in learner a one-time link to create their own login; staff never set the password."""
+    student = service.get_student(db, student_id, actor)
+    if student.account_id is not None:
+        raise HTTPException(409, "This learner already has a login.")
+    if data.email and db.scalar(select(Account.id).where(Account.email == data.email.casefold())):
+        raise HTTPException(409, "An account already uses that email address.")
+    profile = db.get(OperationsAccount, student.id)
+    invitation, token = invitations.issue(db, profile, "student", actor.id, email=data.email)
+    db.commit()
+    return InvitationIssued(id=invitation.id, purpose="student", token=token,
+                            expires_at=invitation.expires_at, email=invitation.email)
+
+
+@router.post("/{student_id}/enrolment-signatures", status_code=201, response_model=SignatureView)
+def sign_enrolment(student_id: int, data: SignatureInput, db: DatabaseSession, actor: CurrentUser):
+    """Learner, linked guardian or in-person staff record a timestamped signature on the current form."""
+    student = db.get(Student, student_id)
+    if student is None:
+        raise HTTPException(404, "Student profile not found.")
+    record = signatures.sign(db, actor, student, data)
+    db.commit()
+    return next(row for row in signatures.list_for_student(db, actor, student) if row.id == record.id)
+
+
+@router.get("/{student_id}/enrolment-signatures", response_model=list[SignatureView])
+def list_enrolment_signatures(student_id: int, db: DatabaseSession, actor: CurrentUser):
+    student = db.get(Student, student_id)
+    if student is None:
+        raise HTTPException(404, "Student profile not found.")
+    return signatures.list_for_student(db, actor, student)
+
+
+@router.get("/{student_id}/enrolment-signatures/{signature_id}/image")
+def enrolment_signature_image(student_id: int, signature_id: int, db: DatabaseSession, actor: CurrentUser):
+    student = db.get(Student, student_id)
+    if student is None:
+        raise HTTPException(404, "Student profile not found.")
+    return Response(signatures.image_for(db, actor, student, signature_id), media_type="image/png",
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/{student_id}/registrations/{registration_id}/convert", response_model=StudentRecord)
@@ -90,3 +178,7 @@ def review(student_id: int, registration_id: int, data: ReviewInput,
     student = service.get_student(db, student_id, actor)
     service.review(db, service.registration_for(db, student, registration_id), actor, data)
     return service.read_record(db, student)
+
+
+# Guardian links, guardian invitations and the parent dashboard live in the families module.
+router.include_router(guardian_router)

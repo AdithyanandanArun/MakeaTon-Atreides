@@ -4,8 +4,8 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, LargeBinary, String, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from app.db.base import Base
 
@@ -56,3 +56,26 @@ class RegistrationEvent(Base):
     status: Mapped[str] = mapped_column(String(20))
     reason: Mapped[str | None] = mapped_column(String(500))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EnrolmentSignature(Base):
+    """A versioned, timestamped signature on the enrolment declaration.
+
+    The form text is identified by version and SHA-256 digest so later wording
+    changes never rewrite what a signer agreed to.
+    """
+
+    __tablename__ = "enrolment_signatures"
+    __table_args__ = (
+        CheckConstraint("signer_relation IN ('self', 'parent', 'guardian')", name="signer_relation"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    form_version: Mapped[str] = mapped_column(String(32))
+    form_sha256: Mapped[str] = mapped_column(String(64))
+    signer_name: Mapped[str] = mapped_column(String(120))
+    signer_relation: Mapped[str] = mapped_column(String(12))
+    signature_png: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    recorded_by_account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

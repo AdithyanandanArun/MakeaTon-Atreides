@@ -4,17 +4,22 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import new_session_token, password_hash, session_digest
 from app.modules.audit.service import record_change
-from app.modules.identity.models import Account, LoginSession, Role, OperationsAccount, operations_role
-from app.modules.students.models import Student
+from app.modules.identity.models import (
+    Account,
+    LoginSession,
+    OperationsAccount,
+    Role,
+    operations_role,
+)
 from app.modules.identity.schemas import AccountUpdate, Signup
-
+from app.modules.students.models import Student
 
 DUMMY_PASSWORD_HASH = password_hash.hash(new_session_token())
 
@@ -136,3 +141,35 @@ def update_account(db: Session, account_id: UUID, actor: Account, data: AccountU
 
 def revoke_account_sessions(db: Session, account_id: UUID) -> None:
     db.execute(delete(LoginSession).where(LoginSession.account_id == account_id))
+
+
+LEARNER_OR_GUARDIAN_ROLES = (Role.STUDENT, Role.PARENT)
+
+
+def set_learner_or_guardian_access(db: Session, actor: Account, account_id: UUID, active: bool) -> Account:
+    """Suspend or restore a learner or guardian login while keeping every record they own."""
+    account = db.get(Account, account_id, with_for_update=True, populate_existing=True)
+    if account is None or account.role not in LEARNER_OR_GUARDIAN_ROLES:
+        raise HTTPException(404, "Account not found.")
+    if account.id == actor.id:
+        raise HTTPException(409, "You cannot change your own access here.")
+    if account.active != active:
+        account.active = active
+        profile = db.get(OperationsAccount, account.operations_id)
+        profile.active = active
+        if not active:
+            revoke_account_sessions(db, account.id)
+        record_change(db, actor.id, "account.access_changed", "account", account.id)
+    db.commit()
+    return account
+
+
+def directory_scope(query, q: str | None, role: Role | None, active: bool | None):
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        query = query.where(or_(Account.display_name.ilike(pattern), Account.email.ilike(pattern)))
+    if role is not None:
+        query = query.where(Account.role == role)
+    if active is not None:
+        query = query.where(Account.active.is_(active))
+    return query

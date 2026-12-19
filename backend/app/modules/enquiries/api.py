@@ -7,11 +7,13 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AwareDatetime
 from app.api.contracts import Page
 from app.api.dependencies import OperationsUser, DatabaseSession
 from app.core.pagination import Pagination
 from app.modules.enquiries import service
 from app.modules.enquiries.schemas import (
+    ConversionFunnel,
     ConversionReport,
     EnquiryConvert,
     EnquiryCreate,
@@ -58,6 +60,20 @@ def reminders(
 def conversions_by_source(db: DatabaseSession, user: OperationsUser) -> ConversionReport:
     authorize_staff(user)
     return service.conversion_report(db)
+
+
+@router.get("/conversions/funnel", response_model=ConversionFunnel)
+def conversion_funnel(
+    db: DatabaseSession,
+    user: OperationsUser,
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
+) -> ConversionFunnel:
+    """Enquiry-to-enrolment and trial-to-enrolment rates for enquiries created in [since, until)."""
+    authorize_staff(user)
+    if since is not None and until is not None and since >= until:
+        raise HTTPException(status_code=422, detail="The start of the period must be before its end.")
+    return service.conversion_funnel(db, since, until)
 
 
 @router.get("", response_model=Page[EnquiryRead])
@@ -113,6 +129,8 @@ def convert_enquiry(
 ) -> EnquiryRead:
     authorize_staff(user)
     try:
-        return service.convert_enquiry(db, enquiry_id, payload.kind)
+        return service.convert_enquiry(
+            db, enquiry_id, payload.kind, student_id=payload.student_id, create_new=payload.create_new
+        )
     except (service.EnquiryNotFound, service.EnquiryConflict) as error:
         raise translate_service_error(error) from error

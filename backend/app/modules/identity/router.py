@@ -3,20 +3,38 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 
 from app.api.contracts import Page
-from app.api.dependencies import CurrentUser, DatabaseSession, OperationsUser, SessionToken, require_roles
+from app.api.dependencies import (
+    CurrentUser,
+    DatabaseSession,
+    OperationsUser,
+    SessionToken,
+    require_roles,
+)
 from app.core.config import get_settings
 from app.core.pagination import Pagination
 from app.core.security import SESSION_COOKIE
-from app.modules.identity import service
-from app.modules.identity.models import Account, Role
+from app.modules.identity import invitations, service
+from app.modules.identity.models import REGISTRATION_ROLES, Account, Role
 from app.modules.identity.schemas import (
-    AccountCreate, AccountUpdate, AccountView, BookingPreferences, BookingPreferencesView,
-    Login, PasswordChange, Signup, TechnicalStaffUpdate,
+    AccountCreate,
+    AccountUpdate,
+    AccountView,
+    BookingPreferences,
+    BookingPreferencesView,
+    DirectoryAccessUpdate,
+    DirectoryEntry,
+    InvitationActivate,
+    InvitationPreview,
+    Login,
+    PasswordChange,
+    Signup,
+    TechnicalStaffUpdate,
 )
+
 
 def disable_auth_response_caching(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
@@ -27,6 +45,7 @@ router = APIRouter(
 )
 administrator = require_roles(Role.ADMINISTRATOR)
 Administrator = Annotated[Account, Depends(administrator)]
+RegistrationStaffAccount = Annotated[Account, Depends(require_roles(*REGISTRATION_ROLES))]
 
 
 @router.post("/signup", status_code=201, response_model=AccountView)
@@ -141,3 +160,43 @@ def update_technical_staff(account_id: UUID, data: TechnicalStaffUpdate, db: Dat
     if target is None or target.role != Role.TECHNICAL_STAFF:
         raise HTTPException(404, "Technical staff account not found.")
     return service.update_account(db, account_id, actor, AccountUpdate(role=target.role, active=data.active))
+
+
+@router.get("/invitations/{token}", response_model=InvitationPreview)
+def preview_invitation(token: str, db: DatabaseSession):
+    """Show who an activation link is for without revealing any other record."""
+    invitation, profile = invitations.preview(db, token)
+    return InvitationPreview(
+        purpose=invitation.purpose, display_name=profile.name,
+        email=invitation.email, expires_at=invitation.expires_at,
+    )
+
+
+@router.post("/invitations/{token}/activate", status_code=201, response_model=AccountView)
+def activate_invitation(token: str, data: InvitationActivate, db: DatabaseSession):
+    """Let a walk-in learner or guardian choose their own password exactly once."""
+    return invitations.activate(db, token, data.email, data.password.get_secret_value())
+
+
+@router.get("/directory", response_model=Page[DirectoryEntry])
+def directory(db: DatabaseSession, actor: RegistrationStaffAccount, page: Annotated[Pagination, Depends()],
+              q: Annotated[str | None, Query(max_length=120)] = None,
+              role: Role | None = None, active: bool | None = None):
+    """Search learner, guardian and staff accounts without loading the whole user base."""
+    scope = service.directory_scope(select(Account), q, role, active)
+    total = db.scalar(select(func.count()).select_from(scope.subquery()))
+    accounts = db.scalars(scope.order_by(Account.display_name, Account.id)
+                          .offset(page.offset).limit(page.page_size))
+    return Page[DirectoryEntry](
+        items=[DirectoryEntry.model_validate(row) for row in accounts],
+        total=total, page=page.page, page_size=page.page_size,
+    )
+
+
+@router.patch("/directory/{account_id}", response_model=DirectoryEntry)
+def update_directory_access(account_id: UUID, data: DirectoryAccessUpdate, db: DatabaseSession,
+                            actor: PeopleManager):
+    """Managers suspend or restore learner and guardian logins; staff accounts stay under administration."""
+    return DirectoryEntry.model_validate(
+        service.set_learner_or_guardian_access(db, actor, account_id, data.active)
+    )
