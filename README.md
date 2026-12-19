@@ -121,3 +121,25 @@ The application worksheet is a staff preparation record for off-platform submiss
 An account UUID identifies the sign-in. Its numeric `operations_id` identifies the same person in scheduling, course assignments, learning, assessments and dashboards. Staff can link an unclaimed converted enquiry when creating a student account. Course approval also adds a learning enrolment. The scheduler checks practical eligibility at availability and confirmation. The dashboard reads local records directly through `backend/app/modules/dashboard/live.py`.
 
 Booking and payment changes made through the shared SQLAlchemy session create audit events with the authenticated actor. Mutations that use direct SQL or a separate session can call `record_change()` in the same transaction. Audit entries contain event metadata rather than files, credentials or payment details.
+
+## Render demo deployment
+
+Connect this GitHub repository to Render and create a **Blueprint** from
+`main` using the root `render.yaml`. It provisions one Free Docker web
+service and one Free PostgreSQL database in Singapore. Render uses
+**After CI Checks Pass** to deploy eligible commits on `main`. The GitHub
+Actions workflow runs the PostgreSQL test suite and builds the deployment image.
+
+The container builds and serves React alongside FastAPI on one origin, so
+requests and session cookies use the same HTTPS host. It runs Alembic before
+starting Uvicorn and Render uses `/health/db` as its health check.
+
+For a fresh deployment, set `FIRSTGEAR_ADMIN_EMAIL` and
+`FIRSTGEAR_ADMIN_PASSWORD` as secret service environment variables in Render.
+The password must be 15–128 characters. Startup creates an administrator if
+there is none. Remove both variables after signing in successfully. Keep the
+credentials out of Git and GitHub Actions.
+
+Use fictional data for this demo. Free web instances can sleep, their local
+upload files disappear on restarts, and Free Render PostgreSQL expires after
+30 days. Hosting real document uploads requires durable file storage.

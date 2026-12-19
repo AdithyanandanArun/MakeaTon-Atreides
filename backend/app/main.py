@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -49,3 +51,20 @@ def database_health(db: DatabaseSession) -> dict[str, str]:
     except SQLAlchemyError as exc:
         raise HTTPException(status_code=503, detail="Database unavailable.") from exc
     return {"status": "ok", "database": "connected"}
+
+
+if settings.frontend_dist:
+    class FrontendFiles(StaticFiles):
+        async def get_response(self, path, scope):
+            try:
+                return await super().get_response(path, scope)
+            except StarletteHTTPException as exc:
+                # Preserve API/health 404s and missing asset errors.
+                root = path.split("/", 1)[0]
+                if exc.status_code != 404 or root in {"api", "health", "assets"}:
+                    raise
+                if "." in path.rsplit("/", 1)[-1]:
+                    raise
+                return await super().get_response("index.html", scope)
+
+    app.mount("/", FrontendFiles(directory=settings.frontend_dist, html=True), name="frontend")
