@@ -18,6 +18,10 @@ export function SignInPage() {
     try {
       const account = await apiRequest('/api/v1/auth/login', { method: 'POST', body });
       announceSessionChange();
+      if (account.must_change_password) {
+        navigate('/change-password', { replace: true });
+        return;
+      }
       if (account.role === 'student' && next === '/home') {
         const preferences = await apiRequest('/api/v1/auth/me/booking-preferences');
         if (!preferences.configured) {

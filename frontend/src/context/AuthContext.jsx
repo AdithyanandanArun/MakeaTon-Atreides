@@ -10,7 +10,7 @@ export function AuthProvider({ children }) {
   const { pathname, search } = useLocation();
   const [account, setAccount] = useState(null);
   const [error, setError] = useState('');
-  const isPublic = ['/activate', '/project', '/sign-in', '/sign-up'].includes(pathname);
+  const isPublic = ['/activate', '/change-password', '/project', '/sign-in', '/sign-up'].includes(pathname);
 
   useEffect(() => {
     if (!isPublic) return observeSessionChange(() => window.location.replace('/home'));
@@ -32,6 +32,7 @@ export function AuthProvider({ children }) {
           role: data.role === 'administrator' ? 'admin' : data.role,
           fullName: data.display_name,
           email: data.email,
+          mustChangePassword: data.must_change_password,
         });
       })
       .catch(failure => {
@@ -45,6 +46,7 @@ export function AuthProvider({ children }) {
 
   if (!isPublic && error === 'signed-out') return <Navigate to="/sign-in" replace state={{next: pathname + search}} />;
   if (!isPublic && error) return <p role="alert">{error}</p>;
+  if (!isPublic && account?.mustChangePassword) return <Navigate to="/change-password" replace />;
   if (!isPublic && !account) return <p role="status" className="p-8">Loading your account…</p>;
   return <AuthContext.Provider value={{ user: account, authenticated: Boolean(account) }}>
     {children}

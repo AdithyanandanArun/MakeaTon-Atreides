@@ -2,6 +2,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { apiRequest } from '../api/client.js';
 import { SignInPage } from '../features/auth/SignInPage.jsx';
+import { ChangeTemporaryPasswordPage } from '../features/auth/ChangeTemporaryPasswordPage.jsx';
 import { StudentSignupPage } from '../features/auth/StudentSignupPage.jsx';
 import { AccountPage } from '../features/auth/AccountPage.jsx';
 import { AccountAdministrationPage } from '../features/auth/AccountAdministrationPage.jsx';
@@ -75,6 +76,7 @@ export function AppRoutes() {
     <Route path="rto" element={office?<Rto/>:denied}/>
     <Route path="calls" element={role!=='parent'?<Calls/>:denied}/>
     <Route path="sign-in" element={<SignInPage />} />
+    <Route path="change-password" element={<ChangeTemporaryPasswordPage />} />
     <Route path="sign-up" element={<StudentSignupPage />} />
     <Route path="account" element={<AccountPage />} />
     <Route path="accounts" element={<AccountAdministrationPage />} />
