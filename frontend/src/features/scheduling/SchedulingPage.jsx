@@ -1,5 +1,5 @@
 import {Capacity,Special} from '../../app/Training';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import LessonRecord from '../../app/LessonRecord'
 import OpenLessons from './OpenLessons.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -87,9 +87,12 @@ export default function SchedulingPage({ user, request }) {
   const isInstructor = user?.role === 'instructor';
   const isStaff = ['manager', 'staff'].includes(user?.role);
   const isManager = user?.role === 'manager';
-  const [tab, setTab] = useState('calendar');
-  const [view, setView] = useState('week');
-  const [calendarDate, setCalendarDate] = useState(() => dateInputValue(new Date()));
+  const location = useLocation();
+  const trial = isStaff ? location.state?.trial : null;
+  const target = trial?.booking;
+  const [tab, setTab] = useState(trial && !target ? 'book' : 'calendar');
+  const [view, setView] = useState(target ? 'day' : 'week');
+  const [calendarDate, setCalendarDate] = useState(() => target ? dateInZone(target.start_at, 'Asia/Kolkata') : dateInputValue(new Date()));
   const [bookings, setBookings] = useState([]);
   const [waitlist, setWaitlist] = useState([]);
   const [routes, setRoutes] = useState([]);
@@ -105,8 +108,8 @@ export default function SchedulingPage({ user, request }) {
   const [problem, setProblem] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
   const [bookingForm, setBookingForm] = useState({
-    category: 'two_wheeler', kind: 'trial', date: dateInputValue(new Date()),
-    from: '06:00', to: '20:00', refresher: false, preferredInstructor: '', route: '', pickup: '', dropoff: '', student: '',
+    category: trial?.category || 'two_wheeler', kind: 'trial', date: dateInputValue(new Date()),
+    from: '06:00', to: '20:00', refresher: false, preferredInstructor: '', route: '', pickup: '', dropoff: '', student: trial ? String(trial.studentId) : '',
   });
   const [waitlistForm, setWaitlistForm] = useState({
     category: 'two_wheeler', kind: 'trial', date_from: dateInputValue(new Date()),
@@ -115,6 +118,14 @@ export default function SchedulingPage({ user, request }) {
   const [scheduleForm, setScheduleForm] = useState({ weekday: '0', start_time: '06:00', end_time: '20:00', category: '' });
 
   const timeZone = settings?.timezone_name || 'Asia/Kolkata';
+  useEffect(() => {
+    if (target) setCalendarDate(dateInZone(target.start_at, timeZone));
+  }, [target, timeZone]);
+  useEffect(() => {
+    if (target && tab === 'calendar' && !loading) {
+      document.getElementById(`booking-${target.id}`)?.scrollIntoView({ block: 'center' });
+    }
+  }, [target, tab, bookings, loading]);
   const selectedRoute = routes.find(row => String(row.id) === bookingForm.route);
   const selectedWaitlistRoute = routes.find(row => String(row.id) === waitlistForm.route_id);
   const vehicleLabel = id => vehicles.find(row => row.id === id)?.plate || `Vehicle #${id}`;
@@ -490,7 +501,8 @@ export default function SchedulingPage({ user, request }) {
             </header>
             <div className="schedule-day-bookings">
               {dayBookings.length === 0 && <p className="schedule-empty-day">No bookings</p>}
-              {dayBookings.map(booking => <article className={`schedule-booking-card kind-${booking.kind}`} key={booking.id}>
+              {dayBookings.map(booking => <article id={`booking-${booking.id}`} className={`schedule-booking-card kind-${booking.kind}`} key={booking.id}>
+                {target?.id === booking.id && <strong>Selected trial</strong>}
                 <div className="schedule-booking-topline">
                   <time dateTime={booking.start_at}>{displayTime(booking.start_at, timeZone)} – {displayTime(booking.end_at, timeZone)}</time>
                   <StatusPill status={booking.status} />
@@ -579,6 +591,7 @@ export default function SchedulingPage({ user, request }) {
             </select>
           </label>
         </>}
+        {trial && bookingForm.student === String(trial.studentId) && !editingBooking && <p>Student · {trial.studentName}</p>}
         {isStaff && !editingBooking && <label>Student ID<input type="number" min="1" required={bookingForm.kind !== 'test'} value={bookingForm.student} onChange={event => patchBookingForm('student', event.target.value)} /></label>}
         <div className="schedule-form-actions">
           <button className="schedule-button-primary" type="submit">Find available times</button>

@@ -51,7 +51,7 @@ export function StudentRecordsPage() {
                 <SetupSummary id={item.id} />
                 <RegistrationSummary record={item} />
                 {item.registrations.filter(row => ['submitted', 'trial_requested'].includes(row.status))
-                  .map(row => <ReviewForm key={row.id} studentId={item.id} row={row} onSave={saveRecord} />)}
+                  .map(row => <ReviewForm key={row.id} studentName={item.display_name} studentId={item.id} row={row} onSave={saveRecord} />)}
               </section>}
             </div>
           </li>;
@@ -67,24 +67,37 @@ export function StudentRecordsPage() {
   </section>;
 }
 
-function ReviewForm({ studentId, row, onSave }) {
+function ReviewForm({ studentName, studentId, row, onSave }) {
   const [courses, setCourses] = useState([]);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [trial, setTrial] = useState(undefined);
+  const [revision, setRevision] = useState(0);
   const isTrial = row.status === 'trial_requested';
 
   useEffect(() => {
-    if (isTrial) return;
+    if (isTrial) {
+      const controller = new AbortController();
+      setTrial(undefined);
+      setError('');
+      apiRequest(`/api/v1/students/${studentId}/registrations/${row.id}/trial`, { signal: controller.signal })
+        .then(setTrial).catch(failure => {
+          if (!controller.signal.aborted) setError(failure.status === 409
+            ? 'This application changed. Refresh the student list.'
+            : 'Could not check trial bookings. Retry before scheduling.');
+        });
+      return () => controller.abort();
+    }
     const controller = new AbortController();
     apiRequest(`/api/v1/students/course-options?category=${row.category}`, { signal: controller.signal })
       .then(setCourses).catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
-  }, [isTrial, row.category]);
+  }, [isTrial, row.category, row.id, studentId, revision]);
 
   async function submit(event) {
     event.preventDefault();
     const values = new FormData(event.currentTarget, event.nativeEvent.submitter);
-    const body = isTrial ? { booking_id: Number(values.get('booking')) } : {
+    const body = isTrial ? { booking_id: trial.id } : {
       status: values.get('status'), course_id: Number(values.get('course')) || null,
       reason: values.get('reason').trim() || null,
     };
@@ -94,7 +107,9 @@ function ReviewForm({ studentId, row, onSave }) {
       onSave(await apiRequest(`/api/v1/students/${studentId}/registrations/${row.id}/${isTrial ? 'convert' : 'review'}`,
         { method: 'POST', body }));
     } catch (failure) {
-      setError(failure.message);
+      setError(isTrial ? (failure.status === 409
+        ? 'The trial or registration has changed. Refresh the student list.'
+        : 'Could not confirm conversion. Check the student record before retrying.') : failure.message);
     } finally {
       setPending(false);
     }
@@ -103,8 +118,17 @@ function ReviewForm({ studentId, row, onSave }) {
   return <form className="auth-form my-4 rounded border border-slate-200 p-4" onSubmit={submit}>
     <h3 className="font-semibold capitalize">{row.category.replaceAll('_', ' ')} review</h3>
     {isTrial ? <>
-      <label>Completed trial booking ID<input name="booking" type="number" min="1" required /></label>
-      <button disabled={pending}>Convert trial to enrolment</button>
+      {trial === undefined ? (error
+        ? <button type="button" onClick={() => setRevision(n => n + 1)}>Retry</button>
+        : <p role="status">Checking trial bookings…</p>) : <>
+        <p>{trial ? `${trial.status === 'completed' ? 'Completed' : trial.status === 'attended' ? 'Attended' : 'Scheduled'} · ${new Date(trial.start_at).toLocaleString()}` : 'No trial booked yet.'}</p>
+        {trial?.status === 'completed'
+          ? <button disabled={pending}>Convert trial to enrolment</button>
+          : <Link className="underline font-semibold" to="/operations?page=scheduling"
+              state={{ trial: { studentId, studentName, category: row.category, booking: trial } }}>
+              {trial ? 'View booking' : 'Schedule trial'}
+            </Link>}
+      </>}
     </> : <>
       <label>Course<select name="course"><option value="">Select a course</option>
         {courses.map(course => <option key={course.id} value={course.id}>{course.name}</option>)}
