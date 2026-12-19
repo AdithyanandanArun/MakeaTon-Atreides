@@ -2,13 +2,13 @@
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from pydantic import AwareDatetime
 from sqlalchemy import select
 
 from app.api.dependencies import OperationsUser, DatabaseSession
 from app.modules.scheduling import special as special_api
-from app.modules.scheduling import service
+from app.modules.scheduling import replay, service
 from app.modules.scheduling.models import (
     Booking,
     BookingJourneyEvent,
@@ -25,6 +25,8 @@ from app.modules.scheduling.schemas import (
     BookingRead,
     BookingReschedule,
     BookingStatusUpdate,
+    OpenSession,
+    SessionJoin,
     RecurringScheduleCreate,
     RecurringScheduleRead,
     SchedulingEventRead,
@@ -51,7 +53,8 @@ def _commit(db) -> None:
 
 @router.get("/scheduling/settings", response_model=SchedulingSettingsRead)
 def get_settings(db: DatabaseSession, user: OperationsUser):
-    return service.settings_for(db)
+    from app.modules.scheduling.policy import get_policy
+    return {**service.settings_for(db), "late_cancellation_minutes": get_policy(db).cancellation_minutes}
 
 
 @router.put("/scheduling/settings", response_model=SchedulingSettingsRead)
@@ -59,9 +62,14 @@ def put_settings(
     request: SchedulingSettingsUpdate, db: DatabaseSession, user: OperationsUser
 ):
     _require_staff(user, manager=True)
-    result = service.update_settings(db, request)
+    from app.modules.scheduling.policy import get_policy
+    policy = get_policy(db)
+    if "late_cancellation_minutes" in request.model_fields_set:
+        policy.cancellation_minutes = request.late_cancellation_minutes
+        db.add(policy)
+    service.update_settings(db, request.model_copy(update={"late_cancellation_minutes": policy.cancellation_minutes}))
     _commit(db)
-    return result
+    return get_settings(db, user)
 
 
 @router.get("/scheduling/recurring-schedules", response_model=list[RecurringScheduleRead])
@@ -113,6 +121,7 @@ def availability(
     route_id: int | None = None,
     pickup: str | None = Query(default=None, max_length=240),
     dropoff: str | None = Query(default=None, max_length=240),
+    refresher: bool = False,
 ):
     if user.role == "student":
         if student_id is not None and student_id != user.id:
@@ -137,6 +146,7 @@ def availability(
         route_id=route_id,
         pickup=pickup,
         dropoff=dropoff,
+        refresher=refresher,
     )
 
 
@@ -148,6 +158,7 @@ def capacity(
     kind: Literal["trial", "practical", "test"],
     start_at: AwareDatetime,
     end_at: AwareDatetime,
+    refresher: bool = False,
 ):
     _require_staff(user)
     return service.capacity_report(
@@ -156,16 +167,53 @@ def capacity(
         kind=kind,
         range_start=start_at,
         range_end=end_at,
+        refresher=refresher,
     )
 
 
 @router.post(
     "/scheduling/bookings", response_model=BookingRead, status_code=status.HTTP_201_CREATED
 )
-def create_booking(request: BookingCreate, db: DatabaseSession, user: OperationsUser):
+def create_booking(request: BookingCreate, db: DatabaseSession, user: OperationsUser, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    claim, saved = replay.claim(db, user.id, idempotency_key, "create", request)
+    if saved is not None:
+        return saved
     booking = service.create_booking(db, user, request)
+    view = service.booking_views(db, [booking])[0]
+    replay.save(claim, view)
     _commit(db)
-    return service.booking_views(db, [booking])[0]
+    return view
+
+
+@router.get("/scheduling/sessions", response_model=list[OpenSession])
+def open_sessions(
+    db: DatabaseSession,
+    user: OperationsUser,
+    start_at: AwareDatetime,
+    end_at: AwareDatetime,
+    category: Literal["two_wheeler", "four_wheeler"] | None = None,
+):
+    if user.role not in ("student", "manager", "staff"):
+        raise HTTPException(403, "This account cannot view open lessons.")
+    if end_at <= start_at or end_at - start_at > timedelta(days=service.MAX_AVAILABILITY_DAYS):
+        raise HTTPException(422, "A valid search window of at most 31 days is required.")
+    return service.open_sessions(db, range_start=start_at, range_end=end_at, category=category)
+
+
+@router.post(
+    "/scheduling/sessions/{session_id}/join",
+    response_model=BookingRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def join_session(session_id: int, request: SessionJoin, db: DatabaseSession, user: OperationsUser, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    claim, saved = replay.claim(db, user.id, idempotency_key, f"join:{session_id}", request)
+    if saved is not None:
+        return saved
+    booking = service.join_session(db, user, session_id, request)
+    view = service.booking_views(db, [booking])[0]
+    replay.save(claim, view)
+    _commit(db)
+    return view
 
 
 @router.get("/scheduling/bookings", response_model=list[BookingRead])
@@ -232,6 +280,7 @@ def booking_alternatives(
         route_id=row.route_id,
         pickup=row.pickup,
         dropoff=row.dropoff,
+        refresher=service._is_refresher(row.category, row.start_at, row.end_at),
     )[:50]
 
 
