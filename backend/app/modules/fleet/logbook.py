@@ -28,3 +28,49 @@ class VehicleLog(Base):
     )
 
 
+class Entry(BaseModel):
+    vehicle_id: int
+    kind: Literal[
+        "transmission",
+        "insurance",
+        "document",
+        "assignment",
+        "breakdown",
+        "maintenance",
+        "fuel",
+        "odometer",
+    ]
+    details: str = Field(min_length=1, max_length=500)
+    expires: date | None = None
+    odometer: int | None = Field(default=None, ge=0)
+    litres: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+@router.get("")
+def history(db: DatabaseSession, user: CurrentUser):
+    staff(user)
+    return db.scalars(select(VehicleLog).order_by(VehicleLog.id.desc())).all()
+
+
+@router.post("")
+def record(data: Entry, db: DatabaseSession, user: CurrentUser):
+    staff(user)
+    vehicle = db.get(Vehicle, data.vehicle_id, with_for_update=True)
+    if not vehicle:
+        raise HTTPException(404, "Unknown vehicle.")
+    if data.kind == "breakdown":
+        vehicle.active = False
+    if data.kind == "fuel" and not data.litres:
+        raise HTTPException(422, "Enter litres purchased.")
+    if data.kind == "odometer" and data.odometer is None:
+        raise HTTPException(422, "Enter a reading.")
+    if data.odometer is not None:
+        previous = db.scalar(
+            select(func.max(VehicleLog.odometer)).filter_by(vehicle_id=data.vehicle_id)
+        )
+        if previous and previous > data.odometer:
+            raise HTTPException(422, "Reading is below the last recorded mileage.")
+    entry = VehicleLog(**data.model_dump(), actor_id=user.id)
+    db.add(entry)
+    db.commit()
+    return entry

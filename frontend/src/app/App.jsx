@@ -1,7 +1,9 @@
+import Logbook from "../features/fleet/Logbook";
 import { useState, useCallback } from "react";
 import { apiRequest } from "../api/client";
 import Catalog, { label } from "./Catalog";
 import Enquiries from "../features/enquiries/EnquiriesPage";
+import Fleet from "../features/fleet/FleetPage";
 import Billing from "../features/billing/BillingPage";
 
 const pages = {
@@ -9,6 +11,7 @@ const pages = {
   courses: Catalog,
   instructors: Catalog,
   routes: Catalog,
+  fleet: Fleet,
   billing: Billing,
 };
 const roles = {
@@ -18,6 +21,7 @@ const roles = {
     "courses",
     "instructors",
     "routes",
+    "fleet",
     "billing",
   ],
   student: ["courses", "routes", "instructors", "billing"],
@@ -122,6 +126,7 @@ export function App() {
           </span>
         </header>
         <Page key={page} {...{ page, user, request }} />
+        {page === "fleet" && <Logbook request={request} />}
       </main>
     </div>
   );
