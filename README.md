@@ -1,41 +1,65 @@
 # FirstGear
 
-FirstGear is a driving school management scaffold for the journey from student signup to driving licence issuance. The [MVP addendum](FIRSTGEAR_MVP_ADDENDUM.md) describes the intended workflows.
+FirstGear pairs FastAPI and PostgreSQL with a React, JavaScript and Tailwind web client. The [MVP addendum](FIRSTGEAR_MVP_ADDENDUM.md) describes the planned business workflows.
 
-## Project structure
+## Local setup
 
-| Path | Purpose |
-| --- | --- |
-| `backend/app/main.py` | FastAPI entry point and process health check. |
-| `backend/app/modules/` | Feature-level HTTP endpoints, schemas, business logic and PostgreSQL models. |
-| `backend/app/api/`, `backend/app/core/`, `backend/app/db/` | Shared routing, access control, configuration and persistence. |
-| `backend/app/integrations/` | Replaceable RTO, document storage, notification, telephony and map adapters. |
-| `backend/migrations/` | Placeholders for Alembic setup and schema revisions. |
-| `frontend/src/app/` and `frontend/src/api/` | React app shell, routing and shared API client. |
-| `frontend/src/features/` | Student, instructor and staff screen placeholders grouped by feature. |
-| `compose.yaml` and `.env.example` | Optional local PostgreSQL setup. |
-
-The current scaffold exposes one API endpoint and a minimal React page. Feature files describe their intended responsibilities. Authentication, business workflows, database models and migrations are pending implementation. The API health endpoint checks the process only.
-
-## Run locally
-
-From the repository root, set up the API in a Python virtual environment.
+Use Python 3.12+, Node 22 and Docker Compose. Copy the example once for a fresh checkout. Keep the PostgreSQL settings and DATABASE_URL in sync. Backend settings load the root environment file, then backend/.env, then process variables in increasing precedence.
 
 ```sh
+cp .env.example .env
+docker compose up -d --wait postgres
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ./backend
-python -m uvicorn app.main:app --reload --reload-dir backend
+cd backend
+python -m pip install -r requirements-dev.txt
+alembic upgrade head
+python -m pytest
+python -m uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000/health` for the health check or `http://127.0.0.1:8000/docs` for the API documentation.
+Open [Swagger UI](http://localhost:8000/docs) or [OpenAPI JSON](http://localhost:8000/openapi.json). GET /health checks the API process. GET /health/db runs SELECT 1 and returns 503 if PostgreSQL is unavailable.
 
-In another terminal, start the web shell.
+In a second terminal from the repository root, start the web client.
 
 ```sh
 cd frontend
-npm install
+npm ci
+npm run build
 npm run dev
 ```
 
-To start PostgreSQL when working on persistence, run `cp .env.example .env` once and then `docker compose up -d postgres` from the repository root. Update `DATABASE_URL` alongside any changes to the local PostgreSQL credentials or port. The API shell starts without PostgreSQL.
+Open [Project status](http://localhost:5173/project) to check the connection. To change the API origin copy frontend/.env.example to frontend/.env and adjust VITE_API_BASE_URL. Allow the matching web origin in CORS_ORIGINS.
+
+## Shared feature contracts
+
+Register feature routers in backend/app/api/router.py. Use the default /api/v1 prefix. Declare Pydantic response models so clients can inspect schemas in OpenAPI. Single resources return JSON objects directly, creates return 201 and empty successes return 204. Use snake_case fields, UUID strings for resource IDs and ISO 8601 timestamps with UTC offsets.
+
+Use Pagination through Depends() with one-based page and page_size (default 20, maximum 100). Apply permissions and filters before counting, order by a stable key with id as a tie-breaker, then apply offset and limit. Return Page[YourSchema] from app.api.contracts.
+
+```json
+{"items": [], "page": 1, "page_size": 20, "total": 0}
+```
+
+Raise HTTPException with a public message. Use 401 for missing credentials, 403 for forbidden actions, 404 for missing records, 409 for conflicts and 422 for invalid input. The validation response includes field details.
+
+```json
+{"error":{"code":"validation_error","message":"Check the submitted fields.","details":[{"field":"query.page","message":"Input should be greater than or equal to 1"}]}}
+```
+
+Initial shared vocabulary for feature owners to implement in their schemas:
+
+| Field | Values |
+| --- | --- |
+| role | student, instructor, manager, technical_staff, administrator |
+| vehicle_categories | Array containing two_wheeler, four_wheeler or both entries |
+| registration_status | draft, submitted, under_review, approved, rejected, withdrawn |
+| document_status | pending, verified, rejected, expired |
+| application_status | draft, submitted, scheduled, passed, failed, issued |
+| booking_status | confirmed, completed, cancelled, no_show |
+
+Keep feature screens under frontend/src/features. Register screens within the shared layout in app/routes.jsx. Use Tailwind's slate surfaces, blue focus indicators, responsive widths, semantic headings and labelled controls. Call apiRequest with the full API path and optional token or FormData. Handle ApiError status, code and details alongside network errors and empty states.
+
+## Migration coordination
+
+The baseline 0001_foundation establishes an empty schema. Each owner imports their models into backend/migrations/env.py and creates a reviewed revision from the current head. Merge identity and student tables before dependent enrolment, scheduling and assessment foreign keys. Coordinate course references with the operations owner. Rebase unpublished revisions on the latest merged head. For already shared parallel heads, review dependencies and create an Alembic merge revision. Verify a single head, upgrade an empty database and run alembic check before merging.

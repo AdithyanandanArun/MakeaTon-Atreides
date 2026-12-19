@@ -1,0 +1,5 @@
+/* Load Tailwind and a shared readable base for the application shell. */
+@import "tailwindcss";
+
+body { margin: 0; background: #f8fafc; color: #0f172a; font-family: system-ui, sans-serif; }
+a:focus-visible, button:focus-visible { outline: 3px solid #2563eb; outline-offset: 4px; }
