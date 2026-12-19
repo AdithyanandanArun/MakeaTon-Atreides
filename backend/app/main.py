@@ -40,7 +40,6 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.add_middleware(RequestPolicy, api_prefix=settings.api_prefix)
 install_error_handlers(app)
-app.include_router(demo.router)
 app.include_router(api_router, prefix=settings.api_prefix, dependencies=[Depends(throttle_auth)])
 
 
