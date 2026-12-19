@@ -101,6 +101,7 @@ class RequestPolicy:
             return await self.app(scope, receive, send)
         started = perf_counter()
         request_id = uuid4().hex
+        scope.setdefault("state", {})["request_id"] = request_id
         status = 500
 
         async def send_response(message: Message):
@@ -118,8 +119,11 @@ class RequestPolicy:
         try:
             await self.app(scope, receive, send_response)
         finally:
-            logger.info(json.dumps({
+            duration = round((perf_counter() - started) * 1000, 1)
+            slow = duration >= 1500
+            level = logging.ERROR if status >= 500 else logging.WARNING if slow or status == 409 else logging.INFO
+            logger.log(level, json.dumps({
                 "event": "http_request", "request_id": request_id,
                 "method": scope["method"], "route": getattr(scope.get("route"), "path", "unmatched"),
-                "status": status, "duration_ms": round((perf_counter() - started) * 1000, 1),
+                "status": status, "duration_ms": duration, "slow": slow,
             }, separators=(",", ":")))

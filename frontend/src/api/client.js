@@ -38,7 +38,9 @@ export async function apiRequest(path, { body, headers, timeout = 15000, ...opti
       catch { throw new ApiError('The server returned an invalid response.', response.status); }
       if (!response.ok) {
         // Server messages may contain internal details; expose only a generic message.
-        throw new ApiError('The request could not be completed. Please try again.', response.status, undefined, data?.error?.code);
+        const reference = response.status >= 500 && response.headers.get('X-Request-ID');
+        const suffix = reference ? ' Support reference ' + reference : '';
+        throw new ApiError('The request could not be completed. Please try again.' + suffix, response.status, undefined, data?.error?.code);
       }
       return data;
     } catch (error) {

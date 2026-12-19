@@ -3,7 +3,9 @@
 Never include submitted values, SQL errors or stack traces in public responses.
 Unexpected failures are logged server-side for debugging by the team.
 """
+import json
 import logging
+from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -31,6 +33,8 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.error("Unhandled API failure (%s)", type(exc).__name__)
-        return JSONResponse(status_code=500, headers={"Cache-Control": "private, no-store"}, content={"error": {
-            "code": "internal_error", "message": "An unexpected error occurred."}})
+        reference = getattr(request.state, "request_id", None) or uuid4().hex
+        logger.error(json.dumps({"event": "api_exception", "request_id": reference,
+                                 "exception": type(exc).__name__}))
+        return JSONResponse(status_code=500, headers={"Cache-Control": "private, no-store", "X-Request-ID": reference}, content={"error": {
+            "code": "internal_error", "reference": reference, "message": "An unexpected error occurred."}})

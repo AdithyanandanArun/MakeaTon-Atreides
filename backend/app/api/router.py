@@ -3,7 +3,12 @@
 Domain owners register real routers here after contracts and permissions are
 reviewed. Empty placeholder modules do not pretend to implement endpoints.
 """
-from fastapi import APIRouter, Depends
+import json
+import logging
+
+from fastapi import APIRouter, Depends, Request
+
+from app.api.dependencies import CurrentUser
 
 from app.api.contracts import ErrorResponse
 from app.core.security import validate_request_origin
@@ -73,3 +78,12 @@ api_router.include_router(today_router)
 api_router.include_router(policy_router)
 api_router.include_router(jobs_router)
 api_router.include_router(checkout_router)
+
+@api_router.post("/monitoring/frontend-crash", tags=["monitoring"])
+def report_frontend_crash(request: Request, account: CurrentUser):
+    """Accept no crash payload: stacks, URLs and form values can contain private data."""
+    reference = request.state.request_id
+    logging.getLogger("firstgear.http").warning(json.dumps({
+        "event": "frontend_crash", "request_id": reference, "role": account.role.value,
+    }))
+    return {"reference": reference}
