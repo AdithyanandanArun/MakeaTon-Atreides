@@ -71,7 +71,7 @@ export default function Operations() {
       /^\/scheduling\/(bookings|sessions\/\d+\/join)$/.test(path);
     const fingerprint = booking && JSON.stringify([account.userId, path, options.body]);
     if (booking) {
-      const key = pendingBookings.current.get(fingerprint) || crypto.randomUUID();
+      const key = pendingBookings.current.get(fingerprint) || crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join("-");
       pendingBookings.current.set(fingerprint, key);
       options = { ...options, headers: { ...options.headers, "Idempotency-Key": key } };
     }
