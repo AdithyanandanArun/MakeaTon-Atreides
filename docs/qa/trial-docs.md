@@ -20,3 +20,5 @@ two, so conversion does not require re-upload or create duplicate entries.
 Profile reuse, duplicate walk-in prevention and independent enquiry conversion
 are covered by `test_audit_family.py`; this focused test adds the missing
 document-retention assertion from the baseline.
+
+The first combined run collected a work-in-progress fixture that tried to create the bookings table twice. The saved regression now inserts a real Booking through the existing metadata.

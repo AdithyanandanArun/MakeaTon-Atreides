@@ -4,8 +4,12 @@ This is a local integration snapshot. Use the [setup and test commands](README.m
 
 ## Verified locally
 
-- [x] PostgreSQL migrations reach a single Alembic head, `v2_release`. Alembic reported no new upgrade operations.
-- [x] Full backend suite with PostgreSQL enabled passed 104 tests with one Starlette test-client deprecation warning.
+- [x] The [scenario register](docs/qa/README.md) maps 50 cases to 30 verified, 19 partial and one untested on physical devices.
+- [x] Chromium checked 103 route and role combinations at four widths. Firefox and Chromium verified school-week report downloads and out-of-order responses. See [browser evidence](docs/qa/web.md).
+- [x] The [bounded load check](docs/qa/load.md) validated 149 reads at concurrency eight. The isolated Compose restore recovered database records and a test upload.
+
+- [x] PostgreSQL migrations reach a single Alembic head, `v2_assurance`. Alembic reported no new upgrade operations.
+- [x] The PostgreSQL-enabled backend run passed 191 tests with one Starlette test-client deprecation warning. The suite also uses isolated SQLite fixtures.
 - [x] Fifteen concurrent trial requests shared eight vehicles. Eight bookings succeeded, seven conflicted and seven learners could find later availability. This test does not measure automatic offer delivery or sustained throughput.
 - [x] Vite production build and Docker build passed. PostgreSQL, API and worker became healthy in an isolated Compose project. The packaged API returned a connected database health response. The HTTPS overlay passed Compose configuration validation.
 - [x] Browser sign-in succeeded for administrator, manager, technical staff, instructor, student and parent. Checked the timetable, enrolment-to-invoice form prefill, reconciliation, invoice and receipt downloads, and parent invoice access. The backend regression also checks rejected access after guardian revocation.

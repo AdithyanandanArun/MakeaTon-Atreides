@@ -1,6 +1,6 @@
 # FirstGear V2
 
-FirstGear runs a driving school with React, FastAPI, PostgreSQL and a separate notification worker. Start with the [operations guide](docs/V2-operations.md) for Docker, HTTPS and backup instructions. See [HTTP security](docs/V2-http-security.md), the [product specification](SPEC.md) and [verification notes](GATES.md) before deploying.
+FirstGear runs a driving school with React, FastAPI, PostgreSQL and a separate notification worker. Start with the [operations guide](docs/V2-operations.md) for Docker, HTTPS and backup instructions. See [HTTP security](docs/V2-http-security.md), the [product specification](SPEC.md), [verification notes](GATES.md) and the [50-case QA register](docs/qa/README.md) before deploying.
 
 ## Local development with demo records
 
