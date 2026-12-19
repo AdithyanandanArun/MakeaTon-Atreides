@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import EnquiryHistory from "./EnquiryHistory";
+import EnquiryImport from "./EnquiryImport";
 
 const SOURCES = [
   ["walk_in", "Walk-in"],
@@ -46,6 +48,9 @@ export default function EnquiriesPage({ user, request }) {
   const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("open");
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [matches, setMatches] = useState([]);
+  const [historyFor, setHistoryFor] = useState(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState(null);
@@ -68,7 +73,7 @@ export default function EnquiriesPage({ user, request }) {
     });
     if (statusFilter) params.set("status", statusFilter);
     if (sourceFilter) params.set("source", sourceFilter);
-    if (search.trim()) params.set("q", search.trim());
+    if (appliedSearch.trim()) params.set("q", appliedSearch.trim());
     const [list, callbackData, conversionData] = await Promise.all([
       request(`/enquiries?${params.toString()}`),
       request("/enquiries/reminders?page_size=100"),
@@ -77,7 +82,32 @@ export default function EnquiriesPage({ user, request }) {
     setPage(list);
     setReminders(callbackData.items || []);
     setReport(conversionData);
-  }, [page.page, page.page_size, search, sourceFilter, statusFilter, request]);
+  }, [page.page, page.page_size, appliedSearch, sourceFilter, statusFilter, request]);
+
+  // Search as the desk types, but not on every keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => setAppliedSearch(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Warn about an existing enquiry for the same phone or email before a duplicate is saved.
+  useEffect(() => {
+    const phoneDigits = form.phone.replace(/\D/g, "");
+    const email = form.email.trim();
+    if (!canManage || (phoneDigits.length < 5 && !email.includes("@"))) {
+      setMatches([]);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams();
+      if (phoneDigits.length >= 5) params.set("phone", form.phone.trim());
+      if (email.includes("@")) params.set("email", email);
+      request(`/enquiries/matches?${params.toString()}`)
+        .then(setMatches)
+        .catch(() => setMatches([]));
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [canManage, form.phone, form.email, request]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -203,6 +233,35 @@ export default function EnquiriesPage({ user, request }) {
           <p className="mt-1 text-sm text-slate-600">
             Calls can be logged manually; no telephony connection is required.
           </p>
+          {matches.length > 0 && (
+            <div
+              role="status"
+              className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+            >
+              <p className="font-semibold">
+                This phone or email already has {matches.length === 1 ? "an enquiry" : "enquiries"}:
+              </p>
+              <ul className="mt-1 list-disc pl-5">
+                {matches.map((item) => (
+                  <li key={item.id}>
+                    {item.name} · {item.phone} · {item.status} ·{" "}
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => {
+                        setStatusFilter("");
+                        setSearch(item.phone);
+                        setAppliedSearch(item.phone);
+                        setHistoryFor(item.id);
+                      }}
+                    >
+                      Open its history instead
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <form
             onSubmit={submitLead}
             className="mt-5 grid gap-4 sm:grid-cols-2"
@@ -460,6 +519,8 @@ export default function EnquiriesPage({ user, request }) {
         </div>
       </article>
 
+      <EnquiryImport request={request} onImported={loadData} />
+
       <article className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -527,6 +588,12 @@ export default function EnquiriesPage({ user, request }) {
                 busy={busyId === item.id}
                 onUpdate={updateLead}
                 onConvert={convertLead}
+                request={request}
+                historyOpen={historyFor === item.id}
+                onToggleHistory={() =>
+                  setHistoryFor((current) => (current === item.id ? null : item.id))
+                }
+                onChanged={loadData}
               />
             ))
           ) : (
@@ -568,7 +635,7 @@ export default function EnquiriesPage({ user, request }) {
   );
 }
 
-function EnquiryCard({ item, busy, onUpdate, onConvert }) {
+function EnquiryCard({ item, busy, onUpdate, onConvert, request, historyOpen, onToggleHistory, onChanged }) {
   const [followUp, setFollowUp] = useState(
     localDateTimeValue(item.follow_up_at),
   );
@@ -633,6 +700,15 @@ function EnquiryCard({ item, busy, onUpdate, onConvert }) {
           </div>
         )}
       </div>
+      <button
+        type="button"
+        aria-expanded={historyOpen}
+        onClick={onToggleHistory}
+        className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm"
+      >
+        {historyOpen ? "Hide history" : "History and contact log"}
+      </button>
+      {historyOpen && <EnquiryHistory enquiry={item} request={request} onChanged={onChanged} />}
       {!converted && (
         <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-slate-100 pt-3">
           <label className="grid gap-1 text-sm">
