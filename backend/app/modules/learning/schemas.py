@@ -102,6 +102,7 @@ class ResourceUpdate(BaseModel):
 
 
 class ResourceRead(BaseModel):
+    exam_id: str | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -165,7 +166,19 @@ class AssignmentCreate(BaseModel):
         return self
 
 
+class AssignmentTargets(BaseModel):
+    student_ids: list[int] = Field(default_factory=list, max_length=100)
+    booking_ids: list[int] = Field(default_factory=list, max_length=100)
+    due_at: datetime | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class BatchAssignment(AssignmentTargets):
+    resource_id: str = Field(min_length=1, max_length=36)
+
+
 class AssignmentRead(BaseModel):
+    booking_ids: list[int] | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -181,6 +194,7 @@ class AssignmentRead(BaseModel):
 
 
 class AssignmentSource(BaseModel):
+    booking_ids: list[int] | None = None
     assignment_id: str
     target_type: AssignmentTargetType
     course_id: str | None = None
@@ -226,6 +240,7 @@ class LearningCompletionSummary(BaseModel):
 
 
 class QuestionCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     question_type: QuestionType = QuestionType.MCQ
     prompt: str = Field(min_length=5, max_length=2000)
     options: list[str] = Field(min_length=2, max_length=6)
@@ -248,6 +263,7 @@ class QuestionCreate(BaseModel):
 
 
 class QuestionUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     prompt: str | None = Field(default=None, min_length=5, max_length=2000)
     options: list[str] | None = Field(default=None, min_length=2, max_length=6)
     correct_option_index: int | None = Field(default=None, ge=0)

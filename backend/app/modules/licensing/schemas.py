@@ -1,10 +1,18 @@
 """Validate licence applications, test attempts and recorded licences."""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.modules.licensing.models import LicenceKind
 from app.modules.students.models import Category
@@ -52,7 +60,22 @@ class VerifyLicence(BaseModel):
         return self
 
 
+class ExistingLicence(VerifyLicence, PrepareApplication):
+    pass
+
+
+class CancelAppointment(BaseModel):
+    attempt_number: int = Field(gt=0)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
 class AttemptView(Appointment):
+    @field_validator("starts_at", mode="before")
+    @classmethod
+    def normalize_sqlite_time(cls, value):
+        return value.replace(tzinfo=UTC) if isinstance(value, datetime) and not value.tzinfo else value
+
+
     model_config = ConfigDict(from_attributes=True)
     number: int
     vehicle_id: int | None
@@ -61,7 +84,17 @@ class AttemptView(Appointment):
     failure_reason: str | None
 
 
+class CalendarEntry(AttemptView):
+    student_id: int
+    student_name: str
+    application_id: int
+    kind: LicenceKind
+    category: Category
+
+
 class ApplicationView(BaseModel):
+    responsible_id: UUID | None
+    test_eligible_from: date | None = None
     id: int
     student_id: int
     category: Category

@@ -15,6 +15,7 @@ class UserRole(StrEnum):
     MANAGER = "manager"
     TECHNICAL_STAFF = "technical_staff"
     ADMIN = "admin"
+    PARENT = "parent"
 
 
 STAFF_ROLES: frozenset[UserRole] = frozenset({

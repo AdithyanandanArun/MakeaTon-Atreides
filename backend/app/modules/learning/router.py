@@ -8,24 +8,27 @@ from fastapi.responses import FileResponse
 
 from app.api.contracts import Page
 from app.api.dependencies import DatabaseSession
-from app.api.learning import CurrentUser
-from app.core.pagination import Pagination
 from app.api.learning import (
-    AuthenticatedUser,
     LEARNING_AUTHOR_ROLES,
     STAFF_ROLES,
+    AuthenticatedUser,
+    CurrentUser,
+    UserRole,
     assert_student_self_or_staff,
     require_roles,
 )
+from app.core.pagination import Pagination
 from app.modules.learning import exam_service, service
 from app.modules.learning.schemas import (
     AssignmentCreate,
     AssignmentRead,
+    AssignmentTargets,
     AssignmentTargetType,
     AttemptResultRead,
     AttemptStartRead,
     AttemptSubmitRequest,
     AttemptSummaryRead,
+    BatchAssignment,
     CompletionRead,
     CompletionStatus,
     CompletionUpdate,
@@ -51,6 +54,10 @@ from app.modules.learning.schemas import (
 )
 
 router = APIRouter(prefix="/learning", tags=["learning"])
+
+def _assigned_students(actor: AuthenticatedUser):
+    return actor.assigned_students if actor.role == UserRole.INSTRUCTOR else None
+
 
 AuthorUser = Annotated[AuthenticatedUser, Depends(require_roles(*LEARNING_AUTHOR_ROLES))]
 StaffUser = Annotated[AuthenticatedUser, Depends(require_roles(*STAFF_ROLES))]
@@ -129,7 +136,7 @@ async def upload_learning_resource_pdf(
     file: UploadFile = File(...),
 ) -> ResourceRead:
     """Upload and validate a private PDF document for a learning resource."""
-    data = await file.read()
+    data = await file.read(service.MAX_PDF_BYTES + 1)
     return service.attach_resource_pdf(
         db,
         resource_id,
@@ -147,7 +154,8 @@ def download_learning_resource_pdf(
 ) -> FileResponse:
     """Stream the private PDF attached to a learning resource."""
     path, filename, content_type = service.get_resource_pdf_file(db, resource_id, actor)
-    return FileResponse(path=path, media_type=content_type, filename=filename)
+    return FileResponse(path=path, media_type=content_type, filename=filename,
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/enrolments", response_model=EnrolmentRead, status_code=status.HTTP_201_CREATED)
@@ -157,6 +165,7 @@ def sync_student_course_enrolment(
     _actor: AuthorUser,
 ) -> EnrolmentRead:
     """Register or update a student's course enrolment so course assignments apply automatically."""
+    assert_student_self_or_staff(_actor, payload.student_id)
     return service.sync_enrolment(db, payload)
 
 
@@ -175,7 +184,8 @@ def list_student_course_enrolments(
             assert_student_self_or_staff(actor, student_id)
         student_id = effective_id
     return service.list_enrolments(
-        db, student_id=student_id, course_id=course_id, status_filter=status_filter
+        db, student_id=student_id, course_id=course_id, status_filter=status_filter,
+        allowed=_assigned_students(actor),
     )
 
 
@@ -187,6 +197,11 @@ def create_resource_assignment(
 ) -> AssignmentRead:
     """Assign a learning resource directly to a student or to an entire course."""
     return service.create_assignment(db, payload, actor)
+
+
+@router.post("/assignments/batch", response_model=list[AssignmentRead], status_code=201)
+def batch_assign(payload: BatchAssignment, db: DatabaseSession, actor: AuthorUser):
+    return service.batch_assign(db, payload, actor)
 
 
 @router.get("/assignments", response_model=Page[AssignmentRead])
@@ -205,6 +220,7 @@ def list_resource_assignments(
         pagination,
         resource_id=resource_id,
         target_type=target_type,
+        allowed=_assigned_students(_actor),
         student_id=student_id,
         course_id=course_id,
     )
@@ -217,7 +233,7 @@ def delete_resource_assignment(
     _actor: AuthorUser,
 ) -> Response:
     """Remove a resource assignment."""
-    service.delete_assignment(db, assignment_id)
+    service.delete_assignment(db, assignment_id, _actor)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -234,6 +250,8 @@ def list_student_assigned_resources(
 ) -> Page[StudentAssignedResourceRead]:
     """Return a deduplicated feed of resources assigned directly or via enrolled courses."""
     assert_student_self_or_staff(actor, student_id)
+    if actor.role not in STAFF_ROLES:
+        course_ids = None
     return service.list_student_assigned_resources(
         db,
         student_id,
@@ -254,6 +272,8 @@ def get_student_learning_summary(
 ) -> LearningCompletionSummary:
     """Summarize assigned resource completion progress for dashboards and journey tracking."""
     assert_student_self_or_staff(actor, student_id)
+    if actor.role not in STAFF_ROLES:
+        course_ids = None
     return service.get_student_learning_summary(db, student_id, extra_course_ids=course_ids)
 
 
@@ -353,6 +373,11 @@ def list_exams(
     )
 
 
+@router.post("/exams/{exam_id}/assignments", response_model=list[AssignmentRead], status_code=201)
+def assign_exam(exam_id: str, payload: AssignmentTargets, db: DatabaseSession, actor: AuthorUser):
+    return service.assign_exam(db, exam_id, payload, actor)
+
+
 @router.get("/exams/{exam_id}", response_model=ExamRead)
 def get_exam(
     exam_id: str,
@@ -373,11 +398,13 @@ def start_exam_attempt(
     db: DatabaseSession,
     actor: CurrentUser,
     student_id: str | None = Query(default=None),
+    shuffle: bool = False,
+    topic: str | None = Query(default=None, min_length=1, max_length=100),
 ) -> AttemptStartRead:
     """Start a timed attempt and return sanitized question prompts without answer keys."""
     target_student = student_id or actor.effective_student_id or actor.user_id
     assert_student_self_or_staff(actor, target_student)
-    return exam_service.start_exam_attempt(db, exam_id, target_student, actor)
+    return exam_service.start_exam_attempt(db, exam_id, target_student, actor, shuffle=shuffle, topic=topic)
 
 
 @router.post("/attempts/{attempt_id}/submit", response_model=AttemptResultRead)

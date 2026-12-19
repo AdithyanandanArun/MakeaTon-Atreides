@@ -10,8 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.contracts import Page
-from app.core.pagination import Pagination
 from app.api.learning import AuthenticatedUser
+from app.core.pagination import Pagination
 from app.modules.assessments.models import (
     DrivingReadinessRecord,
     LessonAssessment,
@@ -429,13 +429,16 @@ def record_readiness_decision(
     """Persist an explicit driving-test readiness approval/deferral separate from mastery."""
     if payload.source_assessment_id:
         assessment = db.get(LessonAssessment, payload.source_assessment_id)
-        if assessment is None or assessment.student_id != student_id:
+        if (assessment is None or assessment.student_id != student_id
+                or assessment.vehicle_category != payload.vehicle_category):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Referenced lesson assessment not found for this student.",
             )
 
     mastery = get_student_mastery(db, student_id, payload.vehicle_category)
+    if payload.status == ReadinessStatus.READY_FOR_TEST and not mastery.assessed_lessons_count:
+        raise HTTPException(409, "Record a practical assessment for this category before approving readiness.")
     record = DrivingReadinessRecord(
         student_id=student_id,
         vehicle_category=payload.vehicle_category.value,

@@ -1,23 +1,58 @@
 """Advance licence applications from verified documents through issuance."""
 
-from datetime import UTC, date, datetime
+from calendar import monthrange
+from datetime import UTC, date, datetime, timedelta
+from os import getenv
 
 from fastapi import HTTPException
 from sqlalchemy import select
-from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
 from app.integrations import operations
 from app.integrations.rto.gateway import RtoGateway
 from app.modules.audit.service import record_change
+from app.modules.courses.models import CourseEnrolment
 from app.modules.documents import service as documents
-from app.modules.documents.models import DocumentKind
+from app.modules.documents.models import Document, DocumentKind
 from app.modules.identity.models import Account
-from app.modules.licensing.models import Application, ApplicationEvidence, IssuedLicence, LicenceKind, TestAttempt
-from app.modules.licensing.schemas import ApplicationView, Appointment, AttemptView, Eligibility, PrepareApplication, Result, VerifyLicence
+from app.modules.instructors.service import SCHOOL
+from app.modules.licensing.models import (
+    Application,
+    ApplicationEvidence,
+    IssuedLicence,
+    LicenceKind,
+    TestAttempt,
+)
+from app.modules.licensing.schemas import (
+    ApplicationView,
+    Appointment,
+    AttemptView,
+    CancelAppointment,
+    Eligibility,
+    ExistingLicence,
+    PrepareApplication,
+    Result,
+    VerifyLicence,
+)
+from app.modules.notifications.schemas import NotificationCreate
+from app.modules.notifications.service import notify_student, stage_notification
+from app.modules.scheduling.models import Booking
 from app.modules.students.models import Registration, Student
 
+WAIT_DAYS = int(getenv("FIRSTGEAR_TEST_WAIT_DAYS", "30"))
+VALID_MONTHS = int(getenv("FIRSTGEAR_LEARNER_VALID_MONTHS", "6"))
+if not 0 <= WAIT_DAYS <= 365 or not 1 <= VALID_MONTHS <= 120:
+    raise ValueError("Invalid driving test waiting period or learner licence validity.")
+
+
+def learner_expiry(start: date) -> date:
+    year, month = divmod(start.month - 1 + VALID_MONTHS, 12)
+    year += start.year
+    return date(year, month + 1, min(start.day, monthrange(year, month + 1)[1]))
+
+
 NEXT_REQUIREMENTS = {
+    "expired": ["Renew licence"],
     "prepared": ["Record external submission"],
     "submitted": ["Record test appointment"],
     "scheduled": ["Record test result"],
@@ -34,10 +69,14 @@ def require_registration(db: Session, student_id: int, category: str) -> Registr
     return registration
 
 
-def evidence_for(db: Session, student_id: int, kind: str):
+def evidence_for(db: Session, student_id: int, kind: str, category: str):
     verified = documents.verified_documents(db, student_id)
     required = list(documents.APPLICATION_PROOFS)
     if kind == LicenceKind.DRIVING:
+        learner = valid_licence(db, student_id, category, LicenceKind.LEARNER, datetime.now(SCHOOL).date())
+        if not learner:
+            raise HTTPException(409, "Verify a learner licence for this category first.")
+        verified[DocumentKind.LEARNER_LICENCE] = db.get(Document, learner.document_id)
         required.append(DocumentKind.LEARNER_LICENCE)
     missing = [item for item in required if item not in verified]
     if missing:
@@ -48,15 +87,13 @@ def evidence_for(db: Session, student_id: int, kind: str):
 def prepare(db: Session, student: Student, data: PrepareApplication, actor: Account) -> Application:
     documents.lock_student(db, student.id)
     registration = require_registration(db, student.id, data.category)
-    application = db.scalar(select(Application).filter_by(
-        student_id=student.id, category=data.category, kind=data.kind,
-    ))
+    application = current_application(db, student.id, data.category, data.kind)
     if application is not None:
         return application
     if data.kind == LicenceKind.DRIVING:
         require_driving_readiness(db, registration)
-    verified = evidence_for(db, student.id, data.kind)
-    application = Application(student_id=student.id, category=data.category, kind=data.kind)
+    verified = evidence_for(db, student.id, data.kind, data.category)
+    application = Application(student_id=student.id, category=data.category, kind=data.kind, responsible_id=actor.id)
     db.add(application)
     db.flush()
     record_change(db, actor.id, "licence.prepared", "licence_application", application.id)
@@ -65,14 +102,27 @@ def prepare(db: Session, student: Student, data: PrepareApplication, actor: Acco
     return application
 
 
+def practical_requirement(db: Session, registration: Registration) -> int | None:
+    # A new catalog version cannot change the terms a learner purchased.
+    purchases = db.scalars(select(CourseEnrolment).where(
+        CourseEnrolment.student_id == registration.student_id,
+        CourseEnrolment.course_id == registration.course_id,
+        CourseEnrolment.status != "cancelled",
+    ).order_by(CourseEnrolment.purchased_at.desc(), CourseEnrolment.id.desc()))
+    for purchase in purchases:
+        if registration.category in purchase.vehicle_categories:
+            return purchase.credits_total.get(f"{registration.category}:practical", 0)
+    return db.scalar(select(operations.courses.c.lesson_count).where(
+        operations.courses.c.id == registration.course_id,
+    ))
+
+
 def require_driving_readiness(db: Session, registration: Registration, *, on: date | None = None) -> None:
     eligibility = practical_eligibility(db, registration.student_id, registration.category, on=on)
     if not eligibility.eligible:
         raise HTTPException(409, eligibility.reason)
     operations.require_available(db, operations.courses.name)
-    lessons = db.scalar(select(operations.courses.c.lesson_count).where(
-        operations.courses.c.id == registration.course_id,
-    ))
+    lessons = practical_requirement(db, registration)
     if lessons is None:
         raise HTTPException(409, "Assign a course with a lesson requirement before preparing a driving test.")
     if operations.completed_practical_count(db, registration.student_id, registration.category) < lessons:
@@ -95,7 +145,7 @@ def record_submission(db: Session, application: Application, reference: str,
         return
     if application.status != "prepared":
         raise HTTPException(409, "This application has already been submitted.")
-    evidence_for(db, application.student_id, application.kind)
+    evidence_for(db, application.student_id, application.kind, application.category)
     receipt = gateway.record_submission(application.id, reference)
     application.external_reference = receipt.external_reference
     application.status = "submitted"
@@ -111,17 +161,22 @@ def latest_attempt(db: Session, application: Application) -> TestAttempt | None:
 def schedule(db: Session, application: Application, data: Appointment, actor: Account) -> None:
     previous = latest_attempt(db, application)
     if previous and application.status == "scheduled":
-        if previous.starts_at == data.starts_at and previous.location == data.location and previous.booking_id == data.booking_id:
+        if as_utc(previous.starts_at) == data.starts_at and previous.location == data.location and previous.booking_id == data.booking_id:
             return
         raise HTTPException(409, "A test appointment is already recorded.")
     if application.status not in {"submitted", "failed"}:
         raise HTTPException(409, "Submit the application or record a failed result before scheduling.")
-    if previous is not None and data.starts_at <= previous.starts_at:
+    last_result = db.scalar(select(TestAttempt.starts_at).where(
+        TestAttempt.application_id == application.id, TestAttempt.outcome == "failed",
+    ).order_by(TestAttempt.number.desc()).limit(1))
+    if last_result and data.starts_at <= as_utc(last_result):
         raise HTTPException(409, "A retest must follow the previous attempt.")
     reservation = None
     if application.kind == LicenceKind.DRIVING:
         registration = require_registration(db, application.student_id, application.category)
-        require_driving_readiness(db, registration, on=data.starts_at.date())
+        day = data.starts_at.astimezone(SCHOOL).date()
+        require_test_window(db, application.student_id, application.category, day)
+        require_driving_readiness(db, registration, on=day)
         if data.booking_id is None:
             raise HTTPException(422, "A driving test requires a vehicle and instructor reservation.")
         reservation = operations.test_booking(
@@ -156,12 +211,24 @@ def record_result(db: Session, application: Application, data: Result, actor: Ac
         return
     if application.status != "scheduled":
         raise HTTPException(409, "An open test appointment is required.")
-    if attempt.starts_at > datetime.now(UTC):
+    if as_utc(attempt.starts_at) > datetime.now(UTC):
         raise HTTPException(409, "Record the result after the scheduled test begins.")
     if application.kind == LicenceKind.DRIVING:
+        booking = db.get(Booking, attempt.booking_id, with_for_update=True)
+        if not booking or booking.status in {"cancelled", "no_show"}:
+            raise HTTPException(409, "A cancelled or missed test cannot receive a result.")
+        if (booking.student_id != application.student_id or booking.kind != "test"
+                or booking.category != application.category
+                or not as_utc(booking.start_at) <= as_utc(attempt.starts_at) < as_utc(booking.end_at)):
+            raise HTTPException(409, "The linked reservation no longer matches this appointment.")
+        attempt.vehicle_id, attempt.instructor_id = booking.vehicle_id, booking.instructor_id
         student = db.get(Student, application.student_id)
         student.test_at = attempt.starts_at
         student.test_result = "pass" if data.outcome == "passed" else "fail"
+        notify_student(db, application.student_id, "test_appointment", "Driving test result",
+                       "You passed! Your licence is pending issuance. Please review your training with the school "
+                       "and ask about additional vehicle categories." if data.outcome == "passed" else
+                       "Your test was unsuccessful. Arrange extra practice with the school before rebooking.")
     attempt.outcome = data.outcome
     attempt.failure_reason = reason
     application.status = data.outcome
@@ -175,10 +242,13 @@ def issue(db: Session, application: Application, data: VerifyLicence, actor: Acc
         return
     if application.status != "passed":
         raise HTTPException(409, "A passing test result is required.")
+    validate_validity(application.kind, data)
     current = documents.verified_documents(db, application.student_id)
     expected = DocumentKind.LEARNER_LICENCE if application.kind == LicenceKind.LEARNER else DocumentKind.DRIVING_LICENCE
     if expected not in current or current[expected].id != data.document_id:
         raise HTTPException(409, "Select the current verified licence document.")
+    if current[expected].expires_on and current[expected].expires_on < data.valid_until:
+        raise HTTPException(409, "The licence must not outlast its verified document.")
     db.add(IssuedLicence(application_id=application.id, verified_by=actor.id, **data.model_dump()))
     application.status = "issued"
     record_change(db, actor.id, "licence.issued", "licence_application", application.id)
@@ -186,31 +256,143 @@ def issue(db: Session, application: Application, data: VerifyLicence, actor: Acc
 
 
 def practical_eligibility(db: Session, student_id: int, category: str, *, on: date | None = None) -> Eligibility:
-    day = on or datetime.now(UTC).date()
+    day = on or datetime.now(SCHOOL).date()
     registration = db.scalar(select(Registration).filter_by(student_id=student_id, category=category))
     if registration is None or registration.status != "approved":
         return Eligibility(eligible=False, reason="Registration for this category must be approved.")
-    issued = db.scalar(select(IssuedLicence).join(Application).where(
-        Application.student_id == student_id, Application.category == category,
-        Application.kind == LicenceKind.LEARNER, Application.status == "issued",
-        IssuedLicence.valid_from <= day, IssuedLicence.valid_until >= day,
-    ))
-    verified = documents.verified_documents(db, student_id).get(DocumentKind.LEARNER_LICENCE)
-    if issued is None or verified is None or issued.document_id != verified.id or (
-        verified.expires_on is not None and verified.expires_on < day
-    ):
-        return Eligibility(eligible=False, reason="A verified, valid learner licence for this category is required.")
+    if not any(valid_licence(db, student_id, category, kind, day) for kind in LicenceKind):
+        return Eligibility(eligible=False, reason="A verified, valid learner or driving licence for this category is required.")
     return Eligibility(eligible=True)
+
+
+def as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def validate_validity(kind: str, data: VerifyLicence):
+    today = datetime.now(SCHOOL).date()
+    if not data.valid_from <= today <= data.valid_until:
+        raise HTTPException(422, "Provide a currently valid licence.")
+    if kind == LicenceKind.LEARNER and data.valid_until > learner_expiry(data.valid_from):
+        raise HTTPException(422, f"Learner licence validity cannot exceed {VALID_MONTHS} months.")
+
+
+def current_application(db: Session, student_id: int, category: str, kind: str):
+    current = db.scalar(select(Application).filter_by(
+        student_id=student_id, category=category, kind=kind,
+    ).where(Application.status != "expired").with_for_update())
+    if current and current.status == "issued":
+        licence = db.get(IssuedLicence, current.id)
+        if licence and licence.valid_until < datetime.now(SCHOOL).date():
+            current.status = "expired"
+            db.flush()
+            return None
+    return current
+
+
+def valid_licence(db: Session, student_id: int, category: str, kind: str, day: date):
+    doc_kind = DocumentKind.LEARNER_LICENCE if kind == LicenceKind.LEARNER else DocumentKind.DRIVING_LICENCE
+    licence = db.scalar(select(IssuedLicence).join(Application).join(
+        Document, Document.id == IssuedLicence.document_id,
+    ).where(
+        Application.student_id == student_id, Application.category == category,
+        Application.kind == kind, Application.status == "issued",
+        IssuedLicence.valid_from <= day, IssuedLicence.valid_until >= day,
+        Document.student_id == student_id, Document.kind == doc_kind, Document.status == "verified",
+        (Document.expires_on.is_(None) | (Document.expires_on >= day)),
+    ))
+    if licence and kind == LicenceKind.LEARNER and day > learner_expiry(licence.valid_from):
+        return None
+    return licence
+
+
+def require_test_window(db: Session, student_id: int, category: str, day: date):
+    learner = valid_licence(db, student_id, category, LicenceKind.LEARNER, day)
+    if not learner:
+        raise HTTPException(409, "A verified learner licence must cover the driving test date.")
+    first = learner.valid_from + timedelta(days=WAIT_DAYS)
+    if day < first:
+        raise HTTPException(409, f"Schedule the driving test on or after {first.isoformat()}.")
+
+
+def record_existing(db: Session, student: Student, data: ExistingLicence, actor: Account):
+    documents.lock_student(db, student.id)
+    require_registration(db, student.id, data.category)
+    validate_validity(data.kind, data)
+    existing = current_application(db, student.id, data.category, data.kind)
+    details = data.model_dump(exclude={"kind", "category"})
+    if existing:
+        licence = db.get(IssuedLicence, existing.id)
+        if licence and all(getattr(licence, key) == value for key, value in details.items()):
+            return existing
+        raise HTTPException(409, "An active application already exists for this category.")
+    doc = db.get(Document, data.document_id, with_for_update=True)
+    kind = DocumentKind.LEARNER_LICENCE if data.kind == LicenceKind.LEARNER else DocumentKind.DRIVING_LICENCE
+    if (not doc or doc.student_id != student.id or doc.kind != kind or doc.status != "verified"
+            or (doc.expires_on and doc.expires_on < data.valid_until)):
+        raise HTTPException(409, "Select a verified licence document belonging to this student.")
+    application = Application(student_id=student.id, kind=data.kind, category=data.category,
+                              responsible_id=actor.id, status="issued")
+    db.add(application)
+    db.flush()
+    db.add(IssuedLicence(application_id=application.id, verified_by=actor.id, **details))
+    db.add(ApplicationEvidence(application_id=application.id, document_id=doc.id))
+    record_change(db, actor.id, "licence.existing_verified", "licence_application", application.id)
+    db.commit()
+    return application
+
+
+def cancel(db: Session, application: Application, data: CancelAppointment, actor: Account):
+    attempt = latest_attempt(db, application)
+    if not attempt or attempt.number != data.attempt_number:
+        raise HTTPException(409, "Select the current appointment.")
+    if attempt.outcome == "cancelled" and attempt.failure_reason == data.reason:
+        return
+    if application.status != "scheduled":
+        raise HTTPException(409, "Only scheduled appointments can be cancelled.")
+    if attempt.booking_id:
+        booking = db.get(Booking, attempt.booking_id, with_for_update=True)
+        if booking and booking.status != "cancelled":
+            raise HTTPException(409, "Cancel the linked test booking first to settle credits.")
+    attempt.outcome = "cancelled"
+    attempt.failure_reason = data.reason
+    application.status = "submitted"
+    record_change(db, actor.id, "licence.appointment_cancelled", "licence_application", application.id)
+    notify_student(db, application.student_id, "test_appointment", "Appointment cancelled", data.reason)
+    db.commit()
+
+
+def stage_expiry_reminders(db: Session, today: date) -> int:
+    rows = db.execute(select(Application, IssuedLicence).join(IssuedLicence).where(
+        Application.status == "issued", IssuedLicence.valid_until.between(today, today + timedelta(days=14)),
+    ))
+    count = 0
+    for application, licence in rows:
+        _, duplicate = stage_notification(db, NotificationCreate(
+            recipient_user_id=str(application.student_id), event_type="document_review",
+            title="Licence expiry reminder",
+            body=f"Your {application.category.replace('_', ' ')} {application.kind} licence expires "
+                 f"on {licence.valid_until.isoformat()}. Contact the office to arrange renewal.",
+            dedupe_key=f"licence:{application.id}:expiry:{licence.valid_until}",
+        ))
+        count += int(not duplicate)
+    return count
 
 
 def read_application(db: Session, application: Application) -> ApplicationView:
     attempts = db.scalars(select(TestAttempt).filter_by(application_id=application.id)
                           .order_by(TestAttempt.number)).all()
     licence = db.get(IssuedLicence, application.id)
+    state = application.status
+    if licence and licence.valid_until < datetime.now(SCHOOL).date():
+        state = "expired"
     return ApplicationView(
         id=application.id, student_id=application.student_id, category=application.category, kind=application.kind,
-        status=application.status, external_reference=application.external_reference,
+        responsible_id=application.responsible_id,
+        test_eligible_from=licence.valid_from + timedelta(days=WAIT_DAYS)
+        if licence and application.kind == LicenceKind.LEARNER else None,
+        status=state, external_reference=application.external_reference,
         created_at=application.created_at, attempts=[AttemptView.model_validate(row) for row in attempts],
         licence=VerifyLicence.model_validate(licence, from_attributes=True) if licence else None,
-        pending_requirements=NEXT_REQUIREMENTS[application.status],
+        pending_requirements=NEXT_REQUIREMENTS[state],
     )

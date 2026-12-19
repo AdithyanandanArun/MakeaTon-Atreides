@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -12,7 +13,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -36,6 +36,7 @@ class LearningResource(Base):
     __tablename__ = "learning_resources"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    exam_id: Mapped[str | None] = mapped_column(ForeignKey("learning_exams.id"), unique=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     resource_type: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -125,6 +126,7 @@ class LearningResourceAssignment(Base):
     resource_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("learning_resources.id", ondelete="CASCADE"), nullable=False
     )
+    booking_ids: Mapped[list[int] | None] = mapped_column(JSON)
     target_type: Mapped[str] = mapped_column(String(16), nullable=False)
     student_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     course_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -325,6 +327,7 @@ class LearningExamAttempt(Base):
     score_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
+    question_snapshot: Mapped[list[dict] | None] = mapped_column(JSON)
     exam: Mapped[LearningExam] = relationship(back_populates="attempts")
     answers: Mapped[list["LearningExamAnswer"]] = relationship(
         back_populates="attempt", cascade="all, delete-orphan"

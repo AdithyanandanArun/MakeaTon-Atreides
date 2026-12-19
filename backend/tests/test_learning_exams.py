@@ -5,13 +5,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from learning_auth import create_access_token, learning_session  # noqa: F401
 from sqlalchemy import create_engine, update
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.modules.learning.models  # noqa: F401
 from app.api.learning import UserRole
-from learning_auth import create_access_token, learning_session
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
@@ -35,7 +35,7 @@ def db_session_factory():
 
 
 @pytest.fixture()
-def client(learning_session, db_session_factory):
+def client(learning_session, db_session_factory):  # noqa: F811
     def override_get_db():
         with db_session_factory() as session:
             yield session
@@ -268,3 +268,70 @@ def test_repeat_attempt_passes_mock_test_and_timed_out_status_recorded(
     assert progress["mock_test_passed"] is True
     assert progress["best_mock_test_score_pct"] == 100.0
     assert progress["ll_theory_ready"] is True
+
+
+def test_shuffled_paper_uses_original_version_after_edits(client):
+    manager = _auth("mgr-1", UserRole.MANAGER)
+    student = _auth("stu-1", UserRole.STUDENT)
+    questions = _seed_questions(client, manager)
+    exam = client.post("/api/v1/learning/exams", headers=manager, json={
+        "title": "Signs and priority", "exam_type": "practice_exam",
+        "question_ids": [q["id"] for q in questions],
+    }).json()
+    url = f"/api/v1/learning/exams/{exam['id']}/attempts?shuffle=true&topic=road_signs"
+    paper = client.post(url, headers=student).json()
+    assert len(paper["questions"]) == 2
+    assert all("correct_option_index" not in q and "explanation" not in q for q in paper["questions"])
+    attempt = f"/api/v1/learning/attempts/{paper['attempt_id']}"
+    q0 = questions[0]
+    assert client.patch(f"/api/v1/learning/questions/{q0['id']}", headers=manager, json={
+        "prompt": "Changed after enrolment", "options": ["Now", "Then"],
+        "correct_option_index": 0, "explanation": "Revised", "is_active": False,
+    }).status_code == 200
+    assert client.get(attempt, headers=student).json()["questions"] == paper["questions"]
+    keys = {q["id"]: q["options"][q["correct_option_index"]] for q in questions}
+    answers = [{"question_id": q["question_id"], "selected_option_index": q["options"].index(keys[q["question_id"]])}
+               for q in paper["questions"]]
+    result = client.post(attempt + "/submit", headers=student, json={"answers": answers}).json()
+    assert result["passed"] and result["score_pct"] == 100
+    review = client.get(attempt, headers=student).json()["review"]
+    reviewed = next(q for q in review if q["question_id"] == q0["id"])
+    assert reviewed["prompt"] == q0["prompt"] and reviewed["explanation"] == q0["explanation"]
+    assert client.post(url, headers=student).json()["total_questions"] == 1
+
+
+def test_assigned_exam_requires_passing_grade_and_batch_is_atomic(client, db_session_factory):
+    from app.modules.scheduling.models import Booking
+    from app.modules.students.models import Student
+
+    manager = _auth("mgr-1", UserRole.MANAGER)
+    learner = _auth("1", UserRole.STUDENT)
+    questions = _seed_questions(client, manager)
+    exam = client.post("/api/v1/learning/exams", headers=manager, json={
+        "title": "Assigned road signs", "exam_type": "practice_exam",
+        "question_ids": [q["id"] for q in questions],
+    }).json()
+    url = f"/api/v1/learning/exams/{exam['id']}"
+    with db_session_factory.begin() as db:
+        now = datetime.now(UTC)
+        db.add_all([Student(id=1, phone="1234567890"), Student(id=2, phone="1234567891"),
+                    Booking(id=5, student_id=1, vehicle_id=2, instructor_id=3, category="four_wheeler",
+                            start_at=now, end_at=now + timedelta(hours=1), kind="trial")])
+    assignment = url + "/assignments"
+    assert client.post(assignment, headers=learner, json={"student_ids": [1]}).status_code == 403
+    assert client.post(assignment, headers=manager, json={"student_ids": [1, 999]}).status_code == 404
+    response = client.post(assignment, headers=manager, json={"student_ids": [2, 1], "booking_ids": [5]})
+    assert response.status_code == 201, response.text
+    assert len(response.json()) == 2 and response.json()[0]["booking_ids"] == [5]
+    path = "/api/v1/learning/students/1"
+    item = client.get(path + "/resources", headers=learner).json()["items"][0]
+    assert item["resource"]["exam_id"] == exam["id"]
+    assert client.put(path + "/completions/" + item["resource"]["id"],
+                      headers=learner, json={"status": "completed"}).status_code == 409
+    paper = client.post(url + "/attempts", headers=learner).json()
+    answers = [{"question_id": q["id"], "selected_option_index": q["correct_option_index"]} for q in questions]
+    grade = client.post(f"/api/v1/learning/attempts/{paper['attempt_id']}/submit",
+                        json={"answers": answers}, headers=learner)
+    assert grade.json()["passed"]
+    assert client.get(path + "/summary", headers=learner).json()["completed_count"] == 1
+    assert client.get("/api/v1/learning/students/2/summary", headers=manager).json()["completed_count"] == 0

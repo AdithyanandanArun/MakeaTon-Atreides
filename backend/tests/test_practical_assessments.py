@@ -5,20 +5,20 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from learning_auth import create_access_token, learning_session  # noqa: F401
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.modules.assessments.models  # noqa: F401
 from app.api.learning import UserRole
-from learning_auth import create_access_token, learning_session
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 
 
 @pytest.fixture()
-def client(learning_session, ):
+def client(learning_session, ):  # noqa: F811
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -244,3 +244,11 @@ def test_cross_instructor_handover_and_separate_mastery_vs_readiness(client: Tes
     # Another student cannot view stu-1's mastery or readiness
     assert client.get("/api/v1/assessments/students/stu-1/mastery", headers=stu2).status_code == 403
     assert client.get("/api/v1/assessments/students/stu-1/readiness", headers=stu2).status_code == 403
+
+
+def test_readiness_requires_evidence_in_the_same_category(client):
+    response = client.post("/api/v1/assessments/students/stu-1/readiness",
+                           headers=_auth("inst-1", UserRole.INSTRUCTOR),
+                           json={"vehicle_category": "two_wheeler", "status": "ready_for_test",
+                                 "rationale": "Request without evidence."})
+    assert response.status_code == 409

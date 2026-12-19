@@ -10,15 +10,21 @@ from uuid import uuid4
 from fastapi import HTTPException, status
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
 from app.api.contracts import Page
+from app.api.learning import (
+    STAFF_ROLES,
+    AuthenticatedUser,
+    UserRole,
+    assert_student_self_or_staff,
+)
 from app.core.config import get_settings
 from app.core.pagination import Pagination
-from app.api.learning import AuthenticatedUser, STAFF_ROLES
+from app.modules.courses.models import CourseEnrolment
 from app.modules.learning.models import (
     LearningCourseEnrolment,
+    LearningExam,
     LearningResource,
     LearningResourceAssignment,
     LearningResourceCompletion,
@@ -27,7 +33,9 @@ from app.modules.learning.schemas import (
     AssignmentCreate,
     AssignmentRead,
     AssignmentSource,
+    AssignmentTargets,
     AssignmentTargetType,
+    BatchAssignment,
     CompletionRead,
     CompletionStatus,
     CompletionUpdate,
@@ -42,6 +50,9 @@ from app.modules.learning.schemas import (
     StudentAssignedResourceRead,
     VehicleCategory,
 )
+from app.modules.notifications.service import notify_student
+from app.modules.scheduling.models import Booking
+from app.modules.students.models import Registration, Student
 
 MAX_PDF_BYTES = 15 * 1024 * 1024  # 15 MiB
 _YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -85,6 +96,7 @@ def extract_youtube_video_id(url: str) -> str:
 def to_resource_read(resource: LearningResource) -> ResourceRead:
     return ResourceRead(
         id=resource.id,
+        exam_id=resource.exam_id,
         title=resource.title,
         description=resource.description,
         resource_type=ResourceType(resource.resource_type),
@@ -361,8 +373,11 @@ def list_enrolments(
     student_id: str | None = None,
     course_id: str | None = None,
     status_filter: EnrolmentStatus | None = None,
+    allowed: frozenset[str] | None = None,
 ) -> list[EnrolmentRead]:
     stmt = select(LearningCourseEnrolment)
+    if allowed is not None:
+        stmt = stmt.where(LearningCourseEnrolment.student_id.in_(allowed))
     if student_id:
         stmt = stmt.where(LearningCourseEnrolment.student_id == student_id.strip())
     if course_id:
@@ -380,11 +395,68 @@ def get_active_student_course_ids(db: Session, student_id: str) -> list[str]:
             LearningCourseEnrolment.status == EnrolmentStatus.ACTIVE.value,
         )
     ).all()
-    return list(rows)
+    course_ids = set(rows)
+    if student_id.isdecimal() and len(student_id) < 11:
+        course_ids.update(str(cid) for cid in db.scalars(select(Registration.course_id).where(
+            Registration.student_id == int(student_id), Registration.status == "approved",
+            Registration.course_id.is_not(None),
+        )))
+        course_ids.update(str(cid) for cid in db.scalars(select(CourseEnrolment.course_id).where(
+            CourseEnrolment.student_id == int(student_id), CourseEnrolment.status == "active",
+        )))
+    return sorted(course_ids)
+
+
+def assign_exam(db: Session, exam_id: str, payload: AssignmentTargets, actor: AuthenticatedUser):
+    exam = db.get(LearningExam, exam_id, with_for_update=True)
+    if not exam or not exam.is_published or exam.is_archived:
+        raise HTTPException(409, "Select an available, published exam.")
+    resource = db.scalar(select(LearningResource).filter_by(exam_id=exam_id))
+    if resource is None:
+        resource = LearningResource(
+            exam_id=exam_id, title=exam.title, description=exam.description, topic="assessment",
+            resource_type="theory_lesson", vehicle_category=exam.vehicle_category,
+            estimated_minutes=exam.time_limit_minutes, created_by=actor.user_id,
+            content_body="Pass this assessment to complete the assignment.",
+        )
+        db.add(resource)
+        db.flush()
+    return batch_assign(db, BatchAssignment(resource_id=resource.id, **payload.model_dump()), actor)
+
+
+def batch_assign(db: Session, payload: BatchAssignment, actor: AuthenticatedUser) -> list[AssignmentRead]:
+    targets = {student_id: [] for student_id in payload.student_ids}
+    if payload.booking_ids:
+        ids = set(payload.booking_ids)
+        sessions = db.scalars(select(Booking).where(
+            Booking.id.in_(ids), Booking.student_id.is_not(None), Booking.status != "cancelled"
+        ).with_for_update()).all()
+        if len(sessions) != len(ids):
+            raise HTTPException(409, "Select valid lessons with a student.")
+        for booking in sessions:
+            if actor.role == UserRole.INSTRUCTOR and str(booking.instructor_id) != actor.user_id:
+                raise HTTPException(403, "Select only your lessons.")
+            targets.setdefault(booking.student_id, []).append(booking.id)
+    if not targets:
+        raise HTTPException(422, "Select a learner or lesson.")
+    for student_id in targets:
+        assert_student_self_or_staff(actor, str(student_id))
+    if set(db.scalars(select(Student.id).where(Student.id.in_(targets.keys())))) != set(targets):
+        raise HTTPException(404, "Unknown learner in assignment.")
+    assignments = [
+        create_assignment(db, AssignmentCreate(
+            resource_id=payload.resource_id, target_type="student", student_id=str(student_id),
+            due_at=payload.due_at, notes=payload.notes,
+        ), actor, booking_ids=sorted(booking_ids), commit=False)
+        for student_id, booking_ids in sorted(targets.items())
+    ]
+    db.commit()
+    return assignments
 
 
 def create_assignment(
-    db: Session, payload: AssignmentCreate, actor: AuthenticatedUser
+    db: Session, payload: AssignmentCreate, actor: AuthenticatedUser, *,
+    booking_ids: list[int] | None = None, commit: bool = True,
 ) -> AssignmentRead:
     resource = get_resource_or_404(db, payload.resource_id)
     if resource.is_archived:
@@ -397,6 +469,7 @@ def create_assignment(
     course_id = payload.course_id.strip() if payload.course_id else None
 
     if payload.target_type == AssignmentTargetType.STUDENT:
+        assert_student_self_or_staff(actor, student_id)
         existing = db.scalar(
             select(LearningResourceAssignment).where(
                 LearningResourceAssignment.resource_id == resource.id,
@@ -418,6 +491,7 @@ def create_assignment(
         )
 
     assignment = LearningResourceAssignment(
+        booking_ids=booking_ids,
         resource_id=resource.id,
         target_type=payload.target_type.value,
         student_id=student_id,
@@ -430,7 +504,9 @@ def create_assignment(
         notify_student(db, student_id, "resource_assignment", "Learning material assigned", resource.title + ".")
     db.add(assignment)
     try:
-        db.commit()
+        db.flush()
+        if commit:
+            db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
@@ -447,10 +523,14 @@ def list_assignments(
     *,
     resource_id: str | None = None,
     target_type: AssignmentTargetType | None = None,
+    allowed: frozenset[str] | None = None,
     student_id: str | None = None,
     course_id: str | None = None,
 ) -> Page[AssignmentRead]:
     conditions = []
+    if allowed is not None:
+        conditions.append(or_(LearningResourceAssignment.student_id.in_(allowed),
+                              LearningResourceAssignment.target_type == "course"))
     if resource_id:
         conditions.append(LearningResourceAssignment.resource_id == resource_id)
     if target_type:
@@ -477,10 +557,14 @@ def list_assignments(
     )
 
 
-def delete_assignment(db: Session, assignment_id: str) -> None:
+def delete_assignment(db: Session, assignment_id: str, actor: AuthenticatedUser) -> None:
     assignment = db.get(LearningResourceAssignment, assignment_id)
     if assignment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found.")
+    if assignment.student_id:
+        assert_student_self_or_staff(actor, assignment.student_id)
+    if actor.role == UserRole.INSTRUCTOR and assignment.assigned_by != actor.user_id:
+        raise HTTPException(403, "Only the assigning instructor or office staff can withdraw this material.")
     db.delete(assignment)
     db.commit()
 
@@ -524,6 +608,7 @@ def _resolve_deduplicated_student_items(
         entry = grouped.get(resource.id)
         source = AssignmentSource(
             assignment_id=assignment.id,
+            booking_ids=assignment.booking_ids,
             target_type=AssignmentTargetType(assignment.target_type),
             course_id=assignment.course_id,
             due_at=assignment.due_at,
@@ -585,7 +670,7 @@ def _resolve_deduplicated_student_items(
             )
         )
 
-    items.sort(key=lambda pair: (pair[1].due_at is None, pair[1].due_at or datetime.max.replace(tzinfo=UTC), -pair[0].timestamp()))
+    items.sort(key=lambda pair: (pair[1].completion.status == CompletionStatus.COMPLETED, pair[1].due_at is None, pair[1].due_at or datetime.max.replace(tzinfo=UTC), -pair[0].timestamp()))
     return [item for _, item in items]
 
 
@@ -678,6 +763,7 @@ def upsert_completion(
     resource_id: str,
     payload: CompletionUpdate,
     actor: AuthenticatedUser,
+    graded: bool = False,
 ) -> CompletionRead:
     resource = get_resource_or_404(db, resource_id)
     if resource.is_archived:
@@ -692,6 +778,8 @@ def upsert_completion(
             detail="This resource is not assigned to you.",
         )
 
+    if resource.exam_id and not graded:
+        raise HTTPException(409, "Quiz progress is recorded automatically after grading.")
     status_value = payload.status
     progress = payload.progress_percent
     if status_value == CompletionStatus.COMPLETED:
@@ -737,6 +825,7 @@ def upsert_completion(
             record.completed_at = None
         record.updated_at = now
 
-    db.commit()
-    db.refresh(record)
+    if not graded:
+        db.commit()
+        db.refresh(record)
     return CompletionRead.model_validate(record)

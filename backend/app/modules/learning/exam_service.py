@@ -3,20 +3,26 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from random import SystemRandom
 
 from fastapi import HTTPException, status
 from sqlalchemy import and_, func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, defer, selectinload
 
 from app.api.contracts import Page
+from app.api.learning import (
+    STAFF_ROLES,
+    AuthenticatedUser,
+    assert_student_self_or_staff,
+)
 from app.core.pagination import Pagination
-from app.api.learning import AuthenticatedUser, STAFF_ROLES
 from app.modules.learning.models import (
     LearningExam,
     LearningExamAnswer,
     LearningExamAttempt,
     LearningExamQuestion,
     LearningQuestion,
+    LearningResource,
 )
 from app.modules.learning.schemas import (
     AttemptResultRead,
@@ -24,6 +30,7 @@ from app.modules.learning.schemas import (
     AttemptStatus,
     AttemptSubmitRequest,
     AttemptSummaryRead,
+    CompletionUpdate,
     ExamCreate,
     ExamQuestionPrompt,
     ExamRead,
@@ -120,6 +127,9 @@ def update_question(db: Session, question_id: str, payload: QuestionUpdate) -> Q
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found.")
 
     updates = payload.model_dump(exclude_unset=True)
+    if any(value is None and key not in {"road_sign_code", "road_sign_image_url"}
+           for key, value in updates.items()):
+        raise HTTPException(422, "Required fields cannot be cleared.")
     new_options = updates.get("options", question.options)
     if "options" in updates and updates["options"] is not None:
         cleaned = [opt.strip() for opt in updates["options"] if opt and opt.strip()]
@@ -157,7 +167,8 @@ def update_question(db: Session, question_id: str, payload: QuestionUpdate) -> Q
 
 
 def _to_exam_read(exam: LearningExam) -> ExamRead:
-    topics = sorted({eq.question.topic for eq in exam.exam_questions if eq.question is not None})
+    active = [eq.question for eq in exam.exam_questions if eq.question and eq.question.is_active]
+    topics = sorted({q.topic for q in active})
     return ExamRead(
         id=exam.id,
         title=exam.title,
@@ -166,7 +177,7 @@ def _to_exam_read(exam: LearningExam) -> ExamRead:
         vehicle_category=VehicleCategory(exam.vehicle_category),
         time_limit_minutes=exam.time_limit_minutes,
         pass_score_pct=exam.pass_score_pct,
-        question_count=len(exam.exam_questions),
+        question_count=len(active),
         topics=topics,
         is_published=exam.is_published,
         is_archived=exam.is_archived,
@@ -277,19 +288,38 @@ def get_exam(db: Session, exam_id: str, actor: AuthenticatedUser) -> ExamRead:
     return _to_exam_read(exam)
 
 
+def _snapshot(exam: LearningExam, *, shuffle: bool = False, topic: str | None = None,
+              legacy: bool = False) -> list[dict]:
+    rng = SystemRandom()
+    questions = []
+    for link in sorted(exam.exam_questions, key=lambda item: item.position):
+        q = link.question
+        if not legacy and not q.is_active:
+            continue
+        if topic and q.topic != topic.strip().lower():
+            continue
+        order = list(range(len(q.options)))
+        if shuffle:
+            rng.shuffle(order)
+        questions.append(dict(
+            question_id=q.id, question_type=q.question_type, prompt=q.prompt,
+            options=[q.options[i] for i in order], correct_option_index=order.index(q.correct_option_index),
+            topic=q.topic, road_sign_code=q.road_sign_code, road_sign_image_url=q.road_sign_image_url,
+            explanation=q.explanation,
+        ))
+    if shuffle:
+        rng.shuffle(questions)
+    return questions
+
+
+def _questions(attempt: LearningExamAttempt, exam: LearningExam) -> list[dict]:
+    return attempt.question_snapshot or _snapshot(exam, legacy=True)
+
+
 def _build_attempt_start(attempt: LearningExamAttempt, exam: LearningExam) -> AttemptStartRead:
     prompts = [
-        ExamQuestionPrompt(
-            question_id=eq.question.id,
-            position=eq.position,
-            question_type=QuestionType(eq.question.question_type),
-            prompt=eq.question.prompt,
-            options=list(eq.question.options),
-            topic=eq.question.topic,
-            road_sign_code=eq.question.road_sign_code,
-            road_sign_image_url=eq.question.road_sign_image_url,
-        )
-        for eq in sorted(exam.exam_questions, key=lambda item: item.position)
+        ExamQuestionPrompt(position=i, **{k: v for k, v in q.items() if k in ExamQuestionPrompt.model_fields})
+        for i, q in enumerate(_questions(attempt, exam), 1)
     ]
     return AttemptStartRead(
         attempt_id=attempt.id,
@@ -308,12 +338,18 @@ def _build_attempt_start(attempt: LearningExamAttempt, exam: LearningExam) -> At
 
 
 def start_exam_attempt(
-    db: Session, exam_id: str, student_id: str, actor: AuthenticatedUser
+    db: Session, exam_id: str, student_id: str, actor: AuthenticatedUser, *,
+    shuffle: bool = False, topic: str | None = None,
 ) -> AttemptStartRead:
     exam = _get_exam_with_questions_or_404(db, exam_id)
     if exam.is_archived or (actor.role not in STAFF_ROLES and not exam.is_published):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam is not available.")
-    if not exam.exam_questions:
+    if topic and exam.exam_type == ExamType.LL_MOCK_TEST:
+        raise HTTPException(422, "Mock tests require the full paper. Select a practice exam for topic study.")
+    questions = _snapshot(exam, shuffle=shuffle, topic=topic)
+    if questions:
+        questions[0]["full_paper"] = not topic
+    if not questions:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Exam has no questions configured.",
@@ -326,7 +362,8 @@ def start_exam_attempt(
         status=AttemptStatus.IN_PROGRESS.value,
         started_at=now,
         expires_at=now + timedelta(minutes=exam.time_limit_minutes),
-        total_questions=len(exam.exam_questions),
+        question_snapshot=questions,
+        total_questions=len(questions),
     )
     db.add(attempt)
     db.commit()
@@ -362,24 +399,13 @@ def _compute_topic_performance(answers: list[LearningExamAnswer]) -> list[TopicP
 def _build_attempt_result(attempt: LearningExamAttempt, exam: LearningExam) -> AttemptResultRead:
     answers_by_q = {ans.question_id: ans for ans in attempt.answers}
     review = []
-    for eq in sorted(exam.exam_questions, key=lambda item: item.position):
-        q = eq.question
-        ans = answers_by_q.get(q.id)
-        review.append(
-            GradedQuestionReview(
-                question_id=q.id,
-                position=eq.position,
-                question_type=QuestionType(q.question_type),
-                prompt=q.prompt,
-                options=list(q.options),
-                topic=q.topic,
-                road_sign_code=q.road_sign_code,
-                selected_option_index=ans.selected_option_index if ans else None,
-                correct_option_index=q.correct_option_index,
-                is_correct=ans.is_correct if ans else False,
-                explanation=q.explanation,
-            )
-        )
+    for i, q in enumerate(_questions(attempt, exam), 1):
+        ans = answers_by_q.get(q["question_id"])
+        review.append(GradedQuestionReview(
+            position=i, selected_option_index=ans.selected_option_index if ans else None,
+            is_correct=ans.is_correct if ans else False,
+            **{k: v for k, v in q.items() if k in GradedQuestionReview.model_fields},
+        ))
 
     return AttemptResultRead(
         attempt_id=attempt.id,
@@ -410,17 +436,12 @@ def submit_exam_attempt(
     attempt = db.scalar(
         select(LearningExamAttempt)
         .options(selectinload(LearningExamAttempt.answers))
-        .where(LearningExamAttempt.id == attempt_id)
+        .where(LearningExamAttempt.id == attempt_id).with_for_update()
     )
     if attempt is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam attempt not found.")
 
-    if actor.role not in STAFF_ROLES and actor.effective_student_id != attempt.student_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Students may only submit their own attempts.",
-        )
-
+    assert_student_self_or_staff(actor, attempt.student_id)
     if attempt.status != AttemptStatus.IN_PROGRESS.value:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -430,10 +451,12 @@ def submit_exam_attempt(
     exam = _get_exam_with_questions_or_404(db, attempt.exam_id)
     submitted_map: dict[str, int | None] = {}
     for ans_in in payload.answers:
+        if ans_in.question_id in submitted_map:
+            raise HTTPException(422, "Submit only one answer per question.")
         submitted_map[ans_in.question_id] = ans_in.selected_option_index
 
-    exam_questions = sorted(exam.exam_questions, key=lambda item: item.position)
-    valid_q_ids = {eq.question_id for eq in exam_questions}
+    exam_questions = _questions(attempt, exam)
+    valid_q_ids = {q["question_id"] for q in exam_questions}
     for qid in submitted_map:
         if qid not in valid_q_ids:
             raise HTTPException(
@@ -446,24 +469,23 @@ def submit_exam_attempt(
 
     correct_count = 0
     graded_answers: list[LearningExamAnswer] = []
-    for eq in exam_questions:
-        q = eq.question
-        selected = submitted_map.get(q.id)
-        if selected is not None and selected >= len(q.options):
+    for q in exam_questions:
+        selected = submitted_map.get(q["question_id"])
+        if selected is not None and selected >= len(q["options"]):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"Selected option index out of range for question {q.id}.",
+                detail=f"Selected option index out of range for question {q['question_id']}.",
             )
-        is_correct = selected is not None and selected == q.correct_option_index
+        is_correct = selected is not None and selected == q["correct_option_index"]
         if is_correct:
             correct_count += 1
         graded_answers.append(
             LearningExamAnswer(
                 attempt_id=attempt.id,
-                question_id=q.id,
+                question_id=q["question_id"],
                 selected_option_index=selected,
                 is_correct=is_correct,
-                topic=q.topic,
+                topic=q["topic"],
             )
         )
 
@@ -474,9 +496,19 @@ def submit_exam_attempt(
     attempt.total_questions = total_q
     attempt.correct_count = correct_count
     attempt.score_pct = score_pct
-    attempt.passed = score_pct >= exam.pass_score_pct
+    attempt.passed = not is_timed_out and score_pct >= exam.pass_score_pct
 
     db.add_all(graded_answers)
+    if attempt.passed and exam_questions and exam_questions[0].get("full_paper", True):
+        from app.modules.learning.service import (
+            _is_resource_assigned_to_student,
+            upsert_completion,
+        )
+
+        resource = db.scalar(select(LearningResource).filter_by(exam_id=exam.id).with_for_update())
+        if resource and _is_resource_assigned_to_student(db, attempt.student_id, resource.id):
+            upsert_completion(db, student_id=attempt.student_id, resource_id=resource.id,
+                              payload=CompletionUpdate(status="completed"), actor=actor, graded=True)
     db.commit()
 
     refreshed = db.scalar(
@@ -498,11 +530,7 @@ def get_attempt_detail(
     )
     if attempt is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam attempt not found.")
-    if actor.role not in STAFF_ROLES and actor.effective_student_id != attempt.student_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Students may only access their own attempts.",
-        )
+    assert_student_self_or_staff(actor, attempt.student_id)
     exam = _get_exam_with_questions_or_404(db, attempt.exam_id)
     if attempt.status == AttemptStatus.IN_PROGRESS.value:
         return _build_attempt_start(attempt, exam)
@@ -538,7 +566,7 @@ def list_student_attempts(
     stmt = (
         select(LearningExamAttempt)
         .join(LearningExam, LearningExamAttempt.exam_id == LearningExam.id)
-        .options(selectinload(LearningExamAttempt.exam))
+        .options(selectinload(LearningExamAttempt.exam), defer(LearningExamAttempt.question_snapshot))
         .where(LearningExamAttempt.student_id == student_id)
     )
     count_stmt = (
@@ -567,50 +595,55 @@ def list_student_attempts(
 
 def get_student_theory_progress(db: Session, student_id: str) -> TheoryProgressRead:
     """Compute weak topics, attempt trends and LL theory readiness for students, licensing and staff."""
-    attempts = db.scalars(
-        select(LearningExamAttempt)
-        .options(
-            selectinload(LearningExamAttempt.exam),
-            selectinload(LearningExamAttempt.answers),
-        )
-        .where(LearningExamAttempt.student_id == student_id)
-        .order_by(LearningExamAttempt.started_at.desc(), LearningExamAttempt.id.asc())
-    ).all()
-
-    graded = [a for a in attempts if a.status != AttemptStatus.IN_PROGRESS.value]
-    passed = [a for a in graded if a.passed]
-
-    quizzes = sum(1 for a in graded if a.exam.exam_type == ExamType.ROAD_SIGN_QUIZ.value)
-    practice = sum(1 for a in graded if a.exam.exam_type == ExamType.PRACTICE_EXAM.value)
-    mocks = [a for a in graded if a.exam.exam_type == ExamType.LL_MOCK_TEST.value]
-
-    avg_score = round(sum(a.score_pct for a in graded) / len(graded), 1) if graded else 0.0
-    best_score = max((a.score_pct for a in graded), default=0.0)
-    latest_score = graded[0].score_pct if graded else None
-    best_mock = max((a.score_pct for a in mocks), default=None)
-    mock_passed = any(a.passed for a in mocks)
-
-    all_answers = [ans for attempt in graded for ans in attempt.answers]
-    topic_perf = _compute_topic_performance(all_answers)
+    attempt, answer = LearningExamAttempt, LearningExamAnswer
+    graded = attempt.status != AttemptStatus.IN_PROGRESS.value
+    mock = LearningExam.exam_type == ExamType.LL_MOCK_TEST.value
+    scope = attempt.student_id == student_id
+    stats = db.execute(select(
+        func.count().label("total"),
+        func.count().filter(graded).label("graded"),
+        func.count().filter(graded, attempt.passed).label("passed"),
+        func.count().filter(graded, LearningExam.exam_type == ExamType.ROAD_SIGN_QUIZ).label("quizzes"),
+        func.count().filter(graded, LearningExam.exam_type == ExamType.PRACTICE_EXAM).label("practice"),
+        func.count().filter(graded, mock).label("mocks"),
+        func.avg(attempt.score_pct).filter(graded).label("avg_score"),
+        func.max(attempt.score_pct).filter(graded).label("best_score"),
+        func.max(attempt.score_pct).filter(graded, mock).label("best_mock"),
+        func.count().filter(graded, mock, attempt.passed).label("passed_mocks"),
+    ).select_from(attempt).join(LearningExam).where(scope)).one()
+    recent = db.scalars(select(attempt)
+                        .options(defer(attempt.question_snapshot), selectinload(attempt.exam))
+                        .where(scope, graded)
+                        .order_by(attempt.started_at.desc(), attempt.id.asc()).limit(5)).all()
+    topics = db.execute(select(answer.topic, func.count(), func.count().filter(answer.is_correct))
+                        .select_from(answer).join(attempt).where(scope, graded).group_by(answer.topic))
+    topic_perf = []
+    for topic, total, correct in topics:
+        accuracy = round(correct / total * 100, 1)
+        topic_perf.append(TopicPerformance(topic=topic, total_answered=total, correct_count=correct,
+                                           accuracy_pct=accuracy, is_weak=accuracy < WEAK_TOPIC_THRESHOLD_PCT))
+    topic_perf.sort(key=lambda item: (item.accuracy_pct, item.topic))
+    avg_score = round(stats.avg_score or 0.0, 1)
+    mock_passed = bool(stats.passed_mocks)
     weak_topics = [tp for tp in topic_perf if tp.is_weak]
 
     ll_theory_ready = bool(mock_passed and avg_score >= 60.0)
 
     return TheoryProgressRead(
         student_id=student_id,
-        total_attempts=len(attempts),
-        graded_attempts=len(graded),
-        passed_attempts=len(passed),
-        quizzes_completed=quizzes,
-        practice_exams_completed=practice,
-        mock_tests_completed=len(mocks),
+        total_attempts=stats.total,
+        graded_attempts=stats.graded,
+        passed_attempts=stats.passed,
+        quizzes_completed=stats.quizzes,
+        practice_exams_completed=stats.practice,
+        mock_tests_completed=stats.mocks,
         average_score_pct=avg_score,
-        best_score_pct=best_score,
-        latest_score_pct=latest_score,
-        best_mock_test_score_pct=best_mock,
+        best_score_pct=stats.best_score or 0.0,
+        latest_score_pct=recent[0].score_pct if recent else None,
+        best_mock_test_score_pct=stats.best_mock,
         mock_test_passed=mock_passed,
         ll_theory_ready=ll_theory_ready,
         weak_topics=weak_topics,
         topic_performance=topic_perf,
-        recent_attempts=[_to_attempt_summary(a) for a in graded[:5]],
+        recent_attempts=[_to_attempt_summary(a) for a in recent],
     )

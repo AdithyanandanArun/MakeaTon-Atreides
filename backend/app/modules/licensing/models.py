@@ -4,7 +4,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -17,7 +17,12 @@ class LicenceKind(StrEnum):
 
 class Application(Base):
     __tablename__ = "licence_applications"
-    __table_args__ = (UniqueConstraint("student_id", "category", "kind"),)
+    __table_args__ = (Index(
+        "uq_current_application", "student_id", "category", "kind", unique=True,
+        postgresql_where=text("status <> 'expired'"), sqlite_where=text("status <> 'expired'"),
+    ),)
+
+    responsible_id: Mapped[UUID | None] = mapped_column(ForeignKey("accounts.id"))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
@@ -42,7 +47,7 @@ class TestAttempt(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     application_id: Mapped[int] = mapped_column(ForeignKey("licence_applications.id"), index=True)
     number: Mapped[int]
-    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     location: Mapped[str] = mapped_column(String(180))
     booking_id: Mapped[int | None] = mapped_column(unique=True)
     vehicle_id: Mapped[int | None]
@@ -59,4 +64,4 @@ class IssuedLicence(Base):
     verified_by: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
     number: Mapped[str] = mapped_column(String(100))
     valid_from: Mapped[date]
-    valid_until: Mapped[date]
+    valid_until: Mapped[date] = mapped_column(index=True)
