@@ -13,6 +13,17 @@ const definitions = {
     additional: "Add-on package",
     active: "Active",
   },
+  routes: {
+    name: "Route name",
+    categories: "Vehicle types",
+    pickups: "Pickup points",
+    dropoffs: "Drop-off points",
+    checkpoints: "Checkpoints",
+    distance_km: "Distance (km)",
+    duration_minutes: "Minutes",
+    difficulty: ["beginner", "intermediate", "advanced"],
+    active: "Active",
+  },
 };
 const multi = ["leave", "checkpoints", "pickups", "dropoffs"];
 const numbers = [
