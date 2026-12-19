@@ -16,12 +16,12 @@ const office = [
   "rto",
   "students",
   ...ops(
-    "dashboard scheduling enquiries courses instructors routes fleet billing reports",
+    "dashboard today recovery scheduling matching automation enquiries courses instructors routes fleet billing reports",
   ),
 ];
 const pages = {
-  admin: [...office, "accounts", "audit", "finance", ...ops("technical_staff")],
-  manager: [...office, "audit", "finance"],
+  admin: [...office, "accounts", "audit", "finance", ...ops("school_policy"), ...ops("technical_staff")],
+  manager: [...office, "audit", "finance", ...ops("school_policy")],
   staff: office,
   student: [
     ...learning,
@@ -32,7 +32,7 @@ const pages = {
     "documents",
     "licensing",
     "settings/booking-setup",
-    ...ops("scheduling courses routes instructors billing"),
+    ...ops("checkout scheduling matching automation courses routes instructors billing"),
   ],
   coach: [
     ...learning,
