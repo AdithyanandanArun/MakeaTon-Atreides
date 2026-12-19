@@ -174,6 +174,14 @@ def test_manage_all_resource_types_and_pdf_upload(client: TestClient):
     dl = client.get(f"/api/v1/learning/resources/{pdf_id}/pdf", headers=student_headers)
     assert dl.status_code == 200
     assert dl.content == fake_pdf
+    assert "no-store" in dl.headers["cache-control"]
+    assert not list(get_settings().upload_dir.rglob("*.pdf"))
+    replacement = fake_pdf + b"\n% second edition"
+    assert client.post(
+        f"/api/v1/learning/resources/{pdf_id}/pdf", headers=instructor_headers,
+        files={"file": ("new.pdf", replacement, "application/pdf")},
+    ).status_code == 200
+    assert client.get(f"/api/v1/learning/resources/{pdf_id}/pdf", headers=student_headers).content == replacement
 
     # Archive hides resource from students
     arch = client.delete(f"/api/v1/learning/resources/{pdf_id}", headers=instructor_headers)

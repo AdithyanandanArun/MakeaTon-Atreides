@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -46,6 +47,7 @@ class LearningResource(Base):
     youtube_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     youtube_video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
+    pdf_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     pdf_storage_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
     pdf_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     pdf_content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)

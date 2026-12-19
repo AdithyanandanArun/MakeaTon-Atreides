@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
-from fastapi.responses import FileResponse
 
 from app.api.contracts import Page
 from app.api.dependencies import DatabaseSession
@@ -151,11 +151,14 @@ def download_learning_resource_pdf(
     resource_id: str,
     db: DatabaseSession,
     actor: CurrentUser,
-) -> FileResponse:
-    """Stream the private PDF attached to a learning resource."""
-    path, filename, content_type = service.get_resource_pdf_file(db, resource_id, actor)
-    return FileResponse(path=path, media_type=content_type, filename=filename,
-                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+) -> Response:
+    """Download the private PDF attached to a learning resource."""
+    data, filename, content_type = service.get_resource_pdf_file(db, resource_id, actor)
+    return Response(data, media_type=content_type, headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe=""),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/enrolments", response_model=EnrolmentRead, status_code=status.HTTP_201_CREATED)

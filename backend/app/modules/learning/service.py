@@ -303,13 +303,8 @@ def attach_resource_pdf(
             detail="Only valid PDF documents are accepted.",
         )
 
-    storage_dir = _pdf_storage_dir()
-    old_key = resource.pdf_storage_key
-    new_key = f"{resource.id}_{uuid4().hex}.pdf"
-    target_path = storage_dir / new_key
-    target_path.write_bytes(file_bytes)
-
-    resource.pdf_storage_key = new_key
+    resource.pdf_data = file_bytes
+    resource.pdf_storage_key = f"db:{uuid4().hex}"
     resource.pdf_filename = safe_name[:255]
     resource.pdf_content_type = "application/pdf"
     resource.pdf_size_bytes = len(file_bytes)
@@ -317,27 +312,26 @@ def attach_resource_pdf(
     db.commit()
     db.refresh(resource)
 
-    if old_key and old_key != new_key:
-        old_path = storage_dir / Path(old_key).name
-        if old_path.exists():
-            old_path.unlink(missing_ok=True)
-
     return to_resource_read(resource)
 
 
 def get_resource_pdf_file(
     db: Session, resource_id: str, actor: AuthenticatedUser
-) -> tuple[Path, str, str]:
+) -> tuple[bytes, str, str]:
     resource = get_resource_or_404(db, resource_id)
     if actor.role not in STAFF_ROLES and (resource.is_archived or not resource.is_published):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Learning resource not found.")
     if not resource.pdf_storage_key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No PDF attached to this resource.")
 
-    path = _pdf_storage_dir() / Path(resource.pdf_storage_key).name
-    if not path.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored PDF file is missing.")
-    return path, resource.pdf_filename or "resource.pdf", resource.pdf_content_type or "application/pdf"
+    data = resource.pdf_data
+    if data is None:
+        # Preserve access to pre-migration files on persistent Docker volumes.
+        path = _pdf_storage_dir() / Path(resource.pdf_storage_key).name
+        if not path.is_file():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored PDF file is missing.")
+        data = path.read_bytes()
+    return data, resource.pdf_filename or "resource.pdf", resource.pdf_content_type or "application/pdf"
 
 
 def sync_enrolment(db: Session, payload: EnrolmentSyncRequest) -> EnrolmentRead:
