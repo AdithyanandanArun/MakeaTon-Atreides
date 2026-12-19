@@ -1,6 +1,7 @@
 import {Capacity,Special} from '../../app/Training';
 import { Link } from 'react-router-dom';
 import LessonRecord from '../../app/LessonRecord'
+import OpenLessons from './OpenLessons.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './SchedulingPage.css';
 
@@ -105,7 +106,7 @@ export default function SchedulingPage({ user, request }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [bookingForm, setBookingForm] = useState({
     category: 'two_wheeler', kind: 'trial', date: dateInputValue(new Date()),
-    from: '06:00', to: '20:00', preferredInstructor: '', route: '', pickup: '', dropoff: '', student: '',
+    from: '06:00', to: '20:00', refresher: false, preferredInstructor: '', route: '', pickup: '', dropoff: '', student: '',
   });
   const [waitlistForm, setWaitlistForm] = useState({
     category: 'two_wheeler', kind: 'trial', date_from: dateInputValue(new Date()),
@@ -212,6 +213,7 @@ export default function SchedulingPage({ user, request }) {
       end_at: zonedIso(bookingForm.date, bookingForm.to, timeZone),
     });
 
+    if (bookingForm.refresher && bookingForm.category === 'four_wheeler') query.set('refresher', 'true');
     if (bookingForm.preferredInstructor) query.set('preferred_instructor_id', bookingForm.preferredInstructor);
     if (isStaff && bookingForm.student) query.set('student_id', bookingForm.student);
     if (bookingForm.route) query.set('route_id', bookingForm.route);
@@ -241,6 +243,7 @@ export default function SchedulingPage({ user, request }) {
     const body = {
       category: bookingForm.category,
       kind: bookingForm.kind,
+      refresher: bookingForm.refresher && bookingForm.category === 'four_wheeler',
       start_at: selectedSlot.start_at,
       end_at: selectedSlot.end_at,
       instructor_id: selectedSlot.instructor_id,
@@ -279,7 +282,7 @@ export default function SchedulingPage({ user, request }) {
 
   async function bookingAction(booking, action, body) {
     if(action==='cancel' && !confirm(isStudent && booking.kind==='practical' ?
-      'Cancelling less than '+(settings?.late_cancellation_minutes ?? 180)+' minutes before the lesson consumes one credit. Cancel booking?' : 'Cancel this booking?')) return;
+      'Cancelling less than 3 hours before the lesson consumes one credit. Cancel booking?' : 'Cancel this booking?')) return;
     setProblem('');
     setMessage('');
     try {
@@ -439,6 +442,7 @@ export default function SchedulingPage({ user, request }) {
     <nav className="schedule-tabs" aria-label="Scheduling sections">
       <button type="button" className={tab === 'calendar' ? 'is-active' : ''} onClick={() => setTab('calendar')}>Calendar</button>
       {!isInstructor && <button type="button" className={tab === 'book' ? 'is-active' : ''} onClick={() => { clearSlots(); setEditingBooking(null); setTab('book'); }}>Book a lesson</button>}
+      {!isInstructor && <button type="button" className={tab === 'open' ? 'is-active' : ''} onClick={() => setTab('open')}>Shared lessons</button>}
       <button type="button" className={tab === 'waitlist' ? 'is-active' : ''} onClick={() => setTab('waitlist')}>Waitlist</button>
       {isManager && <button type="button" className={tab === 'settings' ? 'is-active' : ''} onClick={() => setTab('settings')}>Settings</button>}
     </nav>
@@ -527,6 +531,7 @@ export default function SchedulingPage({ user, request }) {
             {categories.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select>
         </label>
+        {bookingForm.category === 'four_wheeler' && bookingForm.kind !== 'test' && <label><input type="checkbox" disabled={Boolean(editingBooking)} checked={bookingForm.refresher} onChange={event => { clearSlots(); patchBookingForm('refresher', event.target.checked); }} /> Refresher lesson (60 minutes, not shared)</label>}
         <label>Lesson date<input type="date" required value={bookingForm.date} onChange={event => patchBookingForm('date', event.target.value)} /></label>
         <label>Search from<input type="time" required value={bookingForm.from} onChange={event => patchBookingForm('from', event.target.value)} /></label>
         <label>Search until<input type="time" required value={bookingForm.to} onChange={event => patchBookingForm('to', event.target.value)} /></label>
@@ -574,6 +579,7 @@ export default function SchedulingPage({ user, request }) {
               <span>{vehicleLabel(slot.vehicle_id)}</span>
               {slot.preferred_instructor && <em>Preferred instructor</em>}
               {slot.preferred_time && <em>Preferred time</em>}
+              {!!slot.preference_mismatches?.length && <em>Alternative · check {slot.preference_mismatches.join(", ")} before selecting</em>}
             </button>;
           })}
         </div>
@@ -587,6 +593,7 @@ export default function SchedulingPage({ user, request }) {
       {slots.length === 0 && message && <p className="schedule-inline-note">{message}</p>}
     </section>}
 
+    {tab === 'open' && !isInstructor && <OpenLessons request={request} routes={routes} timeZone={timeZone} isStaff={isStaff} onJoined={() => setRefreshKey(key => key + 1)} />}
     {tab === 'waitlist' && <section className="schedule-panel" aria-labelledby="waitlist-heading">
       <SectionHeading eyebrow="FILL CANCELLATIONS" title="Waitlist" detail="Join a date range and get a first offer when a matching slot opens." />
       {isStudent && <form className="schedule-form schedule-waitlist-form" onSubmit={joinWaitlist}>

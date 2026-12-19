@@ -16,7 +16,19 @@ try {
   await page.goto("/operations?page=scheduling");
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("Day").click();
-  await button("Next day").click();
+  // The demo may have crossed midnight since seeding.
+  for (let day = 0; day < 7; day++) {
+    if (await button("Reschedule").first().isVisible({ timeout: 500 })) break;
+    const loaded = page.waitForResponse(r => r.url().includes("/scheduling/") && r.ok());
+    await button("Next day").click();
+    await loaded;
+    try {
+      await button("Reschedule").first().waitFor({timeout: 1000});
+      break;
+    } catch (error) {
+      if (error.name !== "TimeoutError") throw error;
+    }
+  }
   await button("Reschedule").first().click();
   const form = page
     .locator("form.schedule-form")
