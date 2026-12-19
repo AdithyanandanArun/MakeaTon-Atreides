@@ -51,6 +51,7 @@ export function AccountPage() {
       {account.role === 'administrator' && <Link className="my-4 block underline" to="/accounts">Manage accounts</Link>}
       {account.role === 'student' && <Link className="my-4 block underline" to="/enrolment">Training registration</Link>}
       {account.role === 'student' && <Link className="my-4 block underline" to="/documents">Your documents</Link>}
+      {account.role === 'student' && <Link className="my-4 block underline" to="/licensing">Licence applications</Link>}
       {['administrator', 'manager', 'technical_staff'].includes(account.role) &&
         <Link className="my-4 block underline" to="/students">Student records</Link>}
       <button className="my-4 underline" onClick={() => endSession('POST', '/api/v1/auth/logout')} disabled={pending}>Sign out</button>

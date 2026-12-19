@@ -1,2 +1,99 @@
-/* Let authorized staff prepare learner’s licence and driving test applications and record submissions, appointments, assigned vehicles, outcomes and rebookings. */
-export {};
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+
+import { apiRequest } from '../../api/client.js';
+import { ApplicationSummary } from './LicenceApplicationsPage.jsx';
+
+export function RtoApplicationsPage() {
+  const { studentId } = useParams();
+  const path = `/api/v1/students/${studentId}/licensing`;
+  const [applications, setApplications] = useState([]);
+  const [documents, setDocuments] = useState(null);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    Promise.all([apiRequest(path, options), apiRequest(`/api/v1/students/${studentId}/documents`, options)])
+      .then(([records, checklist]) => { setApplications(records); setDocuments(checklist); })
+      .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, [path, studentId]);
+
+  async function submit(event, endpoint, method, payload) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setError('');
+    setPending(true);
+    try {
+      const record = await apiRequest(endpoint, { method, body: payload(new FormData(form)) });
+      setApplications(current => current.some(item => item.id === record.id)
+        ? current.map(item => item.id === record.id ? record : item) : [...current, record]);
+      form.reset();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <section className="max-w-2xl">
+    <h1 className="mb-6 text-3xl font-bold">Licence applications for student #{studentId}</h1>
+    <Link className="underline" to={`/students/${studentId}/documents`}>Review supporting documents</Link>
+    {documents?.missing.length > 0 && <p className="my-3">Pending verification · {documents.missing.join(', ')}</p>}
+    {error && <p className="my-3" role="alert">{error}</p>}
+    <form className="auth-form my-6 max-w-md" onSubmit={event => submit(
+      event, path, 'POST', values => ({ category: values.get('category'), kind: 'learner' }),
+    )}>
+      <label>Category<select name="category"><option value="two_wheeler">Two-wheeler</option><option value="four_wheeler">Four-wheeler</option></select></label>
+      <button disabled={pending}>Prepare learner application</button>
+    </form>
+    <div className="grid gap-4">
+      {applications.map(application => <article key={application.id} className="rounded border border-slate-200 bg-white p-4">
+        <ApplicationSummary application={application} />
+        <ApplicationAction application={application} path={`${path}/${application.id}`} documents={documents}
+          pending={pending} submit={submit} />
+      </article>)}
+    </div>
+  </section>;
+}
+
+function ApplicationAction({ application, path, documents, pending, submit }) {
+  const { status } = application;
+  if (status === 'prepared') {
+    return <form className="auth-form mt-4" onSubmit={event => submit(event, `${path}/submission`, 'PUT',
+      values => ({ external_reference: values.get('reference') }))}>
+      <label>External application reference<input name="reference" maxLength={100} required /></label>
+      <button disabled={pending}>Record submission</button>
+    </form>;
+  }
+  if (['submitted', 'failed'].includes(status)) {
+    return <form className="auth-form mt-4" onSubmit={event => submit(event, `${path}/appointments`, 'POST',
+      values => ({ starts_at: new Date(values.get('starts_at')).toISOString(), location: values.get('location') }))}>
+      <label>Appointment date and time<input type="datetime-local" name="starts_at" required /></label>
+      <label>Test location<input name="location" maxLength={180} required /></label>
+      <button disabled={pending}>Record appointment</button>
+    </form>;
+  }
+  if (status === 'scheduled') {
+    return <form className="auth-form mt-4" onSubmit={event => submit(event, `${path}/result`, 'PUT',
+      values => ({ outcome: values.get('outcome'), failure_reason: values.get('reason').trim() || null }))}>
+      <label>Outcome<select name="outcome"><option value="passed">Passed</option><option value="failed">Failed</option></select></label>
+      <label>Failure reason<input name="reason" maxLength={500} /></label>
+      <button disabled={pending}>Record result</button>
+    </form>;
+  }
+  if (status === 'passed') {
+    const licence = documents?.documents.find(doc => doc.kind === `${application.kind}_licence` && doc.status === 'verified');
+    return <form className="auth-form mt-4" onSubmit={event => submit(event, `${path}/licence`, 'PUT',
+      values => ({ ...Object.fromEntries(values), document_id: licence.id }))}>
+      {licence ? <p>Verified copy · {licence.filename}</p> : <p>Upload and verify the licence copy first.</p>}
+      <label>Licence number<input name="number" maxLength={100} required /></label>
+      <label>Valid from<input type="date" name="valid_from" required /></label>
+      <label>Valid through<input type="date" name="valid_until" required /></label>
+      <button disabled={pending || !licence}>Record issued licence</button>
+    </form>;
+  }
+  return null;
+}

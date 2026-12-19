@@ -11,6 +11,7 @@ from app.db.base import Base
 from app.modules.identity import models as identity_models  # noqa: F401
 
 from app.modules.documents import models as document_models  # noqa: F401
+from app.modules.licensing import models as licence_models  # noqa: F401
 from app.modules.students import models as student_models  # noqa: F401
 
 config = context.config

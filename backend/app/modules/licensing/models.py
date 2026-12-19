@@ -1,1 +1,62 @@
-"""Persist applications by category, status history, requirements, external references, appointments, results and verified licences."""
+"""Persist category-specific applications, evidence, tests and issued licences."""
+
+from datetime import date, datetime
+from enum import StrEnum
+from uuid import UUID
+
+from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+
+
+class LicenceKind(StrEnum):
+    LEARNER = "learner"
+    DRIVING = "driving"
+
+
+class Application(Base):
+    __tablename__ = "licence_applications"
+    __table_args__ = (UniqueConstraint("student_id", "category", "kind"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    category: Mapped[str] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="prepared")
+    external_reference: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ApplicationEvidence(Base):
+    __tablename__ = "licence_application_evidence"
+
+    application_id: Mapped[int] = mapped_column(ForeignKey("licence_applications.id"), primary_key=True)
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("student_documents.id"), primary_key=True)
+
+
+class TestAttempt(Base):
+    __tablename__ = "licence_test_attempts"
+    __table_args__ = (UniqueConstraint("application_id", "number"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("licence_applications.id"), index=True)
+    number: Mapped[int]
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    location: Mapped[str] = mapped_column(String(180))
+    booking_id: Mapped[int | None] = mapped_column(unique=True)
+    vehicle_id: Mapped[int | None]
+    instructor_id: Mapped[int | None]
+    outcome: Mapped[str | None] = mapped_column(String(16))
+    failure_reason: Mapped[str | None] = mapped_column(String(500))
+
+
+class IssuedLicence(Base):
+    __tablename__ = "issued_licences"
+
+    application_id: Mapped[int] = mapped_column(ForeignKey("licence_applications.id"), primary_key=True)
+    document_id: Mapped[UUID] = mapped_column(ForeignKey("student_documents.id"))
+    verified_by: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"))
+    number: Mapped[str] = mapped_column(String(100))
+    valid_from: Mapped[date]
+    valid_until: Mapped[date]
