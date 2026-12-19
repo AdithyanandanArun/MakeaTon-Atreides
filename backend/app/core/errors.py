@@ -31,6 +31,6 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled API failure", exc_info=exc)
-        return JSONResponse(status_code=500, content={"error": {
+        logger.error("Unhandled API failure (%s)", type(exc).__name__)
+        return JSONResponse(status_code=500, headers={"Cache-Control": "private, no-store"}, content={"error": {
             "code": "internal_error", "message": "An unexpected error occurred."}})

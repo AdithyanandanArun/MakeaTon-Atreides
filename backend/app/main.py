@@ -1,22 +1,23 @@
 """Build the framework app, CORS policy and honest infrastructure health checks.
 
-Feature routers remain empty until the three developers agree on contracts.
 Liveness works without PostgreSQL; readiness queries the configured database.
 """
+import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.contracts import ErrorResponse
 from app.api.dependencies import DatabaseSession
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import install_error_handlers
+from app.core.http_policy import RequestPolicy, throttle_auth
 from app.db.session import engine
 
 settings = get_settings()
@@ -25,6 +26,8 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Release database pool resources during orderly process shutdown."""
+    # The default access log prints raw paths, including invitation tokens.
+    logging.getLogger("uvicorn.access").disabled = True
     yield
     engine.dispose()
 
@@ -33,8 +36,9 @@ app = FastAPI(title=settings.app_name, version="0.1.0", debug=settings.debug,
               lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(RequestPolicy, api_prefix=settings.api_prefix)
 install_error_handlers(app)
-app.include_router(api_router, prefix=settings.api_prefix)
+app.include_router(api_router, prefix=settings.api_prefix, dependencies=[Depends(throttle_auth)])
 
 
 @app.get("/health", tags=["system"])

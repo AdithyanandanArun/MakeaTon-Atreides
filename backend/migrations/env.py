@@ -7,6 +7,7 @@ from alembic import context
 from sqlalchemy import create_engine, pool
 
 from app.core.config import get_settings
+from app.core.http_policy import AuthBudget  # noqa: F401
 from app.db.base import Base
 from app.modules.identity import models as identity_models  # noqa: F401
 
@@ -23,6 +24,7 @@ from app.modules.instructors import models as instructors_models  # noqa: F401
 from app.modules.reports import models as reports_models  # noqa: F401
 from app.modules.routes import models as routes_models  # noqa: F401
 from app.modules.scheduling import models as scheduling_models  # noqa: F401
+from app.modules.scheduling import special as scheduling_special_models  # noqa: F401
 from app.modules.assessments import models as assessments_models  # noqa: F401
 from app.modules.dashboard import models as dashboard_models  # noqa: F401
 from app.modules.learning import models as learning_models  # noqa: F401
