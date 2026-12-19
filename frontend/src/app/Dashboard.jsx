@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { plural } from "../utils/format";
 
 const date = (time, options) =>
   new Date(time).toLocaleString("en-IN", {
@@ -44,7 +45,7 @@ export default function Dashboard({ request }) {
             · IST
           </small>
           <h2>
-            {s.trials} trials · {s.tests} tests today
+            {plural(s.trials, "trial")} · {plural(s.tests, "test")} today
           </h2>
           {s.today_revenue != null && (
             <p>{money(s.today_revenue)} collected today</p>

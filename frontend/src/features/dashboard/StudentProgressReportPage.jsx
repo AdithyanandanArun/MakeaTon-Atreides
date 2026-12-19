@@ -126,7 +126,7 @@ export function StudentProgressReportPage() {
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-semibold uppercase text-slate-500">Practical Lessons</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">Practical lessons</p>
               <p className="mt-1 text-2xl font-bold">
                 {report.lesson_counts.completed_lessons} / {report.lesson_counts.required_lessons}
               </p>
@@ -136,7 +136,7 @@ export function StudentProgressReportPage() {
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-semibold uppercase text-slate-500">Practical Mastery</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">Practical mastery</p>
               <p className="mt-1 text-2xl font-bold text-blue-700">
                 {report.readiness.practical_mastery_pct}%
               </p>
@@ -144,7 +144,7 @@ export function StudentProgressReportPage() {
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-semibold uppercase text-slate-500">Theory Readiness</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">Theory readiness</p>
               <p
                 className={`mt-1 text-xl font-bold ${
                   report.readiness.theory_ready ? 'text-emerald-700' : 'text-amber-700'
@@ -158,7 +158,7 @@ export function StudentProgressReportPage() {
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-semibold uppercase text-slate-500">Driving Test Readiness</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">Driving test readiness</p>
               <p
                 className={`mt-1 text-xl font-bold ${
                   report.readiness.recommended_for_driving_test ? 'text-emerald-700' : 'text-slate-700'

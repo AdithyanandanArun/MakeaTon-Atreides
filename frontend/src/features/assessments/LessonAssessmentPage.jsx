@@ -386,7 +386,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
               <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h2 className="text-xl font-semibold">Practical Skill Mastery</h2>
+                    <h2 className="text-xl font-semibold">Practical skill mastery</h2>
                     <p className="text-xs text-slate-500">
                       Calculated strictly from {mastery.assessed_lessons_count} completed lesson assessments
                     </p>
@@ -422,7 +422,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
 
                 {mastery.recurring_weaknesses.length > 0 && (
                   <div className="border-t border-slate-100 pt-3">
-                    <p className="text-xs font-semibold uppercase text-slate-500">Recurring Weaknesses</p>
+                    <p className="text-xs font-semibold uppercase text-slate-500">Recurring weaknesses</p>
                     <div className="mt-2 flex flex-wrap gap-2">
                       {mastery.recurring_weaknesses.map((w) => (
                         <span key={w.weakness} className="rounded bg-amber-50 px-2.5 py-1 text-xs text-amber-900">
@@ -439,7 +439,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
               <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-xl font-semibold">Driving Test Readiness</h2>
+                    <h2 className="text-xl font-semibold">Driving test readiness</h2>
                     <p className="text-xs text-slate-500">
                       Formal approval tracked separately for licensing &amp; operations
                     </p>
@@ -474,16 +474,16 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
 
                 {isAssessor && (
                   <form onSubmit={handleRecordReadiness} className="space-y-3 border-t border-slate-100 pt-4">
-                    <h3 className="text-sm font-semibold text-slate-900">Update Driving Test Readiness</h3>
+                    <h3 className="text-sm font-semibold text-slate-900">Update driving test readiness</h3>
                     <select
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                       value={readinessForm.status}
                       onChange={(e) => setReadinessForm({ ...readinessForm, status: e.target.value })}
                     >
                       <option value="ready_for_test">Ready for Driving Test</option>
-                      <option value="in_review">In Review</option>
+                      <option value="in_review">In review</option>
                       <option value="deferred">Deferred (Needs Additional Practice)</option>
-                      <option value="not_ready">Not Ready</option>
+                      <option value="not_ready">Not ready</option>
                     </select>
                     <textarea
                       required
@@ -507,7 +507,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
 
           {isAssessor && (
             <ReconnectForm owner={user.userId} scope={currentDraftKey && currentDraftKey + vehicleCategory} onSubmit={handleSaveAssessment} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
-              <h2 className="text-xl font-semibold">Record Completed Lesson Assessment</h2><p>{draftError ? "Draft could not be stored in this tab." : "Select a lesson to save a draft in this tab for up to 24 hours. Save offline to send on reconnect."}</p>
+              <h2 className="text-xl font-semibold">Record completed lesson assessment</h2><p>{draftError ? "Draft could not be stored in this tab." : "Select a lesson to save a draft in this tab for up to 24 hours. Save offline to send on reconnect."}</p>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm font-medium text-slate-700">
                   Completed lesson
@@ -528,8 +528,8 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                     value={lessonForm.test_recommendation}
                     onChange={(e) => updateLesson({ ...lessonForm, test_recommendation: e.target.value })}
                   >
-                    <option value="not_ready">Not Ready</option>
-                    <option value="needs_more_practice">Needs More Practice</option>
+                    <option value="not_ready">Not ready</option>
+                    <option value="needs_more_practice">Needs more practice</option>
                     <option value="recommended_for_test">Recommended for Test</option>
                   </select>
                 </label>

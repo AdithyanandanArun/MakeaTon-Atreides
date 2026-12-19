@@ -1,23 +1,35 @@
 /* The school tools share the main navigation, with one link per operations view. */
+.operations > .eyebrow { margin-bottom: 4px; color: var(--accent); }
 .operation-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 22px 0 26px;
-  padding: 6px;
+  gap: 10px 34px;
+  margin: 22px 0 28px;
+  padding: 10px 14px;
   background: white;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: 14px;
   box-shadow: var(--shadow);
 }
+.operation-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.operation-group > span {
+  padding: 2px 10px 0;
+  color: #5b6779;
+  font-size: 10.5px;
+  font-weight: 680;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.operation-group > div { display: flex; flex-wrap: wrap; gap: 2px; }
 .operation-tabs a {
-  padding: 9px 13px;
+  padding: 7px 10px;
   color: var(--muted);
   font-size: 14px;
   font-weight: 550;
   border-radius: 8px;
+  white-space: nowrap;
 }
-.operation-tabs a:hover { background: var(--canvas); }
+.operation-tabs a:hover { background: var(--canvas); color: var(--ink); }
 .operation-tabs a[aria-current] { background: var(--soft); color: var(--color-blue-700); font-weight: 650; }
 .workspace {
   h2 { font-size: 21px; font-weight: 650; margin: 26px 0 12px; }
@@ -53,7 +65,7 @@
 }
 @media (max-width: 720px) {
   .operation-tabs { margin: 16px 0 20px; }
-  .operation-tabs a { padding: 8px 10px; font-size: 13px; }
+  .operation-tabs a { padding: 7px 9px; font-size: 13px; }
   .workspace .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
   .workspace .metrics article { padding: 14px; }
 }

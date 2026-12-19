@@ -120,7 +120,7 @@ export default function Finance() {
         </Action>
       </article>
       {state}
-      {runs?.length === 0 && <p>No pay runs yet.</p>}
+      {runs?.length === 0 && <p className="empty-state">No pay runs yet.</p>}
       {runs?.map((r) => (
         <Panel
           key={r.id}

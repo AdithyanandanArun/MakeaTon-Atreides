@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { Action, Field, Heading, Panel, title, useData, when } from "./Desk";
 import WhatsAppSend from "./WhatsAppSend";
+import PersonPicker, { EnquiryPicker } from "../components/PersonPicker";
 
 function VoiceHelp({ student }) {
   const [message, set] = useState("");
@@ -107,6 +108,8 @@ export default function Calls() {
     student = user.role === "student";
   const [calls, load, status] = useData("/notifications/calls");
   const [prefs, refresh, info] = useData("/notifications/preferences");
+  const [formKey, setFormKey] = useState(0);
+  const office = !student && user.role !== "instructor";
   return (
     <section>
       <Heading label="Callbacks">
@@ -124,26 +127,21 @@ export default function Calls() {
           path="/notifications/calls" unique
           label={student ? "Request callback" : "Schedule call"}
           reset
-          onDone={load}
+          onDone={() => {
+            load();
+            setFormKey((k) => k + 1);
+          }}
           prepare={(v) => (student ? { ...v, purpose: "callback" } : v)}
         >
           {!student && (
             <>
-              <Field
-                name="student_id"
-                type="number"
-                min="1"
-                label="Student ID"
-                optional
-              />
-              {user.role !== "instructor" && (
-                <Field
-                  name="enquiry_id"
-                  type="number"
-                  min="1"
-                  label="Enquiry ID instead"
-                  optional
-                />
+              {office ? (
+                <>
+                  <PersonPicker key={"s" + formKey} name="student_id" label="Learner" optional roles={["student"]} />
+                  <EnquiryPicker key={"e" + formKey} name="enquiry_id" label="Or an enquiry" optional />
+                </>
+              ) : (
+                <Field name="student_id" type="number" min="1" label="Student ID" optional />
               )}
               <Field
                 name="purpose"
@@ -158,7 +156,7 @@ export default function Calls() {
               />
             </>
           )}
-          <Field name="booking_id" type="number" min="1" optional />
+          <Field name="booking_id" type="number" min="1" label="Lesson booking number" optional />
           <Field
             name="scheduled_at"
             label="Preferred time"
@@ -200,7 +198,12 @@ export default function Calls() {
         )}
       </Panel>
       {status}
-      {calls?.length === 0 && <p>No calls scheduled.</p>}
+      {calls?.length === 0 && (
+        <div className="empty-state">
+          <strong>No calls scheduled</strong>
+          <p>{student ? "Request a call above and the office will ring you back." : "Planned callbacks will appear here."}</p>
+        </div>
+      )}
       {calls?.map((c) => (
         <article className="desk-card" key={c.id}>
           <h2>

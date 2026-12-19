@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { getMyInstructorDashboard } from '../dashboard/dashboardApi.js';
+import { lessonTime } from '../../utils/format';
 
 const ALLOWED_ROLES = new Set(['instructor', 'manager', 'admin']);
 
@@ -29,7 +30,7 @@ export function InstructorTimetablePage() {
   if (!isAllowed) {
     return (
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Instructor Timetable</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Instructor timetable</h1>
         <p className="mt-2 text-slate-700">
           Sign in as an instructor, manager, or admin to view scheduled sessions and workflow shortcuts.
         </p>
@@ -67,7 +68,7 @@ export function InstructorTimetablePage() {
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-1">
                   <p className="text-lg font-semibold text-slate-900">
-                    {new Date(slot.scheduled_at).toLocaleString('en-IN', { timeZone: timeZone, timeZoneName: 'short' })} — {slot.student_name || slot.student_id}
+                    {lessonTime(slot.scheduled_at, timeZone)} — {slot.student_name || slot.student_id}
                   </p>
                   <p className="text-sm text-slate-600">
                     Vehicle: <strong>{slot.vehicle_category.replaceAll('_', ' ')}</strong> · Route:{' '}

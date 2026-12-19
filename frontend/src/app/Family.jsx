@@ -435,7 +435,7 @@ function Admissions() {
           </button>
         ))}
         {matches && !matches.learners.length && !matches.enquiries.length && (
-          <p>No matches found.</p>
+          <p className="empty-state">No matches found.</p>
         )}
         <button
           className="desk-link"

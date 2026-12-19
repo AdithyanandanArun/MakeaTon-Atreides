@@ -42,7 +42,7 @@ export function Rto() {
         />
       </div>
       {status}
-      {data?.length === 0 && <p>No appointments for these dates.</p>}
+      {data?.length === 0 && <p className="empty-state">No appointments for these dates.</p>}
       {data?.map((a) => (
         <article className="desk-card" key={a.application_id + "-" + a.number}>
           <p className="eyebrow">

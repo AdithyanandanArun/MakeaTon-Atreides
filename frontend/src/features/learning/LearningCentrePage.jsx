@@ -128,11 +128,11 @@ export function LearningCentrePage() {
             <p className="mt-1 text-2xl font-bold text-emerald-700">{summary.completed_count}</p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-semibold uppercase text-slate-500">In Progress</p>
+            <p className="text-xs font-semibold uppercase text-slate-500">In progress</p>
             <p className="mt-1 text-2xl font-bold text-amber-700">{summary.in_progress_count}</p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-semibold uppercase text-slate-500">Completion Rate</p>
+            <p className="text-xs font-semibold uppercase text-slate-500">Completion rate</p>
             <p className="mt-1 text-2xl font-bold text-blue-700">{summary.completion_rate_pct}%</p>
           </div>
         </div>
@@ -148,9 +148,9 @@ export function LearningCentrePage() {
           <option value="">All types</option>
           <option value="youtube">YouTube Videos</option>
           <option value="pdf">PDF Documents</option>
-          <option value="theory_lesson">Theory Lessons</option>
-          <option value="traffic_rule">Traffic Rules</option>
-          <option value="road_sign">Road Signs</option>
+          <option value="theory_lesson">Theory lessons</option>
+          <option value="traffic_rule">Traffic rules</option>
+          <option value="road_sign">Road signs</option>
         </select>
 
         <select

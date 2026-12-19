@@ -275,18 +275,41 @@ export default function BillingPage({ user, request }) {
       </p>
 
       {isManager && billingSettings && (
-        <form className="rounded-xl border p-4 space-y-2" onSubmit={(event) => {
+        <form className="settings-card" onSubmit={(event) => {
           event.preventDefault();
           submit(async () => {
             const saved = await request("/billing/settings", { method: "PUT", body: billingSettings });
             setBillingSettings(saved);
-          }, "Extra lesson price saved.");
+          }, "Billing settings saved.");
         }}>
-          <label htmlFor="extra-price" className="block font-semibold">Standard extra lesson price (₹)</label>
-          <input id="extra-price" type="number" min="0.01" step="0.01" required className="rounded border p-2" value={billingSettings.extra_lesson_price} onChange={(event) => setBillingSettings({ ...billingSettings, extra_lesson_price: event.target.value })} />
-          <label className="block"><input type="checkbox" checked={billingSettings.instalments_enabled || false} onChange={(event) => setBillingSettings({ ...billingSettings, instalments_enabled: event.target.checked })} /> Enable manager-approved instalments</label>
-          <label className="block">Credit release at joining <select value={billingSettings.instalment_credit_release || "proportional"} onChange={(event) => setBillingSettings({ ...billingSettings, instalment_credit_release: event.target.value })}><option value="proportional">Proportional to payment</option><option value="full">All credits at half payment</option></select></label>
-          <button type="submit" className="ml-3 rounded border px-3 py-2">Save billing settings</button>
+          <div className="settings-card-head">
+            <h2 className="text-lg font-semibold">Billing settings</h2>
+            <p className="text-sm text-slate-600">Applies to new invoices. Existing invoices keep their original terms.</p>
+          </div>
+          <div className="settings-grid">
+            <label htmlFor="extra-price">
+              Extra lesson price
+              <span className="input-prefix">
+                <span aria-hidden="true">₹</span>
+                <input id="extra-price" type="number" min="0.01" step="0.01" required inputMode="decimal" value={billingSettings.extra_lesson_price} onChange={(event) => setBillingSettings({ ...billingSettings, extra_lesson_price: event.target.value })} />
+              </span>
+            </label>
+            <label>
+              Credits released for instalment plans
+              <select value={billingSettings.instalment_credit_release || "proportional"} disabled={!billingSettings.instalments_enabled} onChange={(event) => setBillingSettings({ ...billingSettings, instalment_credit_release: event.target.value })}>
+                <option value="proportional">In proportion to the amount paid</option>
+                <option value="full">All credits once half is paid</option>
+              </select>
+            </label>
+            <label className="check-row">
+              <input type="checkbox" checked={billingSettings.instalments_enabled || false} onChange={(event) => setBillingSettings({ ...billingSettings, instalments_enabled: event.target.checked })} />
+              <span>
+                Allow instalment plans
+                <small>A manager approves each plan before it applies.</small>
+              </span>
+            </label>
+          </div>
+          <button type="submit" className="primary">Save billing settings</button>
         </form>
       )}
       {isStaff && (

@@ -3,7 +3,7 @@
 export function SkillMasteryChart({ skills = [] }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6">
-      <h2 className="text-lg font-semibold text-slate-900">Practical Skill Mastery Chart</h2>
+      <h2 className="text-lg font-semibold text-slate-900">Practical skill mastery chart</h2>
       <p className="text-xs text-slate-500">Latest rubric score per skill (0–100%)</p>
 
       {skills.length === 0 ? (
@@ -67,7 +67,7 @@ export function TheoryScoreChart({ attempts = [] }) {
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6">
-      <h2 className="text-lg font-semibold text-slate-900">Theory &amp; Mock Test Score Trend</h2>
+      <h2 className="text-lg font-semibold text-slate-900">Theory and mock test scores</h2>
       <p className="text-xs text-slate-500">Chronological attempt percentages (dashed line = 60% pass mark)</p>
 
       {attempts.length === 0 ? (

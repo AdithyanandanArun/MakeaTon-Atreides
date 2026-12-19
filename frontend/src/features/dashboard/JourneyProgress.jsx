@@ -92,7 +92,7 @@ export function JourneyProgress({ journey, compact = false }) {
 
       {!compact && journey.pending_actions && journey.pending_actions.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-          <h3 className="text-sm font-semibold text-amber-950">Pending Actions</h3>
+          <h3 className="text-sm font-semibold text-amber-950">Pending actions</h3>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-amber-900">
             {journey.pending_actions.map((action, idx) => (
               <li key={idx}>{action}</li>

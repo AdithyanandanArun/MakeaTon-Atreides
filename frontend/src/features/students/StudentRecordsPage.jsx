@@ -57,7 +57,7 @@ export function StudentRecordsPage() {
           </li>;
         })}
       </ul>
-      {result.total === 0 && <p>No student records found.</p>}
+      {result.total === 0 && <p className="empty-state">No student records found.</p>}
       <div className="pagination">
         <button disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Previous</button>
         <span>Page {result.page}</span>

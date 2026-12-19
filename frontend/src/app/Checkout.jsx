@@ -94,7 +94,7 @@ export default function Checkout({ user, request }) {
     <h2 className="text-lg font-semibold">Outstanding invoices</h2>
     {mode === "manual" && <p>Pay at the school desk by cash, card or UPI. Quote the invoice number and ask for a receipt. Staff will record your payment.</p>}
     {mode === "sandbox" && <p>Development checkout records a simulated payment. No money will move.</p>}
-    {!invoices.length ? <p>No outstanding invoices.</p> :
+    {!invoices.length ? <p className="empty-state">No outstanding invoices.</p> :
       <form className="grid gap-4" onSubmit={pay}>
         <label>Invoice
           <select className="block w-full rounded-lg border p-3" required value={invoice} onChange={e => {

@@ -166,7 +166,7 @@ export default function ReportsPage({ user, request }) {
   return (
     <section aria-labelledby="reports-title" className="space-y-8">
       <header>
-        <h2 id="reports-title" className="text-xl font-semibold">
+        <h2 id="reports-title" className="sr-only">
           Reports
         </h2>
         <p className="mt-2 max-w-3xl text-slate-600">

@@ -305,7 +305,7 @@ export function NotificationCentrePage() {
           </form>
 
           <div className="rounded-xl border border-slate-200 bg-white p-6">
-            <h2 className="text-lg font-semibold">Optional External Adapters</h2>
+            <h2 className="text-lg font-semibold">Optional external adapters</h2>
             <p className="mt-1 text-xs text-slate-600">
               Email, SMS and WhatsApp stay optional behind replaceable adapters.
             </p>

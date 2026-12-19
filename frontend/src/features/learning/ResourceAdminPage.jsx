@@ -213,7 +213,7 @@ export function ResourceAdminPage() {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <form onSubmit={handleCreateResource} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
-          <h2 className="text-xl font-semibold">Create Learning Resource</h2>
+          <h2 className="text-xl font-semibold">Create learning resource</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium text-slate-700">
               Type
@@ -363,7 +363,7 @@ export function ResourceAdminPage() {
 
         <div className="space-y-6">
           <form onSubmit={handleAssign} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
-            <h2 className="text-xl font-semibold">Assign Resource</h2>
+            <h2 className="text-xl font-semibold">Assign resource</h2>
             <label className="block text-sm font-medium text-slate-700">
               Resource
               <select
@@ -387,8 +387,8 @@ export function ResourceAdminPage() {
                   value={assignForm.target_type}
                   onChange={(e) => setAssignForm({ ...assignForm, target_type: e.target.value })}
                 >
-                  <option value="course">Entire Course</option>
-                  <option value="student">Individual Student</option>
+                  <option value="course">Entire course</option>
+                  <option value="student">Individual student</option>
                 </select>
               </label>
 

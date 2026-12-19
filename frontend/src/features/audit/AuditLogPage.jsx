@@ -33,7 +33,7 @@ export function AuditLogPage() {
     </form>
     {error && <p role="alert">{error}</p>}
     {result && <div className="panel overflow-auto p-4">
-      {result.total === 0 ? <p>No matching events.</p> : <table className="audit-events w-full text-left">
+      {result.total === 0 ? <p className="empty-state">No matching events.</p> : <table className="audit-events w-full text-left">
         <thead><tr><th>Time</th><th>Action</th><th>Target</th><th>Actor</th></tr></thead>
         <tbody>{result.items.map(event => <tr key={event.id} className="border-t border-slate-200">
           <td className="py-2 pr-3">{new Date(event.occurred_at).toLocaleString()}</td>

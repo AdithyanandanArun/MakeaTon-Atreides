@@ -9,6 +9,7 @@ import {
   getMyInstructorDashboard,
 } from './dashboardApi.js';
 import { JourneyProgress } from './JourneyProgress.jsx';
+import { humanize, lessonTime } from '../../utils/format';
 
 const ALLOWED_ROLES = new Set(['instructor', 'manager', 'admin']);
 
@@ -76,7 +77,7 @@ export function InstructorDashboardPage() {
   if (!isAllowed) {
     return (
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Instructor Learning Dashboard</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Instructor learning dashboard</h1>
         <p className="mt-2 text-slate-700">
           Sign in with an <strong>instructor</strong>, <strong>manager</strong>, or <strong>admin</strong> account to view assigned students, cross-instructor handover notes, and timetable links.
         </p>
@@ -97,7 +98,7 @@ export function InstructorDashboardPage() {
             to="/instructor/timetable"
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
-            Open Timetable
+            Open timetable
           </Link>
 
           {isManager && (
@@ -135,7 +136,7 @@ export function InstructorDashboardPage() {
           <div className="rounded-xl border border-slate-200 bg-white p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xl font-semibold">
-                Upcoming Operations Timetable ({dashboard.upcoming_timetable.length})
+                Upcoming lessons ({dashboard.upcoming_timetable.length})
               </h2>
               <span className="text-xs text-slate-500">
                 Instructor: {dashboard.instructor_name || dashboard.instructor_id}
@@ -153,9 +154,9 @@ export function InstructorDashboardPage() {
                   >
                     <div className="space-y-1 text-sm">
                       <p className="font-semibold text-slate-900">
-                        {new Date(slot.scheduled_at).toLocaleString('en-IN', { timeZone: dashboard.school_timezone, timeZoneName: 'short' })} · {slot.student_name || slot.student_id}{' '}
+                        {lessonTime(slot.scheduled_at, dashboard.school_timezone)} · {slot.student_name || slot.student_id}{' '}
                         <span className="rounded bg-blue-50 px-2 py-0.5 text-xs text-blue-700">
-                          {slot.vehicle_category.replaceAll('_', ' ')}
+                          {humanize(slot.vehicle_category)}
                         </span>
                       </p>
                       <p className="text-xs text-slate-600">
@@ -178,19 +179,19 @@ export function InstructorDashboardPage() {
                         to={slot.action_links.assessment_url}
                         className="rounded-lg bg-blue-700 px-3 py-1.5 text-white hover:bg-blue-800"
                       >
-                        Assess Lesson
+                        Assess lesson
                       </Link>
                       <Link
                         to={slot.action_links.assign_resource_url}
                         className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-700 hover:bg-slate-50"
                       >
-                        Assign Resource
+                        Assign resource
                       </Link>
                       <Link
                         to={slot.action_links.readiness_url}
                         className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-emerald-800 hover:bg-emerald-100"
                       >
-                        Readiness Approval
+                        Readiness approval
                       </Link>
                     </div>
                   </article>
@@ -237,7 +238,7 @@ export function InstructorDashboardPage() {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-xl font-bold text-slate-900">
-                          Handover Dossier: {handover.student_name || handover.student_id}
+                          Handover notes: {handover.student_name || handover.student_id}
                         </h2>
                         <p className="text-xs text-slate-500">
                           Mastery {handover.practical_mastery_pct}% · Readiness:{' '}
@@ -250,20 +251,20 @@ export function InstructorDashboardPage() {
                           to={handover.action_links.assign_resource_url}
                           className="rounded-lg border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50"
                         >
-                          Assign Resource
+                          Assign resource
                         </Link>
                       </div>
                     </div>
 
                     <div className="grid gap-3 sm:grid-cols-3">
                       <div className="rounded-lg bg-rose-50/70 p-3">
-                        <p className="text-xs font-semibold uppercase text-rose-800">Weak Skills</p>
+                        <p className="text-xs font-semibold uppercase text-rose-800">Weak skills</p>
                         <p className="mt-1 text-xs text-rose-900">
                           {handover.weak_skills.length > 0 ? handover.weak_skills.join(', ') : 'None flagged'}
                         </p>
                       </div>
                       <div className="rounded-lg bg-amber-50/70 p-3">
-                        <p className="text-xs font-semibold uppercase text-amber-800">Recurring Weaknesses</p>
+                        <p className="text-xs font-semibold uppercase text-amber-800">Recurring weaknesses</p>
                         <p className="mt-1 text-xs text-amber-900">
                           {handover.recurring_weaknesses.length > 0
                             ? handover.recurring_weaknesses.join(', ')
@@ -271,7 +272,7 @@ export function InstructorDashboardPage() {
                         </p>
                       </div>
                       <div className="rounded-lg bg-indigo-50/70 p-3">
-                        <p className="text-xs font-semibold uppercase text-indigo-800">Weak Theory Topics</p>
+                        <p className="text-xs font-semibold uppercase text-indigo-800">Weak theory topics</p>
                         <p className="mt-1 text-xs text-indigo-900">
                           {handover.weak_theory_topics.length > 0
                             ? handover.weak_theory_topics.join(', ')

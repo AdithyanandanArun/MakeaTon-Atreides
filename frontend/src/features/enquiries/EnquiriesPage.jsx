@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import EnquiryHistory from "./EnquiryHistory";
 import EnquiryImport from "./EnquiryImport";
+import PersonPicker from "../../components/PersonPicker";
+import { humanize } from "../../utils/format";
 
 const SOURCES = [
   ["walk_in", "Walk-in"],
@@ -54,6 +56,7 @@ export default function EnquiriesPage({ user, request }) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState(null);
+  const [pickerKey, setPickerKey] = useState(0);
   const [form, setForm] = useState({
     name: "",
     phone: "",
@@ -133,6 +136,7 @@ export default function EnquiriesPage({ user, request }) {
             : null,
         },
       });
+      setPickerKey((k) => k + 1);
       setForm({
         name: "",
         phone: "",
@@ -201,7 +205,7 @@ export default function EnquiriesPage({ user, request }) {
   return (
     <section aria-labelledby="enquiries-title" className="space-y-8">
       <header>
-        <h2 id="enquiries-title" className="text-xl font-semibold">
+        <h2 id="enquiries-title" className="sr-only">
           Enquiries
         </h2>
         <p className="mt-2 text-slate-600">
@@ -293,8 +297,7 @@ export default function EnquiriesPage({ user, request }) {
               />
             </label>
             <label className="grid gap-1 text-sm font-medium">
-              Email{" "}
-              <span className="font-normal text-slate-500">(optional)</span>
+              <span>Email <span className="font-normal text-slate-500">(optional)</span></span>
               <input
                 type="email"
                 value={form.email}
@@ -344,33 +347,38 @@ export default function EnquiriesPage({ user, request }) {
                   <option value="">Not provided</option>
                   {options.map((v) => (
                     <option key={v} value={v}>
-                      {v.replaceAll("_", " ")}
+                      {humanize(v)}
                     </option>
                   ))}
                 </select>
               </label>
             ))}
-            {["timing_preference", "pickup_preference", "assigned_to_id"].map(
-              (k) => (
-                <label
-                  key={k}
-                  className="grid gap-1 text-sm font-medium capitalize"
-                >
-                  {k.replaceAll("_", " ")}
-                  <input
-                    className="rounded-md border px-3 py-2"
-                    type={k === "assigned_to_id" ? "number" : "text"}
-                    value={form[k] || ""}
-                    onChange={(e) =>
-                      setForm({ ...form, [k]: e.target.value || null })
-                    }
-                  />
-                </label>
-              ),
-            )}
+            {[
+              ["timing_preference", "Preferred lesson times", "e.g. weekday mornings"],
+              ["pickup_preference", "Pickup area", "e.g. Aundh, near the station"],
+            ].map(([k, title, hint]) => (
+              <label key={k} className="grid gap-1 text-sm font-medium">
+                <span>
+                  {title} <span className="font-normal text-slate-500">(optional)</span>
+                </span>
+                <input
+                  className="rounded-md border border-slate-300 px-3 py-2"
+                  placeholder={hint}
+                  value={form[k] || ""}
+                  onChange={(e) => setForm({ ...form, [k]: e.target.value || null })}
+                />
+              </label>
+            ))}
+            <PersonPicker
+              key={pickerKey}
+              label="Assign to"
+              optional
+              roles={["manager", "technical_staff", "administrator"]}
+              placeholder="Staff name"
+              onChange={(id) => setForm((current) => ({ ...current, assigned_to_id: id }))}
+            />
             <label className="grid gap-1 text-sm font-medium">
-              Source details{" "}
-              <span className="font-normal text-slate-500">(optional)</span>
+              <span>Source details <span className="font-normal text-slate-500">(optional)</span></span>
               <input
                 maxLength={160}
                 placeholder="Campaign, referrer, location…"
@@ -382,8 +390,7 @@ export default function EnquiriesPage({ user, request }) {
               />
             </label>
             <label className="grid gap-1 text-sm font-medium">
-              Callback reminder{" "}
-              <span className="font-normal text-slate-500">(optional)</span>
+              <span>Callback reminder <span className="font-normal text-slate-500">(optional)</span></span>
               <input
                 type="datetime-local"
                 value={form.follow_up_at}
@@ -394,8 +401,7 @@ export default function EnquiriesPage({ user, request }) {
               />
             </label>
             <label className="grid gap-1 text-sm font-medium sm:col-span-2">
-              Notes{" "}
-              <span className="font-normal text-slate-500">(optional)</span>
+              <span>Notes <span className="font-normal text-slate-500">(optional)</span></span>
               <textarea
                 rows="3"
                 maxLength={4000}
@@ -419,7 +425,7 @@ export default function EnquiriesPage({ user, request }) {
 
         <aside
           aria-labelledby="reminders-title"
-          className="rounded-xl border border-amber-200 bg-amber-50 p-6"
+          className="self-start rounded-xl border border-amber-200 bg-amber-50 p-6"
         >
           <h2 id="reminders-title" className="text-xl font-semibold">
             Callback reminders

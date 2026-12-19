@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { getMyStudentDashboard, getStudentDashboardSummary, getStudentTimeline } from './dashboardApi.js';
 import { StudentTimeline } from './StudentTimeline.jsx';
 import { SkillMasteryChart, TheoryScoreChart } from './ProgressCharts.jsx';
+import { humanize, lessonTime, rupees } from '../../utils/format';
 
 export function StudentDashboardPage() {
   const { user } = useAuth();
@@ -72,9 +73,9 @@ export function StudentDashboardPage() {
             value={vehicleCategory}
             onChange={(e) => setVehicleCategory(e.target.value)}
           >
-            <option value="">Default Category</option>
-            <option value="four_wheeler">Four-Wheeler (4W)</option>
-            <option value="two_wheeler">Two-Wheeler (2W)</option>
+            <option value="">All vehicles</option>
+            <option value="four_wheeler">Car (four-wheeler)</option>
+            <option value="two_wheeler">Scooter (two-wheeler)</option>
           </select>
 
           {!isStudent && (
@@ -127,17 +128,17 @@ export function StudentDashboardPage() {
 
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="rounded-xl border border-slate-200 bg-white p-6">
-              <p className="text-xs font-semibold uppercase tracking-widest text-blue-700">Next Practical Lesson</p>
+              <p className="text-xs font-semibold uppercase tracking-widest text-blue-700">Next practical lesson</p>
               {dashboard.next_lesson ? (
                 <div className="mt-3 space-y-2 text-sm text-slate-700">
                   <p className="text-lg font-bold text-slate-900">
-                    {new Date(dashboard.next_lesson.scheduled_at).toLocaleString('en-IN', { timeZone: dashboard.school_timezone, timeZoneName: 'short' })}
+                    {lessonTime(dashboard.next_lesson.scheduled_at, dashboard.school_timezone)}
                   </p>
                   <p>
                     <strong>Instructor:</strong> {dashboard.next_lesson.instructor_name || dashboard.next_lesson.instructor_id || 'Assigned shortly'}
                   </p>
                   <p>
-                    <strong>Vehicle:</strong> {dashboard.next_lesson.vehicle_category.replaceAll('_', ' ')}
+                    <strong>Vehicle:</strong> {humanize(dashboard.next_lesson.vehicle_category)}
                   </p>
                   <p>
                     <strong>Route:</strong> {dashboard.next_lesson.route_name || 'Standard training route'}
@@ -157,7 +158,7 @@ export function StudentDashboardPage() {
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-6">
-              <p className="text-xs font-semibold uppercase tracking-widest text-blue-700">Lesson Credits &amp; Payments</p>
+              <p className="text-xs font-semibold uppercase tracking-widest text-blue-700">Lesson credits &amp; payments</p>
               <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-lg bg-slate-50 p-2.5">
                   <p className="text-xs text-slate-500">Remaining</p>
@@ -174,19 +175,19 @@ export function StudentDashboardPage() {
               </div>
               <div className="mt-4 space-y-1 text-sm text-slate-700">
                 <p>
-                  <strong>Paid:</strong> {dashboard.credits.currency} {dashboard.credits.amount_paid.toFixed(2)}
+                  <strong>Paid:</strong> {rupees(dashboard.credits.amount_paid, dashboard.credits.currency)}
                 </p>
                 <p>
-                  <strong>Balance Due:</strong>{' '}
+                  <strong>Balance due:</strong>{' '}
                   <span className={dashboard.credits.amount_due > 0 ? 'font-semibold text-rose-700' : 'text-emerald-700'}>
-                    {dashboard.credits.currency} {dashboard.credits.amount_due.toFixed(2)}
+                    {rupees(dashboard.credits.amount_due, dashboard.credits.currency)}
                   </span>
                 </p>
               </div>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-6">
-              <p className="text-xs font-semibold uppercase tracking-widest text-blue-700">Documents, Licence &amp; Tests</p>
+              <p className="text-xs font-semibold uppercase tracking-widest text-blue-700">Documents, licence &amp; tests</p>
               <dl className="mt-3 space-y-2 text-sm text-slate-700">
                 <div className="flex justify-between">
                   <dt className="text-slate-500">Registration</dt>
@@ -204,7 +205,7 @@ export function StudentDashboardPage() {
                   </dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-slate-500">Driving Test</dt>
+                  <dt className="text-slate-500">Driving test</dt>
                   <dd className="font-medium capitalize">
                     {dashboard.driving_test_status.replaceAll('_', ' ')}
                     {dashboard.driving_test_last_result ? ` · ${dashboard.driving_test_last_result}` : ''}
@@ -224,11 +225,11 @@ export function StudentDashboardPage() {
 
               {dashboard.upcoming_appointments.length > 0 && (
                 <div className="mt-3 border-t border-slate-100 pt-2">
-                  <p className="text-xs font-semibold uppercase text-slate-500">Upcoming Appointments</p>
+                  <p className="text-xs font-semibold uppercase text-slate-500">Upcoming appointments</p>
                   <ul className="mt-1 space-y-1 text-xs text-slate-700">
                     {dashboard.upcoming_appointments.map((apt, idx) => (
                       <li key={idx}>
-                        {apt.appointment_type.replaceAll('_', ' ')} · {new Date(apt.scheduled_at).toLocaleString('en-IN', { timeZone: dashboard.school_timezone, timeZoneName: 'short' })}
+                        {humanize(apt.appointment_type)} · {lessonTime(apt.scheduled_at, dashboard.school_timezone)}
                         {apt.location ? ` (${apt.location})` : ''}
                       </li>
                     ))}
@@ -240,30 +241,30 @@ export function StudentDashboardPage() {
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-semibold uppercase text-slate-500">Lessons Done</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">Lessons done</p>
               <p className="mt-1 text-2xl font-bold">
                 {dashboard.lesson_counts.completed_lessons}/{dashboard.lesson_counts.required_lessons}
               </p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-semibold uppercase text-slate-500">Theory Avg</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">Theory average</p>
               <p className="mt-1 text-2xl font-bold text-blue-700">{dashboard.theory_progress.average_score_pct}%</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-semibold uppercase text-slate-500">Skill Mastery</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">Skill mastery</p>
               <p className="mt-1 text-2xl font-bold text-indigo-700">{dashboard.readiness.practical_mastery_pct}%</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-semibold uppercase text-slate-500">Driving Readiness</p>
-              <p className="mt-1 text-lg font-bold capitalize text-emerald-700">
-                {dashboard.readiness.practical_readiness_status.replaceAll('_', ' ')}
+              <p className="text-xs font-semibold uppercase text-slate-500">Driving readiness</p>
+              <p className={`mt-1 text-lg font-bold ${dashboard.readiness.practical_readiness_status === 'ready' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {humanize(dashboard.readiness.practical_readiness_status)}
               </p>
             </div>
             <Link
               to="/notifications"
               className="rounded-xl border border-slate-200 bg-white p-4 hover:border-blue-300"
             >
-              <p className="text-xs font-semibold uppercase text-slate-500">Unread Alerts</p>
+              <p className="text-xs font-semibold uppercase text-slate-500">Unread alerts</p>
               <p className="mt-1 text-2xl font-bold text-amber-700">{dashboard.unread_notifications}</p>
             </Link>
           </div>
@@ -275,15 +276,15 @@ export function StudentDashboardPage() {
 
           <div className="rounded-xl border border-slate-200 bg-white p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">Recent Instructor Feedback</h2>
+              <h2 className="text-xl font-semibold">Recent instructor feedback</h2>
               <div className="flex gap-3 text-sm">
-                <Link to="/learning" className="font-medium text-blue-700 hover:underline">Learning Centre</Link>
-                <Link to="/learning/exams" className="font-medium text-blue-700 hover:underline">Mock Tests</Link>
+                <Link to="/learning" className="font-medium text-blue-700 hover:underline">Learning centre</Link>
+                <Link to="/learning/exams" className="font-medium text-blue-700 hover:underline">Mock tests</Link>
                 <Link
                   to={`/progress-report?student_id=${encodeURIComponent(dashboard.student_id)}`}
                   className="font-medium text-blue-700 hover:underline"
                 >
-                  Full Progress Report
+                  Full progress report
                 </Link>
               </div>
             </div>

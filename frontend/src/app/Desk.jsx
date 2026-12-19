@@ -48,7 +48,6 @@ export function Heading({ label, children }) {
   return (
     <header className="desk-head">
       <div>
-        <p className="eyebrow">FirstGear / Workspace</p>
         <h1>{label}</h1>
       </div>
       {children}

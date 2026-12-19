@@ -46,7 +46,7 @@ export function LicenceApplicationsPage() {
     <p className="subtitle">Check application status, test appointments and results.</p>
     {error && <p role="alert">{error}</p>}
     {!applications && !error && <p role="status">Loading applications…</p>}
-    {applications?.length === 0 && <p>No licence applications yet.</p>}
+    {applications?.length === 0 && <p className="empty-state">No licence applications yet.</p>}
     <div className="grid gap-4">
       {applications?.map(application => <article key={application.id} className="rounded border border-slate-200 bg-white p-4">
         <ApplicationSummary application={application} />

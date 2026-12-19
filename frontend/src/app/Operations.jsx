@@ -58,6 +58,24 @@ const roles = {
   student: ["scheduling", "recovery", "checkout", "matching", "automation", "courses", "routes", "instructors", "billing"],
   instructor: ["scheduling", "recovery", "routes", "fleet", "courses"],
 };
+// Group the views by the job a person is doing, so the bar reads as four short lists, not sixteen tabs.
+const GROUPS = [
+  ["Day to day", ["dashboard", "today", "scheduling", "matching", "recovery"]],
+  ["Learners", ["enquiries", "checkout", "automation"]],
+  ["Money", ["billing", "reports"]],
+  ["School setup", ["courses", "instructors", "routes", "fleet", "school_policy", "technical_staff"]],
+];
+const TITLES = {
+  dashboard: "Overview",
+  today: "Today",
+  matching: "Instructor matching",
+  recovery: "Lesson recovery",
+  automation: "Auto-booking",
+  checkout: "Fee checkout",
+  technical_staff: "Office staff",
+};
+const pageTitle = (key) => TITLES[key] || label(key);
+
 export default function Operations() {
   const { user: account } = useAuth();
   const role = { admin: "manager", technical_staff: "staff" }[account.role] || account.role;
@@ -90,18 +108,34 @@ export default function Operations() {
     }
   }, [account.userId]);
   const Page = pages[page];
+  const available = roles[user.role];
+  const groups = GROUPS.map(([name, keys]) => [name, keys.filter(k => available.includes(k))])
+    .filter(([, keys]) => keys.length);
+  const group = groups.find(([, keys]) => keys.includes(page))?.[0];
   return (
-    <section>
-      <h1>{page === "dashboard" ? "School overview" : label(page)}</h1>
+    <section className="operations">
+      {groups.length > 1 && group && <p className="eyebrow">{group}</p>}
+      <h1>{page === "dashboard" ? "School overview" : pageTitle(page)}</h1>
       <select className="operation-picker" aria-label="Switch operations page" value={page}
         onChange={event => setParams({ page: event.target.value })}>
-        {roles[user.role].map(k => <option key={k} value={k}>{label(k)}</option>)}
+        {groups.map(([name, keys]) => (
+          <optgroup key={name} label={name}>
+            {keys.map(k => <option key={k} value={k}>{pageTitle(k)}</option>)}
+          </optgroup>
+        ))}
       </select>
       <nav className="operation-tabs" aria-label="Operations">
-        {roles[user.role].map(k => (
-          <Link key={k} aria-current={page === k ? "page" : undefined} to={"?page=" + k}>
-            {label(k)}
-          </Link>
+        {groups.map(([name, keys]) => (
+          <div key={name} className="operation-group" role="group" aria-label={name}>
+            {groups.length > 1 && <span>{name}</span>}
+            <div>
+              {keys.map(k => (
+                <Link key={k} aria-current={page === k ? "page" : undefined} to={"?page=" + k}>
+                  {pageTitle(k)}
+                </Link>
+              ))}
+            </div>
+          </div>
         ))}
       </nav>
       <div className={["courses", "instructors", "routes", "matching", "automation", "today", "recovery", "school_policy", "checkout"].includes(page) ? "workspace" : undefined}>

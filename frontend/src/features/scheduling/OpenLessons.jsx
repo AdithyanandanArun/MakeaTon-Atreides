@@ -50,7 +50,7 @@ export default function OpenLessons({ request, routes, timeZone, isStaff, onJoin
     {problem && <p role="alert" className="schedule-alert">{problem}</p>}
     {message && <p role="status" className="schedule-success">{message}</p>}
     {isStaff && <label>Student ID<input type="number" min="1" value={student} onChange={event => setStudent(event.target.value)} /></label>}
-    {!lessons.length && <p>No shared lessons have a free seat right now.</p>}
+    {!lessons.length && <p className="empty-state">No shared lessons have a free seat right now.</p>}
     <ul className="schedule-list">
       {lessons.map(lesson => {
         const route = routes.find(row => row.id === lesson.route_id);

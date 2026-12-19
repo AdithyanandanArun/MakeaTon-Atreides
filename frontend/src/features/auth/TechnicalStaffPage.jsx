@@ -55,7 +55,7 @@ export function TechnicalStaffPage({ request }) {
       <label>Initial password<input name="password" required type="password" autoComplete="new-password" minLength={15} maxLength={128} /></label>
       <button disabled={pending}>Add technical staff</button>
     </form>
-    {result?.items.length === 0 && <p>No technical staff accounts yet.</p>}
+    {result?.items.length === 0 && <p className="empty-state">No office staff accounts yet.</p>}
     {result?.items.map(account => <div key={account.id} className="panel flex flex-wrap items-center justify-between gap-3 p-4">
       <div>
         <strong>{account.display_name}</strong>

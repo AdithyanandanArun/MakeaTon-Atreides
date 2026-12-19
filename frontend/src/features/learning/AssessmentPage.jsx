@@ -306,7 +306,7 @@ export function AssessmentPage() {
           {theoryProgress && (
             <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-xl font-semibold">Theory Preparation Summary</h2>
+                <h2 className="text-xl font-semibold">Theory preparation summary</h2>
                 <span
                   className={`rounded-full px-3 py-1 text-xs font-semibold ${
                     theoryProgress.ll_theory_ready
@@ -320,15 +320,15 @@ export function AssessmentPage() {
 
               <div className="grid gap-4 sm:grid-cols-4">
                 <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs uppercase text-slate-500">Graded Attempts</p>
+                  <p className="text-xs uppercase text-slate-500">Graded attempts</p>
                   <p className="mt-1 text-2xl font-bold">{theoryProgress.graded_attempts}</p>
                 </div>
                 <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs uppercase text-slate-500">Average Score</p>
+                  <p className="text-xs uppercase text-slate-500">Average score</p>
                   <p className="mt-1 text-2xl font-bold text-blue-700">{theoryProgress.average_score_pct}%</p>
                 </div>
                 <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs uppercase text-slate-500">Best Mock Test</p>
+                  <p className="text-xs uppercase text-slate-500">Best mock test</p>
                   <p className="mt-1 text-2xl font-bold text-emerald-700">
                     {theoryProgress.best_mock_test_score_pct !== null
                       ? `${theoryProgress.best_mock_test_score_pct}%`
@@ -336,7 +336,7 @@ export function AssessmentPage() {
                   </p>
                 </div>
                 <div className="rounded-lg bg-slate-50 p-3">
-                  <p className="text-xs uppercase text-slate-500">Weak Topics</p>
+                  <p className="text-xs uppercase text-slate-500">Weak topics</p>
                   <p className="mt-1 text-2xl font-bold text-rose-700">{theoryProgress.weak_topics.length}</p>
                 </div>
               </div>
@@ -486,7 +486,7 @@ export function AssessmentPage() {
               >
                 <option value="">All exam types</option>
                 <option value="road_sign_quiz">Road-Sign Quiz</option>
-                <option value="practice_exam">Practice Exam</option>
+                <option value="practice_exam">Practice exam</option>
                 <option value="ll_mock_test">LL Mock Test</option>
               </select>
             </div>
@@ -524,7 +524,7 @@ export function AssessmentPage() {
 
           {attempts.length > 0 && (
             <div className="rounded-xl border border-slate-200 bg-white p-6">
-              <h2 className="text-xl font-semibold">Attempt History</h2>
+              <h2 className="text-xl font-semibold">Attempt history</h2>
               <ul className="mt-4 divide-y divide-slate-200">
                 {attempts.map((a) => (
                   <li key={a.attempt_id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
@@ -557,8 +557,8 @@ export function AssessmentPage() {
                 aria-label="Question type" value={qForm.question_type}
                 onChange={(e) => setQForm({ ...qForm, question_type: e.target.value })}
               >
-                <option value="mcq">Multiple Choice</option>
-                <option value="road_sign">Road Sign</option>
+                <option value="mcq">Multiple choice</option>
+                <option value="road_sign">Road sign</option>
               </select>
               <input
                 required
@@ -654,7 +654,7 @@ export function AssessmentPage() {
                 onChange={(e) => setExamForm({ ...examForm, exam_type: e.target.value })}
               >
                 <option value="road_sign_quiz">Road-Sign Quiz</option>
-                <option value="practice_exam">Practice Exam</option>
+                <option value="practice_exam">Practice exam</option>
                 <option value="ll_mock_test">LL Mock Test</option>
               </select>
               <input

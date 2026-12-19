@@ -264,7 +264,7 @@ export default function FleetPage({ user, request }) {
                   </button>)}
               </div>
               {!scores && <p role="status">Performance data unavailable. Refresh the fleet to retry.</p>}
-              {!filtered.length && <p>No vehicles in this category.</p>}
+              {!filtered.length && <p className="empty-state">No vehicles in this category.</p>}
               <div className="vehicle-grid">
                 {filtered.slice(0, limit).map(vehicle =>
                   <VehicleCard key={vehicle.id} vehicle={vehicle} maintenance={maintenance.has(vehicle.id)}

@@ -227,3 +227,55 @@ body:has(dialog[open]) { overflow: hidden; }
 .setup-section textarea { border: 1px solid #ccd6e4; border-radius: 9px; padding: 10px 12px; font-size: 16px; width: 100%; resize: vertical; }
 .setup-pair { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
 .preference-form .preference-days label { min-height: 44px; }
+
+/* ---- Shared polish (UI/UX pass) ------------------------------------------------------------ */
+/* Collapsible panels: one consistent chevron instead of the browser's triangle. */
+main summary { list-style: none; display: flex; align-items: center; gap: 10px; border-radius: 10px; }
+main summary::-webkit-details-marker { display: none; }
+main summary::before {
+  content: ""; flex: none; width: 8px; height: 8px; margin: 0 4px 0 2px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg); transition: transform .15s; opacity: .55;
+}
+main details[open] > summary::before { transform: rotate(45deg); }
+main summary:hover::before { opacity: .9; }
+
+/* Friendly empty states. */
+.empty-state {
+  display: grid; justify-items: center; gap: 4px; text-align: center;
+  margin: 16px 0; padding: 32px 20px; border: 1px dashed #cdd6e4; border-radius: 16px;
+  background: #fbfcfe; color: var(--muted);
+}
+.empty-state strong { color: var(--ink); font-size: 16px; font-weight: 640; }
+.empty-state p { margin: 0; font-size: 14px; }
+
+/* Type-to-search pickers. */
+.search-picker { display: grid; gap: 6px; font-size: 14px; font-weight: 550; min-width: 0; }
+.search-picker > span small { color: var(--muted); font-weight: 430; font-size: 13px; }
+.search-picker input[type="search"] {
+  width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 9px; background: white; font-weight: 430;
+}
+.search-picker input[aria-invalid="true"] { border-color: #d97706; }
+.picker-hint { color: var(--muted); font-size: 12.5px; font-weight: 430; }
+
+/* Settings cards (billing and similar). */
+.settings-card {
+  display: grid; gap: 18px; padding: 22px; border: 1px solid var(--line); border-radius: 16px;
+  background: white; box-shadow: var(--shadow);
+}
+.settings-card-head p { margin-top: 2px; }
+.settings-grid { display: grid; gap: 16px 20px; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); align-items: start; }
+.settings-grid > label { display: grid; gap: 6px; font-size: 14px; font-weight: 550; }
+.settings-grid select, .settings-grid .input-prefix {
+  width: 100%; border: 1px solid #cbd5e1; border-radius: 9px; background: white; font-weight: 430;
+}
+.settings-grid select { padding: 10px 12px; }
+.input-prefix { display: flex; align-items: center; padding-left: 12px; color: var(--muted); }
+.input-prefix input { flex: 1; border: 0; padding: 10px 12px 10px 6px; background: transparent; color: var(--ink); min-width: 0; }
+.input-prefix:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.input-prefix input:focus-visible { outline: none; }
+.check-row { display: flex !important; align-items: flex-start; gap: 10px; grid-column: 1 / -1; cursor: pointer; }
+.check-row input { width: 18px; height: 18px; margin-top: 2px; }
+.check-row small { display: block; color: var(--muted); font-weight: 430; font-size: 13px; }
+.settings-card > .primary { justify-self: start; }
+
