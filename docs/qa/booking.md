@@ -29,3 +29,17 @@ The baseline passed 27 tests. The audit added 15 cases. Ten passed and five fail
 - Journey updates validate paired coordinates and state order. Physical GPS permission, loss of connectivity and location retention still need acceptance checks. No measured live ETA was verified.
 
 - Batch reassignment successfully swapped two occupied vehicles. The journey test blocked an unrelated instructor, the learner, and updates after cancellation.
+
+## Backend retest
+
+All five original failures passed in the final 51-test run covering the audit, scheduling, simulator and theory sessions, fleet and PostgreSQL operations. The booking service now checks route duration during search, waitlist entry, offer generation and reservation. Moving a booking or declining an offer passes the freed interval to the next eligible learner. Batch moves use the same procedure after replacement resources have been flushed. Offers remain invitations, so acceptance rechecks actual availability.
+
+Attendance and no-show start at the scheduled time. A pickup can start on the scheduled school-local day before the session ends. Coordinates remain in the booking journey record and are omitted from the general scheduling outbox. Future special sessions cannot be completed, and students cannot cancel started special sessions. The focused regressions also cover suspended learners and invalid instructor preferences.
+
+The scope excludes automated invitation expiry, a production load benchmark and externally verified GPS behavior. The broader specification gaps recorded above need separate feature work or independent verification.
+
+Final command on the isolated PostgreSQL database (51 passed, one Starlette test-client deprecation warning)
+
+```sh
+python -m pytest -q tests/test_audit_booking.py tests/test_scheduling*.py tests/test_special_scheduling.py tests/test_operations_postgres.py tests/test_fleet.py --tb=short
+```

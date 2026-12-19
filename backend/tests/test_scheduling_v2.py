@@ -37,7 +37,8 @@ class FakeSession:
 def test_journey_lifecycle_records_actual_teaching_times_and_events(monkeypatch):
     db = FakeSession()
     actor = SimpleNamespace(id=8, role="instructor")
-    start = datetime.now(UTC) + timedelta(days=1)
+    start = datetime.now(UTC)
+    monkeypatch.setattr(service, "settings_for", lambda db: service.DEFAULT_SETTINGS)
     booking = SimpleNamespace(
         id=31,
         student_id=12,

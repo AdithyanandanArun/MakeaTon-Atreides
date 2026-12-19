@@ -238,6 +238,17 @@ def test_paid_allowance_is_reserved_and_restored_when_cancelled(special_client):
         id=student_id, name="Learner", role="student", active=True
     )
     start, end = _window()
+    with TestingSession() as db:
+        db.get(OperationsAccount, student_id).active = False
+        db.commit()
+    suspended = client.post(
+        "/api/v1/scheduling/special/sessions",
+        json=_request(start, end, enrolment_id=enrolment_id),
+    )
+    assert suspended.status_code == 409
+    with TestingSession() as db:
+        db.get(OperationsAccount, student_id).active = True
+        db.commit()
     unpaid_response = client.post(
         "/api/v1/scheduling/special/sessions",
         json=_request(start, end, enrolment_id=unpaid_id, session_type="theory"),
@@ -261,6 +272,11 @@ def test_paid_allowance_is_reserved_and_restored_when_cancelled(special_client):
             end_at=end.astimezone(UTC),
         )
 
+    learner = actor["user"]
+    actor["user"] = OperationsAccount(id=manager_id, name="Manager", role="manager", active=True)
+    premature = client.post(f"/api/v1/scheduling/special/sessions/{session_id}/complete")
+    assert premature.status_code == 409
+    actor["user"] = learner
     cancelled = client.post(
         f"/api/v1/scheduling/special/sessions/{session_id}/cancel"
     )

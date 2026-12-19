@@ -5,6 +5,7 @@ commit after a complete operation; PostgreSQL exclusion constraints close the
 race left by availability pre-checks.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -329,7 +330,8 @@ def _validate_resources(
             )
 
     if route_id is not None:
-        _route_service()(db, route_id, category, pickup, dropoff)
+        _route_service()(db, route_id, category, pickup, dropoff,
+                         minutes=(end_at - start_at).total_seconds() / 60)
     elif kind in ("trial", "practical"):
         raise HTTPException(422, "Choose a predefined training route.")
 
@@ -435,8 +437,35 @@ def create_booking(db: Session, user: Account, request: BookingCreate) -> Bookin
     return booking
 
 
-def _offer_waitlist(db: Session, booking: Booking) -> None:
-    if booking.student_id is None:
+@dataclass(frozen=True)
+class ReleasedSlot:
+    """Keep the original resources intact while a booking is moved."""
+    student_id: int | None
+    category: str
+    kind: str
+    instructor_id: int | None
+    vehicle_id: int
+    start_at: datetime
+    end_at: datetime
+
+    @classmethod
+    def from_booking(cls, row: Booking):
+        return cls(row.student_id, row.category, row.kind, row.instructor_id,
+                   row.vehicle_id, row.start_at, row.end_at)
+
+
+def _offer_waitlist(db: Session, booking: Booking | ReleasedSlot) -> None:
+    if booking.kind not in ("trial", "practical") or booking.instructor_id is None:
+        return
+    # Invitations are not reservations. An intervening booking can fill the
+    # slot, so never send a second overlapping offer for the same resources.
+    if db.scalar(select(WaitlistEntry.id).where(
+        WaitlistEntry.status == "offered",
+        WaitlistEntry.offered_start_at < booking.end_at,
+        WaitlistEntry.offered_end_at > booking.start_at,
+        or_(WaitlistEntry.offered_vehicle_id == booking.vehicle_id,
+            WaitlistEntry.preferred_instructor_id == booking.instructor_id),
+    ).limit(1)) is not None:
         return
     zone = _timezone(settings_for(db)["timezone_name"])
     booking_day = booking.start_at.astimezone(zone).date()
@@ -466,7 +495,8 @@ def _offer_waitlist(db: Session, booking: Booking) -> None:
         try:
             _validate_window(booking.start_at, booking.end_at, booking.kind, db, booking.category)
             _validate_student(db, entry.student_id, entry.kind, entry.category, booking.start_at)
-            _route_service()(db, entry.route_id, entry.category, entry.pickup, entry.dropoff)
+            _route_service()(db, entry.route_id, entry.category, entry.pickup, entry.dropoff,
+                             minutes=(booking.end_at - booking.start_at).total_seconds() / 60)
         except HTTPException as exc:
             if exc.status_code not in (403, 404, 409, 422):
                 raise
@@ -577,7 +607,9 @@ def reschedule_booking(
         end_at=request.end_at,
         omit_booking_id=booking.id,
     )
+    released = ReleasedSlot.from_booking(booking)
     previous = {
+        "instructor_id": booking.instructor_id,
         "start_at": booking.start_at.isoformat(),
         "end_at": booking.end_at.isoformat(),
     }
@@ -600,6 +632,7 @@ def reschedule_booking(
         end_at=booking.end_at.isoformat(),
     )
     db.flush()
+    _offer_waitlist(db, released)
     return booking
 
 
@@ -622,6 +655,8 @@ def update_status(
     if actor.role == "instructor" and booking.instructor_id != actor.id:
         raise HTTPException(403, "Instructors can only update their assigned sessions.")
     now = datetime.now(UTC)
+    if target in ("attended", "no_show") and booking.start_at.astimezone(UTC) > now:
+        raise HTTPException(409, "Attendance can only be recorded once the session starts.")
     if target == "attended":
         booking.actual_teaching_started_at = (
             getattr(booking, "actual_teaching_started_at", None) or now
@@ -811,7 +846,7 @@ def list_availability(
     if student_id is not None and kind != "test":
         _validate_student(db, student_id, kind, category, range_start, omit_booking_id=omit_booking_id)
     if route_id is not None:
-        _route_service()(db, route_id, category, pickup, dropoff)
+        _route_service()(db, route_id, category, pickup, dropoff, minutes=duration)
 
     Vehicle, _ = _external_models()
     vehicle_query = select(Vehicle).where(
@@ -972,6 +1007,11 @@ def create_waitlist_entry(
         raise HTTPException(422, "Choose a current or future date.")
     _validate_student(db, student_id, request.kind, request.category,
                       datetime.combine(request.date_from, time.min, tzinfo=zone), lock=True)
+    if request.preferred_instructor_id is not None:
+        _, Instructor = _external_models()
+        coach = db.get(Instructor, request.preferred_instructor_id)
+        if not coach or not coach.active or request.category not in coach.categories:
+            raise HTTPException(422, "Choose an active instructor qualified for the category.")
     existing = db.scalar(
         select(WaitlistEntry)
         .where(
@@ -981,7 +1021,12 @@ def create_waitlist_entry(
             WaitlistEntry.status.in_(("waiting", "offered")),
             WaitlistEntry.date_from == request.date_from,
             WaitlistEntry.date_to == request.date_to,
-            WaitlistEntry.preferred_instructor_id == request.preferred_instructor_id,
+            # An open offer stores the assigned instructor even when the
+            # original request allowed any instructor. Retrying must find it.
+            or_(
+                WaitlistEntry.preferred_instructor_id == request.preferred_instructor_id,
+                (WaitlistEntry.status == "offered") & (request.preferred_instructor_id is None),
+            ),
             WaitlistEntry.route_id == request.route_id,
         )
         .order_by(WaitlistEntry.created_at, WaitlistEntry.id)
@@ -991,7 +1036,8 @@ def create_waitlist_entry(
         return existing
     if request.route_id is not None:
         _route_service()(
-            db, request.route_id, request.category, request.pickup, request.dropoff
+            db, request.route_id, request.category, request.pickup, request.dropoff,
+            minutes=duration_for(db, request.kind),
         )
     entry = WaitlistEntry(
         student_id=student_id,
@@ -1028,8 +1074,14 @@ def cancel_waitlist_entry(
         raise HTTPException(403, "This waitlist entry is not assigned to your account.")
     if entry.status in ("booked", "cancelled"):
         return entry
+    had_offer = entry.status == "offered"
     entry.status = "cancelled"
     db.flush()
+    if had_offer and entry.offered_start_at and entry.offered_end_at and entry.offered_vehicle_id:
+        _offer_waitlist(db, ReleasedSlot(
+            entry.student_id, entry.category, entry.kind, entry.preferred_instructor_id,
+            entry.offered_vehicle_id, entry.offered_start_at, entry.offered_end_at,
+        ))
     return entry
 
 
@@ -1089,6 +1141,12 @@ def record_journey_update(
     }
     if transitions.get(booking.journey_state) != request.state:
         raise HTTPException(409, "That lesson journey transition is not allowed.")
+    if request.state in ("en_route", "arrived"):
+        zone = _timezone(settings_for(db)["timezone_name"])
+        now = datetime.now(UTC)
+        if (booking.status != "confirmed" or now >= booking.end_at
+                or now.astimezone(zone).date() != booking.start_at.astimezone(zone).date()):
+            raise HTTPException(409, "Pickup updates require a current lesson on its scheduled day.")
     if request.state == "in_progress":
         update_status(db, booking, actor, BookingStatusUpdate(status="attended"))
     elif request.state == "completed":
@@ -1110,8 +1168,6 @@ def record_journey_update(
         db,
         f"lesson.journey.{request.state}",
         booking,
-        latitude=request.latitude,
-        longitude=request.longitude,
     )
     db.flush()
     return booking
@@ -1128,6 +1184,8 @@ def correct_teaching_times(
         raise HTTPException(403, "Only staff may correct actual teaching times.")
     if booking.status != "completed":
         raise HTTPException(409, "Only completed lessons have correctable teaching times.")
+    if request.actual_teaching_ended_at > datetime.now(UTC):
+        raise HTTPException(409, "Actual teaching times cannot be in the future.")
     previous = {
         "actual_teaching_started_at": (
             booking.actual_teaching_started_at.isoformat()
@@ -1178,6 +1236,7 @@ def reallocate_bookings(
     if any(row.start_at.astimezone(UTC) <= now for row in rows):
         raise HTTPException(409, "Only future bookings can be reallocated.")
 
+    released = [ReleasedSlot.from_booking(row) for row in rows]
     original = {
         row.id: {
             "status": row.status,
@@ -1261,6 +1320,8 @@ def reallocate_bookings(
                 f"Your lesson on {row.start_at.isoformat()} has updated resources or timing.",
             )
     db.flush()
+    for slot in released:
+        _offer_waitlist(db, slot)
     return rows
 
 

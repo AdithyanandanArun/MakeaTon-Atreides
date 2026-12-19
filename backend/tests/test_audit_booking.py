@@ -51,6 +51,7 @@ def test_waitlist_rechecks_vehicle_and_then_accepts_once(school):
     next_waiting = join_queue(s, s.ids[2])
     service.cancel_booking(s.db, original, s.manager)
     assert (waiting.status, next_waiting.status) == ("offered", "waiting")
+    assert join_queue(s, s.ids[1]).id == waiting.id
     student = s.db.get(Account, s.ids[1])
     s.vehicle.active = False
     s.db.flush()
@@ -130,6 +131,13 @@ def test_route_must_fit_lesson(school):
     s = school
     s.route.duration_minutes = 90
     s.db.flush()
+    with pytest.raises(HTTPException) as search:
+        service.list_availability(s.db, category="two_wheeler", kind="trial", range_start=s.start,
+            range_end=s.request.end_at, route_id=s.route.id, pickup="School", dropoff="Campus")
+    assert search.value.status_code == 422
+    with pytest.raises(HTTPException) as wait:
+        join_queue(s, s.ids[1])
+    assert wait.value.status_code == 422
     with pytest.raises(HTTPException) as error:
         service.create_booking(s.db, s.manager, s.request)
     assert error.value.status_code in (409, 422)
@@ -178,6 +186,9 @@ def test_journey_scope_and_terminal_state(school):
         with pytest.raises(HTTPException) as denied:
             service.record_journey_update(s.db, lesson, s.db.get(Account, actor_id), event)
         assert denied.value.status_code == 403
+    with pytest.raises(HTTPException) as early:
+        service.record_journey_update(s.db, lesson, s.db.get(Account, s.coaches[0]), event)
+    assert early.value.status_code == 409
     service.cancel_booking(s.db, lesson, s.manager)
     with pytest.raises(HTTPException) as cancelled:
         service.record_journey_update(s.db, lesson, s.db.get(Account, s.coaches[0]), event)
@@ -204,3 +215,33 @@ def test_batch_reassignment_swaps_busy_vehicles(school):
     s.db.commit()
     assert (one.vehicle_id, two.vehicle_id) == (extra.id, s.vehicle.id)
     assert one.status == two.status == "confirmed"
+
+
+
+def test_waitlist_rejects_nonexistent_preferred_coach(school):
+    s = school
+    with pytest.raises(HTTPException) as rejected:
+        service.create_waitlist_entry(s.db, s.db.get(Account, s.ids[1]), WaitlistCreate(
+            category="two_wheeler", kind="trial", date_from=s.start.date(), date_to=s.start.date(),
+            route_id=s.route.id, pickup="School", dropoff="Campus", preferred_instructor_id=999_999,
+        ))
+    assert rejected.value.status_code == 422
+
+
+def test_changed_instructor_notifies_both_calendars_once(school):
+    from app.modules.notifications.models import Notification
+    from app.modules.notifications.worker import process_events
+
+    s = school
+    booking = service.create_booking(s.db, s.manager, s.request)
+    process_events(s.db)
+    s.db.commit()
+    service.reschedule_booking(s.db, booking, s.manager, BookingReschedule(
+        start_at=s.request.end_at, end_at=s.request.end_at + timedelta(hours=1),
+        instructor_id=s.coaches[1], vehicle_id=s.vehicle.id))
+    for _ in range(2):
+        process_events(s.db)
+        s.db.commit()
+    recipients = s.db.scalars(select(Notification.recipient_user_id).where(
+        Notification.title == "Booking rescheduled")).all()
+    assert sorted(recipients) == sorted(map(str, [s.coaches[0], s.coaches[1], s.ids[0]]))

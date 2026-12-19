@@ -203,7 +203,7 @@ def _validate_special_window(db, start_at: datetime, end_at: datetime) -> None:
     windows = (
         [(row.start_time, row.end_time) for row in day_schedules]
         if day_schedules
-        else ([(time(8), time(18))] if not schedules else [])
+        else ([(time(6), time(20))] if not schedules else [])
     )
     if not any(opens <= local_start.time() and local_end.time() <= closes for opens, closes in windows):
         raise HTTPException(409, "Choose a time within the school schedule.")
@@ -299,6 +299,9 @@ def create_special_session(db, user: OperationsUser, request: SpecialSessionCrea
     start_at = request.start_at.astimezone(UTC)
     end_at = request.end_at.astimezone(UTC)
     _lock_student(db, student_id)
+    from app.modules.identity.models import OperationsAccount
+    if not db.scalar(select(OperationsAccount.active).where(OperationsAccount.id == student_id)):
+        raise HTTPException(409, "A suspended student cannot reserve sessions.")
     # The singleton capacity row is the transaction lock for concurrent class
     # allocations. Migrated databases seed it before any request can reserve.
     capacities = _capacity_row(db, lock=True, create=True)
@@ -355,6 +358,11 @@ def change_special_session_status(db, row, user: OperationsUser, status_value: s
     if row.status != "reserved":
         raise HTTPException(409, "Only a reserved special session can be updated.")
 
+    start = row.start_at if row.start_at.tzinfo else row.start_at.replace(tzinfo=UTC)
+    if status_value == "completed" and start > datetime.now(UTC):
+        raise HTTPException(409, "A future session cannot be completed.")
+    if user.role == "student" and start <= datetime.now(UTC):
+        raise HTTPException(409, "A session that has started cannot be cancelled.")
     _lock_student(db, row.student_id)
     _capacity_row(db, lock=True, create=True)
     row.status = status_value

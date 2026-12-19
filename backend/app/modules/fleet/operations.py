@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from app.modules.audit.service import record_change
+from app.modules.licensing.models import TestAttempt
 from app.modules.notifications.service import notify_student
 from app.modules.reports.models import Expense
 from app.modules.scheduling.models import Booking, SchedulingEvent
@@ -158,6 +159,12 @@ def reassign(
     ):
         raise HTTPException(409, "The replacement is already booked.")
     booking.vehicle_id = vehicle.id
+    for attempt in db.scalars(
+        select(TestAttempt)
+        .where(TestAttempt.booking_id == booking.id, TestAttempt.outcome.is_(None))
+        .with_for_update()
+    ):
+        attempt.vehicle_id = vehicle.id
     db.add(
         SchedulingEvent(
             booking_id=booking.id,

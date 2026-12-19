@@ -2,7 +2,7 @@ from fastapi import HTTPException
 from .models import Route
 
 
-def validate_route(db, route_id, category, pickup, dropoff):
+def validate_route(db, route_id, category, pickup, dropoff, *, minutes):
     route = db.get(Route, route_id)
     if not (
         route
@@ -14,4 +14,6 @@ def validate_route(db, route_id, category, pickup, dropoff):
         raise HTTPException(
             422, "Choose an active route and valid stops for this category."
         )
+    if route.duration_minutes > minutes:
+        raise HTTPException(422, "Choose a route that fits the session duration.")
     return route
