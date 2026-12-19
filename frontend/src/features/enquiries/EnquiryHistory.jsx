@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import WhatsAppSend from "../../app/WhatsAppSend";
 
 export const CHANNELS = [
   ["call", "Phone call"],
@@ -109,6 +110,17 @@ export default function EnquiryHistory({ enquiry, request, onChanged }) {
         <p role="status" className="mt-2 rounded border border-emerald-200 bg-emerald-50 p-2 text-sm text-emerald-800">
           {saved}
         </p>
+      )}
+      {enquiry.source === "whatsapp" && enquiry.phone && (
+        <WhatsAppSend
+          enquiryId={enquiry.id}
+          name={enquiry.name}
+          onSent={() => {
+            setPageNumber(1);
+            load().catch(() => {});
+            onChanged?.();
+          }}
+        />
       )}
       <form onSubmit={submit} className="mt-3 grid gap-3 sm:grid-cols-3" aria-label={`Log a contact with ${enquiry.name}`}>
         <label className="grid gap-1 text-sm font-medium">

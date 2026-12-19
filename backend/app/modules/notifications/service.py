@@ -43,6 +43,24 @@ def _consented(db, recipient):
     return bool(pref and pref.whatsapp)
 
 
+# Events worth a WhatsApp message to a learner who opted in; other events stay in-app only.
+WHATSAPP_EVENTS = frozenset({
+    "lesson_booking", "lesson_cancellation", "lesson_reminder", "lesson_rescheduled",
+    "instructor_reassignment", "test_appointment", "payment_reminder", "callback", "document_review",
+})
+
+
+def _whatsapp_number(db, recipient):
+    """Learners' numbers live on their student record (same ID as the operations account)."""
+    from app.integrations.whatsapp import normalize_number
+    from app.modules.students.models import Student
+
+    if not recipient.isdecimal() or int(recipient) > 2147483647:
+        return None
+    phone = db.scalar(select(Student.phone).where(Student.id == int(recipient)))
+    return normalize_number(phone)
+
+
 def dispatch_pending(db: Session, registry=adapter_registry, *, now=None, ids=None, limit=25):
     """Claim a bounded batch. Real gateways must dedupe by notification ID and channel."""
     now = now or _utcnow()
@@ -56,13 +74,14 @@ def dispatch_pending(db: Session, registry=adapter_registry, *, now=None, ids=No
         row.attempts += 1
         row.attempted_at = now
         row.next_attempt_at = None
+        destination = _whatsapp_number(db, note.recipient_user_id) if row.channel == "whatsapp" else None
         if row.channel == "whatsapp" and not _consented(db, note.recipient_user_id):
             row.status, row.detail = "skipped", "WhatsApp consent not granted."
         else:
             result, = registry.dispatch([row.channel], lambda channel, note=note: DeliveryMessage(
                 notification_id=note.id, recipient_user_id=note.recipient_user_id,
                 channel=channel, event_type=note.event_type, title=note.title,
-                body=note.body, payload=note.payload,
+                body=note.body, payload=note.payload, to=destination,
             ))
             row.provider, row.status = result.provider, result.status
             row.detail = "Delivery failed." if result.status == "failed" else result.detail
@@ -155,8 +174,13 @@ def stage_notification(
                 return existing, True
         raise
 
+    channels = [ch.value for ch in payload.channels]
+    whatsapp = (registry or adapter_registry).get("whatsapp")
+    if (not channels and whatsapp is not None and whatsapp.is_enabled
+            and notification.event_type in WHATSAPP_EVENTS and _consented(db, notification.recipient_user_id)):
+        channels.append("whatsapp")
     deliveries = []
-    for channel in dict.fromkeys(ch.value for ch in payload.channels):
+    for channel in dict.fromkeys(channels):
         adapter = (registry or adapter_registry).get(channel)
         enabled = adapter and adapter.is_enabled
         reason = None if enabled else "Adapter disabled."

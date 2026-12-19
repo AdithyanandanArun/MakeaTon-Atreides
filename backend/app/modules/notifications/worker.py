@@ -24,12 +24,20 @@ from .jobs import Job
 from .models import Call, EventReceipt, Preference
 from .schemas import NotificationCreate
 from .service import dispatch_pending as _dispatch_pending, stage_notification
-from app.integrations.notifications import NotificationAdapterRegistry
+from app.integrations.notifications import adapter_registry
+from app.integrations.whatsapp import register_from_env as register_whatsapp
+
+
+_registered = False
 
 
 def dispatch_pending(db):
-    # Never invoke configured outbound adapters from this worker.
-    return _dispatch_pending(db, registry=NotificationAdapterRegistry())
+    """Deliver due external notifications. Only opt-in, environment-configured adapters send."""
+    global _registered
+    if not _registered:
+        register_whatsapp(adapter_registry)
+        _registered = True
+    return _dispatch_pending(db, registry=adapter_registry)
 
 
 def _emit(db, recipients, event, key, title, body, **payload):

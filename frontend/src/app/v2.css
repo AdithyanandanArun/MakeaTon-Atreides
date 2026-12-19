@@ -440,3 +440,28 @@
     gap: 10px;
   }
 }
+.whatsapp-send {
+  display: grid;
+  gap: 8px;
+  max-width: 560px;
+  border-left: 3px solid #25d366;
+  padding-left: 12px;
+}
+.whatsapp-send label {
+  max-width: none;
+}
+.whatsapp-send textarea {
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px;
+  font: inherit;
+  resize: vertical;
+}
+.whatsapp-send small {
+  color: #475569;
+}
+.whatsapp-send .primary {
+  justify-self: start;
+}

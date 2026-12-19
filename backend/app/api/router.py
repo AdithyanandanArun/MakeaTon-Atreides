@@ -45,6 +45,7 @@ from app.modules.scheduling.policy import router as policy_router
 from app.modules.notifications.jobs import router as jobs_router
 
 from app.modules.billing.gateway import router as checkout_router
+from app.modules.notifications.whatsapp import router as whatsapp_router
 
 api_router = APIRouter(dependencies=[Depends(validate_request_origin)], responses={
     code: {"model": ErrorResponse}
@@ -78,6 +79,7 @@ api_router.include_router(today_router)
 api_router.include_router(policy_router)
 api_router.include_router(jobs_router)
 api_router.include_router(checkout_router)
+api_router.include_router(whatsapp_router)
 
 @api_router.post("/monitoring/frontend-crash", tags=["monitoring"])
 def report_frontend_crash(request: Request, account: CurrentUser):

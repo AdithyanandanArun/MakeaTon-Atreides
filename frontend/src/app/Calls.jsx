@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { Action, Field, Heading, Panel, title, useData, when } from "./Desk";
+import WhatsAppSend from "./WhatsAppSend";
 
 function VoiceHelp({ student }) {
   const [message, set] = useState("");
@@ -222,6 +223,13 @@ export default function Calls() {
             >
               Open WhatsApp
             </a>
+          )}
+          {!student && user.role !== "instructor" && (c.whatsapp_url || c.enquiry_id) && (
+            <WhatsAppSend
+              studentId={c.enquiry_id ? undefined : c.student_id}
+              enquiryId={c.enquiry_id || undefined}
+              name={c.student_name}
+            />
           )}
           {!student && c.status === "scheduled" && (
             <Action

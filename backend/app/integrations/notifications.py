@@ -20,6 +20,7 @@ class DeliveryMessage:
     title: str
     body: str
     payload: dict[str, object] = field(default_factory=dict)
+    to: str | None = None  # resolved destination (e.g. WhatsApp number) when the channel needs one
 
 
 @dataclass(frozen=True, slots=True)

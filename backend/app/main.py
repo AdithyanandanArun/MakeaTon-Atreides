@@ -19,9 +19,12 @@ from app.core.config import get_settings
 from app.core.errors import install_error_handlers
 from app.core.http_policy import RequestPolicy, throttle_auth
 from app.db.session import engine
+from app.integrations import whatsapp
+from app.integrations.notifications import adapter_registry
 from app.modules.notifications import demo
 
 settings = get_settings()
+whatsapp.register_from_env(adapter_registry)
 
 
 @asynccontextmanager
