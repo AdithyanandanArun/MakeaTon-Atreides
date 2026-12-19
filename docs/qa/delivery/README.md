@@ -1,5 +1,7 @@
 # FirstGear delivery review
 
+[December operations update and verification](operations-update.md) supersedes the earlier shared-session, consent, reporting and offline-save notes.
+
 Worktree on `test`, based on `328d786`. This review supersedes earlier integration notes in this directory. The individual notes describe the checks at the time each module was developed. The original [V2 evidence](../README.md) covers the baseline only. See [changed files and endpoints](inventory.md) and the [acceptance checklist](../../../.unlazy/delivery/PLAN.md).
 
 ## Review by workflow
