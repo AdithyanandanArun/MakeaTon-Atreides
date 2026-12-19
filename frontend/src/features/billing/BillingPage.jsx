@@ -32,6 +32,7 @@ export default function BillingPage({ user, request }) {
   const [invoiceForm, setInvoiceForm] = useState({ student_id: '', course_id: '', discount_amount: '0', additional_lessons: '0', due_at: '' });
   const [paymentForm, setPaymentForm] = useState({ invoice_id: '', amount: '', method: 'cash', reference: '' });
   const [refundForm, setRefundForm] = useState({ invoice_id: '', amount: '', method: 'cash', reference: '' });
+  const [creditForm, setCreditForm] = useState({ student_id: '', category: 'two_wheeler', credits: '1', reason: '' });
 
   const load = useCallback(async () => {
     if (!request || !user) return;
@@ -109,6 +110,17 @@ export default function BillingPage({ user, request }) {
     }, 'Refund recorded.');
   }
 
+  function adjustCredits(event) {
+    event.preventDefault();
+    submit(async () => {
+      await request('/billing/credits/adjustments', {
+        method: 'POST',
+        body: { ...creditForm, student_id: Number(creditForm.student_id), credits: Number(creditForm.credits), idempotency_key: makeKey() },
+      });
+      setCreditForm({ student_id: '', category: 'two_wheeler', credits: '1', reason: '' });
+    }, 'Credit adjustment recorded in the ledger.');
+  }
+
   async function showReceipt(paymentId) {
     setError('');
     try {
@@ -182,8 +194,27 @@ export default function BillingPage({ user, request }) {
           </div>
           <button className="rounded-lg border border-red-300 px-4 py-2 font-semibold text-red-800 hover:bg-red-50">Record refund</button>
         </form>
+        <form onSubmit={adjustCredits} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+          <h2 className="text-xl font-semibold">Authorized credit adjustment</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm">Student ID<input required min="1" type="number" value={creditForm.student_id} onChange={event => setCreditForm({ ...creditForm, student_id: event.target.value })} className="rounded border border-slate-300 px-3 py-2" /></label>
+            <label className="grid gap-1 text-sm">Category<select value={creditForm.category} onChange={event => setCreditForm({ ...creditForm, category: event.target.value })} className="rounded border border-slate-300 px-3 py-2">{categories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            <label className="grid gap-1 text-sm">Credit delta (negative removes available credits)<input required min="-100" max="100" step="1" type="number" value={creditForm.credits} onChange={event => setCreditForm({ ...creditForm, credits: event.target.value })} className="rounded border border-slate-300 px-3 py-2" /></label>
+            <label className="grid gap-1 text-sm">Reason<input required minLength="3" value={creditForm.reason} onChange={event => setCreditForm({ ...creditForm, reason: event.target.value })} className="rounded border border-slate-300 px-3 py-2" /></label>
+          </div>
+          <button className="rounded-lg bg-slate-800 px-4 py-2 font-semibold text-white hover:bg-slate-900">Apply adjustment</button>
+        </form>
       </>}
     </div>}
+
+    <section aria-labelledby="balances-title" className="space-y-3">
+      <h2 id="balances-title" className="text-xl font-semibold">Lesson credit balances</h2>
+      {overview.balances.length ? <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <table className="w-full text-left text-sm"><thead className="bg-slate-50"><tr><th className="p-3">Student</th><th className="p-3">Category</th><th className="p-3">Available</th><th className="p-3">Reserved</th><th className="p-3">Used</th></tr></thead>
+          <tbody>{overview.balances.map(balance => <tr key={`${balance.student_id}-${balance.category}`} className="border-t border-slate-100"><td className="p-3">{balance.student_id}</td><td className="p-3">{categories.find(([value]) => value === balance.category)?.[1] || balance.category}</td><td className="p-3">{balance.available}</td><td className="p-3">{balance.reserved}</td><td className="p-3">{balance.used}</td></tr>)}</tbody>
+        </table>
+      </div> : <p className="rounded-lg bg-slate-50 p-4 text-slate-600">No lesson-credit balances yet.</p>}
+    </section>
 
     <section aria-labelledby="invoices-title" className="space-y-3">
       <h2 id="invoices-title" className="text-xl font-semibold">Invoices</h2>
@@ -202,6 +233,15 @@ export default function BillingPage({ user, request }) {
         </table>
       </div> : <p className="rounded-lg bg-slate-50 p-4 text-slate-600">No payments recorded.</p>}
     </section>
+
+    {isStaff && <section aria-labelledby="credit-ledger-title" className="space-y-3">
+      <h2 id="credit-ledger-title" className="text-xl font-semibold">Credit ledger</h2>
+      {overview.credit_history.length ? <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <table className="w-full text-left text-sm"><thead className="bg-slate-50"><tr><th className="p-3">Student</th><th className="p-3">Category</th><th className="p-3">Event</th><th className="p-3">Available Δ</th><th className="p-3">Reserved Δ</th><th className="p-3">Used Δ</th><th className="p-3">Note</th></tr></thead>
+          <tbody>{overview.credit_history.map(entry => <tr key={entry.id} className="border-t border-slate-100"><td className="p-3">{entry.student_id}</td><td className="p-3">{entry.category.replaceAll('_', ' ')}</td><td className="p-3">{entry.event_type.replaceAll('_', ' ')}</td><td className="p-3">{entry.available_delta}</td><td className="p-3">{entry.reserved_delta}</td><td className="p-3">{entry.used_delta}</td><td className="p-3">{entry.note || '—'}</td></tr>)}</tbody>
+        </table>
+      </div> : <p className="rounded-lg bg-slate-50 p-4 text-slate-600">No credit ledger entries yet.</p>}
+    </section>}
 
     {receipt && <article aria-labelledby="receipt-title" className="rounded-xl border border-blue-200 bg-blue-50 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="receipt-title" className="text-xl font-semibold">Receipt {receipt.receipt_number}</h2><button type="button" onClick={() => window.print()} className="rounded-lg border border-blue-300 px-3 py-2 font-semibold text-blue-800">Print receipt</button></div>

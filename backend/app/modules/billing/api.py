@@ -7,8 +7,9 @@ from sqlalchemy import case, func, select
 
 from app.api.dependencies import CurrentUser, DatabaseSession
 from app.modules.billing.models import CreditAccount, CreditLedger, CreditLot, Invoice, Payment
-from app.modules.billing.schemas import InvoiceCreate, InvoiceRead, PaymentCreate, PaymentRead, RefundCreate
+from app.modules.billing.schemas import CreditAdjustment, InvoiceCreate, InvoiceRead, PaymentCreate, PaymentRead, RefundCreate
 from app.modules.billing.service import (
+    apply_credit_adjustment,
     ensure_credit_account,
     issue_invoice_credits,
     new_reference,
@@ -270,3 +271,19 @@ def get_receipt(payment_id: int, db: DatabaseSession, user: CurrentUser) -> dict
     }
 
 
+@router.post("/credits/adjustments", status_code=201)
+def adjust_credits(payload: CreditAdjustment, db: DatabaseSession, user: CurrentUser) -> dict:
+    if user.role != "manager":
+        raise HTTPException(status_code=403, detail="Only managers can adjust lesson credits.")
+    student = db.get(Account, payload.student_id)
+    if student is None or student.role != "student":
+        raise HTTPException(status_code=404, detail="Student account not found.")
+    entry = apply_credit_adjustment(
+        db, student_id=payload.student_id, category=payload.category,
+        credits=payload.credits, idempotency_key=payload.idempotency_key,
+        reason=payload.reason, actor_id=user.id, expires_at=payload.expires_at,
+    )
+    db.commit()
+    return {"id": entry.id, "student_id": entry.student_id, "category": entry.category,
+            "available_delta": entry.available_delta, "event_type": entry.event_type,
+            "idempotency_key": entry.idempotency_key}

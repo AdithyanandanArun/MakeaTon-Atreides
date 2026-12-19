@@ -59,6 +59,128 @@ def _credit_account(db: Session, student_id: int, category: str, *, create: bool
     return account
 
 
+def reserve_credit(db: Session, booking) -> CreditLedger | None:
+    """Reserve one unexpired practical/test credit; safe to retry for a booking.
+
+    The caller creates the booking in the same transaction. The per-student,
+    per-category account row is locked before selecting a lot, serializing two
+    bookings that try to spend the last credit concurrently.
+    """
+    if getattr(booking, "kind", None) in NON_BILLABLE_KINDS:
+        return None
+    if getattr(booking, "kind", None) not in {"practical", "test"}:
+        return None
+    existing = db.scalar(select(CreditLedger).where(
+        CreditLedger.booking_id == booking.id, CreditLedger.event_type == "reserve"
+    ))
+    if existing is not None:
+        return existing
+    account = _credit_account(db, booking.student_id, booking.category)
+    if account is None:
+        raise HTTPException(status_code=409, detail="No lesson credits are available for this category.")
+    # A duplicate request may have waited for the same account lock. Recheck
+    # after acquiring it so that only one unit is reserved for this booking.
+    existing = db.scalar(select(CreditLedger).where(
+        CreditLedger.booking_id == booking.id, CreditLedger.event_type == "reserve"
+    ))
+    if existing is not None:
+        return existing
+    now = _now()
+    lot = db.scalar(
+        select(CreditLot)
+        .where(
+            CreditLot.account_id == account.id,
+            CreditLot.available_credits > 0,
+            (CreditLot.expires_at.is_(None) | (CreditLot.expires_at > now)),
+        )
+        .order_by(CreditLot.expires_at.asc().nulls_last(), CreditLot.id.asc())
+        .with_for_update()
+        .limit(1)
+    )
+    if lot is None:
+        raise HTTPException(status_code=409, detail="No unexpired lesson credits are available for this category.")
+    lot.available_credits -= 1
+    lot.reserved_credits += 1
+    ledger = CreditLedger(
+        student_id=booking.student_id,
+        category=booking.category,
+        event_type="reserve",
+        credit_lot_id=lot.id,
+        booking_id=booking.id,
+        available_delta=-1,
+        reserved_delta=1,
+        note=f"Reserved for booking {booking.id}",
+    )
+    db.add(ledger)
+    db.flush()
+    return ledger
+
+
+def settle_credit(db: Session, booking) -> CreditLedger | None:
+    """Settle after the booking status changes: complete/no-show consumes, cancel releases.
+
+    Repeated terminal status updates are idempotent. A cancellation restores an
+    unexpired credit; a cancellation after its lot expired releases the hold
+    without making the credit spendable again. No-show consumes the credit.
+    """
+    if getattr(booking, "kind", None) in NON_BILLABLE_KINDS:
+        return None
+    status = getattr(booking, "status", None)
+    terminal_events = {"completed": "complete", "no_show": "no_show", "cancelled": "cancel_release"}
+    event_type = terminal_events.get(status)
+    if event_type is None:
+        return None
+    existing = db.scalar(select(CreditLedger).where(
+        CreditLedger.booking_id == booking.id,
+        CreditLedger.event_type.in_(("complete", "no_show", "cancel_release", "expired_release")),
+    ))
+    if existing is not None:
+        return existing
+    reservation = db.scalar(select(CreditLedger).where(
+        CreditLedger.booking_id == booking.id, CreditLedger.event_type == "reserve"
+    ))
+    if reservation is None or reservation.credit_lot_id is None:
+        raise HTTPException(status_code=409, detail="The booking has no reserved lesson credit to settle.")
+    account = _credit_account(db, booking.student_id, booking.category)
+    if account is None:
+        raise HTTPException(status_code=409, detail="The booking has no credit account to settle.")
+    existing = db.scalar(select(CreditLedger).where(
+        CreditLedger.booking_id == booking.id,
+        CreditLedger.event_type.in_(("complete", "no_show", "cancel_release", "expired_release")),
+    ))
+    if existing is not None:
+        return existing
+    lot = db.scalar(select(CreditLot).where(CreditLot.id == reservation.credit_lot_id).with_for_update())
+    if lot is None or lot.reserved_credits < 1:
+        raise HTTPException(status_code=409, detail="The reserved lesson credit is no longer available to settle.")
+    lot.reserved_credits -= 1
+    available_delta = 0
+    reserved_delta = -1
+    used_delta = 0
+    if status in {"completed", "no_show"}:
+        lot.used_credits += 1
+        used_delta = 1
+    elif _is_unexpired(lot.expires_at):
+        lot.available_credits += 1
+        available_delta = 1
+    else:
+        event_type = "expired_release"
+    ledger = CreditLedger(
+        student_id=booking.student_id,
+        category=booking.category,
+        event_type=event_type,
+        credit_lot_id=lot.id,
+        booking_id=booking.id,
+        available_delta=available_delta,
+        reserved_delta=reserved_delta,
+        used_delta=used_delta,
+        note=f"Booking {booking.id} status changed to {status}",
+    )
+    db.add(ledger)
+    db.flush()
+    return ledger
+
+
 def ensure_credit_account(db: Session, student_id: int, category: str) -> CreditAccount:
     """Create the lock row before a package is purchased or adjusted."""
     account = _credit_account(db, student_id, category, create=True)
@@ -103,6 +225,76 @@ def issue_invoice_credits(db: Session, invoice: Invoice) -> CreditLedger | None:
     db.add(ledger)
     db.flush()
     return ledger
+
+
+def apply_credit_adjustment(
+    db: Session,
+    *,
+    student_id: int,
+    category: str,
+    credits: int,
+    idempotency_key: str,
+    reason: str,
+    actor_id: int,
+    expires_at: datetime | None = None,
+) -> CreditLedger:
+    """Apply a staff-authorized positive or negative adjustment with audit history."""
+    previous = db.scalar(select(CreditLedger).where(CreditLedger.idempotency_key == idempotency_key))
+    if previous is not None:
+        return previous
+    account = ensure_credit_account(db, student_id, category)
+    # Recheck after serializing on the account row to make repeated staff
+    # requests idempotent even when both arrive before either one commits.
+    previous = db.scalar(select(CreditLedger).where(CreditLedger.idempotency_key == idempotency_key))
+    if previous is not None:
+        return previous
+    now = _now()
+    if credits > 0:
+        lot = CreditLot(
+            account_id=account.id, student_id=student_id, category=category,
+            original_credits=credits, available_credits=credits, expires_at=expires_at,
+        )
+        db.add(lot)
+        db.flush()
+        ledger = CreditLedger(
+            student_id=student_id, category=category, event_type="adjustment",
+            credit_lot_id=lot.id, available_delta=credits, idempotency_key=idempotency_key,
+            note=reason, created_by_id=actor_id,
+        )
+        db.add(ledger)
+        db.flush()
+        return ledger
+
+    remaining = -credits
+    lots = db.scalars(
+        select(CreditLot).where(
+            CreditLot.account_id == account.id,
+            CreditLot.available_credits > 0,
+            (CreditLot.expires_at.is_(None) | (CreditLot.expires_at > now)),
+        ).order_by(CreditLot.expires_at.asc().nulls_last(), CreditLot.id.asc()).with_for_update()
+    ).all()
+    if sum(lot.available_credits for lot in lots) < remaining:
+        raise HTTPException(status_code=409, detail="Adjustment exceeds the student's available credits.")
+    db.flush()
+    first_entry = None
+    for lot in lots:
+        take = min(lot.available_credits, remaining)
+        if take <= 0:
+            continue
+        lot.available_credits -= take
+        ledger = CreditLedger(
+            student_id=student_id, category=category, event_type="adjustment",
+            credit_lot_id=lot.id, available_delta=-take,
+            idempotency_key=idempotency_key if first_entry is None else f"{idempotency_key}:{lot.id}",
+            note=reason, created_by_id=actor_id,
+        )
+        db.add(ledger)
+        first_entry = first_entry or ledger
+        remaining -= take
+        if remaining == 0:
+            break
+    db.flush()
+    return first_entry
 
 
 def reverse_refunded_credits(db: Session, invoice: Invoice, refund_amount: Decimal, actor_id: int) -> None:

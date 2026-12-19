@@ -41,6 +41,29 @@ class RefundCreate(BaseModel):
     reference: str | None = Field(default=None, max_length=160)
 
 
+class CreditAdjustment(BaseModel):
+    student_id: int = Field(gt=0)
+    category: Category
+    credits: int = Field(ge=-100, le=100)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    expires_at: datetime | None = None
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("expires_at")
+    @classmethod
+    def require_aware_expiry(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.utcoffset() is None:
+            raise ValueError("Datetime values must include a timezone offset.")
+        return value
+
+    @field_validator("credits")
+    @classmethod
+    def require_nonzero_adjustment(cls, value: int) -> int:
+        if value == 0:
+            raise ValueError("Credit adjustment must be nonzero.")
+        return value
+
+
 class InvoiceRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
