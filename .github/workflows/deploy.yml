@@ -54,3 +54,24 @@ jobs:
           curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health/db
           curl -fsS http://127.0.0.1:8000/sign-in | grep -F '/assets/'
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/route-that-does-not-exist)" = 404
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/tests/package-lock.json
+      - name: Exercise six roles against a seeded, disposable application
+        env:
+          PGPASSWORD: ci_password
+          DATABASE_URL: postgresql+psycopg://firstgear:ci_password@127.0.0.1:5432/firstgear_browser
+        run: |
+          createdb -h 127.0.0.1 -U firstgear firstgear_browser
+          export FIRSTGEAR_DEMO_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$FIRSTGEAR_DEMO_PASSWORD"
+          (cd backend && alembic upgrade head && python -m app.demo)
+          docker run -d --name firstgear-browser --network host -e DATABASE_URL -e PORT=8195 firstgear-ci
+          trap 'docker rm -f firstgear-browser' EXIT
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8195/health/db
+          cd frontend/tests
+          npm ci
+          npx playwright install --with-deps chromium
+          npm test

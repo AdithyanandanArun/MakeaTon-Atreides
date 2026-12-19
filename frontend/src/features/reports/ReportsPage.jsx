@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { period, reportQuery } from "../../app/businessDates";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const money = (amount) =>
   new Intl.NumberFormat("en-IN", {
@@ -6,21 +7,6 @@ const money = (amount) =>
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(Number(amount || 0));
-
-function defaultRange() {
-  const end = new Date();
-  const start = new Date(end.getFullYear(), end.getMonth(), 1);
-  const localDate = (date) =>
-    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  return { start: localDate(start), end: localDate(end) };
-}
-
-function reportQuery(range) {
-  const startAt = new Date(`${range.start}T00:00:00.000Z`);
-  const endAt = new Date(`${range.end}T00:00:00.000Z`);
-  endAt.setUTCDate(endAt.getUTCDate() + 1);
-  return `start_at=${encodeURIComponent(startAt.toISOString())}&end_at=${encodeURIComponent(endAt.toISOString())}`;
-}
 
 function download(content, filename, type) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -36,7 +22,7 @@ function download(content, filename, type) {
 export default function ReportsPage({ user, request }) {
   const isStaff = ["manager", "staff"].includes(user?.role);
   const isManager = user?.role === "manager";
-  const [range, setRange] = useState(defaultRange);
+  const [range, setRange] = useState(() => period());
   const [report, setReport] = useState(null);
   const [expenses, setExpenses] = useState([]);
   const [expenseForm, setExpenseForm] = useState({
@@ -49,8 +35,10 @@ export default function ReportsPage({ user, request }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const requestId = useRef(0);
   const load = useCallback(async () => {
     if (!request || !isStaff) return;
+    const current = ++requestId.current;
     setError("");
     try {
       const query = reportQuery(range);
@@ -58,10 +46,12 @@ export default function ReportsPage({ user, request }) {
         request(`/reports/summary?${query}`),
         request(`/reports/expenses?${query}`),
       ]);
+      if (current !== requestId.current) return;
       setReport(summary);
       setExpenses(rows);
       setStatus("Reports are up to date.");
     } catch (cause) {
+      if (current !== requestId.current) return;
       setStatus("Reports could not be loaded.");
       setError(cause.message || "Please try again.");
     }
@@ -193,8 +183,10 @@ export default function ReportsPage({ user, request }) {
         className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5"
       >
         <div className="flex flex-wrap items-end gap-3">
+          {[[1, "Today"], ["week", "This week"], [7, "Last 7 days"], [0, "Month to date"]].map(([days,label]) =>
+            <button type="button" key={label} className="rounded-lg border px-3 py-2 text-blue-800" onClick={() => setRange(period(days))}>{label}</button>)}
           <label className="grid gap-1 text-sm">
-            From
+            From (IST)
             <input
               required
               type="date"
@@ -266,10 +258,10 @@ export default function ReportsPage({ user, request }) {
             use recorded pass/fail results.
           </p>
         </div>
-        {!!report?.financial_basis?.payroll_missing_rate_count && (
+        {!!report?.data_quality?.payroll_missing_rate_count && (
           <p role="alert">
             Missing pay rates for{" "}
-            {report.financial_basis.payroll_missing_rate_count} entries. Payroll
+            {report.data_quality.payroll_missing_rate_count} entries. Payroll
             may be understated.
           </p>
         )}

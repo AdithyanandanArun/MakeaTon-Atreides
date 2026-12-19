@@ -50,7 +50,7 @@ main .tracking-widest { letter-spacing: .09em; font-size: 11px; }
 .brand-row { padding: 30px 26px 10px; }
 .wordmark { display: inline-flex; gap: 9px; align-items: center; color: #101f3c; font-size: 23px; font-weight: 790; letter-spacing: -.055em; }
 .sidebar nav { padding: 0 16px 28px; }
-.sidebar nav p { color: #748198; font-size: 10.5px; font-weight: 680; letter-spacing: .105em; text-transform: uppercase; margin: 30px 14px 10px; }
+.sidebar nav p { color: #58667d; font-size: 10.5px; font-weight: 680; letter-spacing: .105em; text-transform: uppercase; margin: 30px 14px 10px; }
 .sidebar nav a, .sidebar-user { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 520; }
 .sidebar nav a { color: #485871; border-radius: 9px; padding: 12px 14px; margin: 3px 0; transition: background .15s; }
 .sidebar nav a svg { color: #65758d; }

@@ -1,3 +1,4 @@
+import { announceSessionChange } from '../../api/session';
 import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Avatar, Icon, shortcuts } from '../../app/Navigation.jsx';
@@ -17,6 +18,7 @@ export function AccountPage() {
     setError('');
     try {
       await apiRequest(path, { method, body });
+      announceSessionChange();
       navigate('/sign-in', { replace: true });
     } catch (failure) {
       if (failure.status === 401) navigate('/sign-in', { replace: true });

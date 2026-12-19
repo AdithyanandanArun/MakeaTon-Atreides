@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiRequest } from '../../api/client.js';
 
 const apiOrigin = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
-const documentTypes = ['identity', 'address', 'learner_licence', 'driving_licence'];
+const documentTypes = ['identity', 'address', 'photo', 'learner_licence', 'driving_licence'];
 
 export function StudentDocumentsPage() {
   const [studentId, setStudentId] = useState(null);
@@ -25,6 +25,7 @@ export function StudentDocumentsPage() {
 
 export function DocumentWorkspace({ studentId, staff = false }) {
   const path = `/api/v1/students/${studentId}/documents`;
+  const [kind, setKind] = useState('identity');
   const [checklist, setChecklist] = useState(null);
   const [history, setHistory] = useState({});
   const [error, setError] = useState('');
@@ -53,6 +54,7 @@ export function DocumentWorkspace({ studentId, staff = false }) {
       setChecklist(await apiRequest(path));
       setHistory({});
       form.reset();
+      if (!documentId) setKind("identity");
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -75,10 +77,10 @@ export function DocumentWorkspace({ studentId, staff = false }) {
       ? 'Pending verification · ' + checklist.missing.join(', ').replaceAll('_', ' ')
       : 'All required documents verified'}</p>}
     <form className="auth-form form-columns" onSubmit={update}>
-      <label>Document type<select name="kind">{documentTypes.map(kind =>
+      <label>Document type<select name="kind" value={kind} onChange={e=>setKind(e.target.value)}>{documentTypes.map(kind =>
         <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}</select></label>
-      <label>File<input type="file" name="file" accept=".pdf,.jpeg,.jpg,.png" required /></label>
-      <p className="text-sm text-slate-600">PDF, JPEG or PNG up to 8 MiB</p>
+      <label>File<input type="file" name="file" key={kind} accept={kind === "photo" ? "image/jpeg,image/png" : ".pdf,.jpeg,.jpg,.png"} required /></label>
+      <p className="text-sm text-slate-600">{kind === "photo" ? "JPEG or PNG" : "PDF, JPEG or PNG"} up to 8 MiB</p>
       <button disabled={pending}>Upload document</button>
     </form>
     <ul className="grid gap-4 lg:grid-cols-2">

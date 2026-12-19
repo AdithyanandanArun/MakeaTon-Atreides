@@ -554,7 +554,7 @@ export function AssessmentPage() {
             <div className="grid gap-3 sm:grid-cols-3">
               <select
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={qForm.question_type}
+                aria-label="Question type" value={qForm.question_type}
                 onChange={(e) => setQForm({ ...qForm, question_type: e.target.value })}
               >
                 <option value="mcq">Multiple Choice</option>
@@ -569,7 +569,7 @@ export function AssessmentPage() {
               />
               <select
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={qForm.difficulty}
+                aria-label="Question difficulty" value={qForm.difficulty}
                 onChange={(e) => setQForm({ ...qForm, difficulty: e.target.value })}
               >
                 <option value="easy">Easy</option>
@@ -650,7 +650,7 @@ export function AssessmentPage() {
             <div className="grid gap-3 sm:grid-cols-3">
               <select
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={examForm.exam_type}
+                aria-label="New exam type" value={examForm.exam_type}
                 onChange={(e) => setExamForm({ ...examForm, exam_type: e.target.value })}
               >
                 <option value="road_sign_quiz">Road-Sign Quiz</option>

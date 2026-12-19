@@ -120,7 +120,7 @@ export default function Calls() {
           A team member places the call manually. No automated dialling.
         </p>
         <Action
-          path="/notifications/calls"
+          path="/notifications/calls" unique
           label={student ? "Request callback" : "Schedule call"}
           reset
           onDone={load}

@@ -1,3 +1,4 @@
+import { announceSessionChange } from '../../api/session';
 import { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 
@@ -16,7 +17,8 @@ export function SignInPage() {
     setPending(true);
     try {
       const account = await apiRequest('/api/v1/auth/login', { method: 'POST', body });
-      if (account.role === 'student') {
+      announceSessionChange();
+      if (account.role === 'student' && next === '/home') {
         const preferences = await apiRequest('/api/v1/auth/me/booking-preferences');
         if (!preferences.configured) {
           navigate('/settings/booking-setup', { replace: true });

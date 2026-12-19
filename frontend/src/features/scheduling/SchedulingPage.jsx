@@ -1,7 +1,7 @@
 import {Capacity,Special} from '../../app/Training';
 import { Link } from 'react-router-dom';
 import LessonRecord from '../../app/LessonRecord'
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './SchedulingPage.css';
 
 const categories = [
@@ -174,7 +174,21 @@ export default function SchedulingPage({ user, request }) {
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  const searchVersion = useRef(0);
+  function clearSlots() {
+    searchVersion.current++;
+    setSelectedSlot(null);
+    setSlots([]);
+    setMessage('');
+    setProblem('');
+  }
+
   function patchBookingForm(field, value) {
+    clearSlots();
+    if (field === 'category') {
+      setBookingForm(current => ({ ...current, category: value, preferredInstructor: '', route: '', pickup: '', dropoff: '' }));
+      return;
+    }
     setBookingForm(current => ({ ...current, [field]: value }));
   }
 
@@ -190,24 +204,29 @@ export default function SchedulingPage({ user, request }) {
     setMessage('');
     setSelectedSlot(null);
     setSlots([]);
+    const version = ++searchVersion.current;
     const query = new URLSearchParams({
       category: bookingForm.category,
       kind: bookingForm.kind,
       start_at: zonedIso(bookingForm.date, bookingForm.from, timeZone),
       end_at: zonedIso(bookingForm.date, bookingForm.to, timeZone),
     });
-    if (isStaff && bookingForm.student) query.set("student_id", bookingForm.student);
+
     if (bookingForm.preferredInstructor) query.set('preferred_instructor_id', bookingForm.preferredInstructor);
     if (isStaff && bookingForm.student) query.set('student_id', bookingForm.student);
     if (bookingForm.route) query.set('route_id', bookingForm.route);
     if (bookingForm.pickup) query.set('pickup', bookingForm.pickup);
     if (bookingForm.dropoff) query.set('dropoff', bookingForm.dropoff);
     try {
-      const result = await request(`/scheduling/availability?${query}`);
+      const path = editingBooking
+        ? `/scheduling/bookings/${editingBooking.id}/alternatives?${new URLSearchParams({start_at:query.get('start_at'),end_at:query.get('end_at')})}`
+        : `/scheduling/availability?${query}`;
+      const result = await request(path);
+      if (version !== searchVersion.current) return;
       setSlots(Array.isArray(result) ? result : result?.items || []);
       if (!result?.length && !result?.items?.length) setMessage('No open slots in that window. Try another day or expand the time range.');
     } catch (error) {
-      setProblem(errorText(error));
+      if (version === searchVersion.current) setProblem(errorText(error));
     }
   }
 
@@ -375,9 +394,11 @@ export default function SchedulingPage({ user, request }) {
   }
 
   function startReschedule(booking) {
+    clearSlots();
     setEditingBooking(booking);
     setBookingForm(current => ({
       ...current,
+      student: '',
       category: booking.category,
       kind: booking.kind,
       date: dateInZone(booking.start_at, timeZone),
@@ -417,7 +438,7 @@ export default function SchedulingPage({ user, request }) {
     {!isInstructor && <Special user={user}/>}
     <nav className="schedule-tabs" aria-label="Scheduling sections">
       <button type="button" className={tab === 'calendar' ? 'is-active' : ''} onClick={() => setTab('calendar')}>Calendar</button>
-      {!isInstructor && <button type="button" className={tab === 'book' ? 'is-active' : ''} onClick={() => { setEditingBooking(null); setTab('book'); }}>Book a lesson</button>}
+      {!isInstructor && <button type="button" className={tab === 'book' ? 'is-active' : ''} onClick={() => { clearSlots(); setEditingBooking(null); setTab('book'); }}>Book a lesson</button>}
       <button type="button" className={tab === 'waitlist' ? 'is-active' : ''} onClick={() => setTab('waitlist')}>Waitlist</button>
       {isManager && <button type="button" className={tab === 'settings' ? 'is-active' : ''} onClick={() => setTab('settings')}>Settings</button>}
     </nav>
@@ -496,13 +517,13 @@ export default function SchedulingPage({ user, request }) {
       <SectionHeading eyebrow="FIND A TIME" title={editingBooking ? `Move booking #${editingBooking.id}` : 'Book a lesson'} detail={`Times shown in ${timeZone}. Practical lessons require verified learner eligibility and available credits.`} />
       <form className="schedule-form" onSubmit={findSlots}>
         <label>Lesson type
-          <select value={bookingForm.kind} onChange={event => patchBookingForm('kind', event.target.value)}>
+          <select disabled={Boolean(editingBooking)} value={bookingForm.kind} onChange={event => patchBookingForm('kind', event.target.value)}>
             {lessonKinds.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
             {isStaff && <option value="test">Driving test</option>}
           </select>
         </label>
         <label>Vehicle category
-          <select value={bookingForm.category} onChange={event => patchBookingForm('category', event.target.value)}>
+          <select disabled={Boolean(editingBooking)} value={bookingForm.category} onChange={event => patchBookingForm('category', event.target.value)}>
             {categories.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
           </select>
         </label>
@@ -510,26 +531,26 @@ export default function SchedulingPage({ user, request }) {
         <label>Search from<input type="time" required value={bookingForm.from} onChange={event => patchBookingForm('from', event.target.value)} /></label>
         <label>Search until<input type="time" required value={bookingForm.to} onChange={event => patchBookingForm('to', event.target.value)} /></label>
         <label>Preferred instructor <span className="schedule-optional">Optional</span>
-          <select value={bookingForm.preferredInstructor} onChange={event => patchBookingForm('preferredInstructor', event.target.value)}>
+          <select disabled={Boolean(editingBooking)} value={bookingForm.preferredInstructor} onChange={event => patchBookingForm('preferredInstructor', event.target.value)}>
             <option value="">Any available instructor</option>
             {instructors.filter(row => row.categories?.includes(bookingForm.category) && row.active !== false).map(row => <option key={row.id} value={row.id}>{row.name || `Instructor #${row.id}`}</option>)}
           </select>
         </label>
         <label>Training route{bookingForm.kind !== 'test' && <span className="schedule-required">Required</span>}
-          <select value={bookingForm.route} required={bookingForm.kind !== 'test'} onChange={event => setBookingForm(current => ({ ...current, route: event.target.value, pickup: '', dropoff: '' }))}>
+          <select disabled={Boolean(editingBooking)} value={bookingForm.route} required={bookingForm.kind !== 'test'} onChange={event => { clearSlots(); setBookingForm(current => ({ ...current, route: event.target.value, pickup: '', dropoff: '' })); }}>
             <option value="">{bookingForm.kind === 'test' ? 'No route' : 'Choose a route'}</option>
             {routes.filter(row => row.active !== false && row.categories?.includes(bookingForm.category)).map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
           </select>
         </label>
         {(bookingForm.kind !== 'test' || bookingForm.route) && <>
           <label>Pickup point
-            <select required={bookingForm.kind !== 'test' || Boolean(bookingForm.route)} disabled={!selectedRoute} value={bookingForm.pickup} onChange={event => patchBookingForm('pickup', event.target.value)}>
+            <select required={bookingForm.kind !== 'test' || Boolean(bookingForm.route)} disabled={Boolean(editingBooking) || !selectedRoute} value={bookingForm.pickup} onChange={event => patchBookingForm('pickup', event.target.value)}>
               <option value="">{selectedRoute ? 'Choose a pickup' : 'Choose a route first'}</option>
               {(selectedRoute?.pickups || []).map(point => <option value={point} key={point}>{point}</option>)}
             </select>
           </label>
           <label>Drop-off point
-            <select required={bookingForm.kind !== 'test' || Boolean(bookingForm.route)} disabled={!selectedRoute} value={bookingForm.dropoff} onChange={event => patchBookingForm('dropoff', event.target.value)}>
+            <select required={bookingForm.kind !== 'test' || Boolean(bookingForm.route)} disabled={Boolean(editingBooking) || !selectedRoute} value={bookingForm.dropoff} onChange={event => patchBookingForm('dropoff', event.target.value)}>
               <option value="">{selectedRoute ? 'Choose a drop-off' : 'Choose a route first'}</option>
               {(selectedRoute?.dropoffs || []).map(point => <option value={point} key={point}>{point}</option>)}
             </select>
@@ -538,7 +559,7 @@ export default function SchedulingPage({ user, request }) {
         {isStaff && !editingBooking && <label>Student ID<input type="number" min="1" required={bookingForm.kind !== 'test'} value={bookingForm.student} onChange={event => patchBookingForm('student', event.target.value)} /></label>}
         <div className="schedule-form-actions">
           <button className="schedule-button-primary" type="submit">Find available times</button>
-          {editingBooking && <button className="schedule-button-quiet" type="button" onClick={() => { setEditingBooking(null); setTab('calendar'); }}>Stop rescheduling</button>}
+          {editingBooking && <button className="schedule-button-quiet" type="button" onClick={() => { clearSlots(); setEditingBooking(null); setTab('calendar'); }}>Stop rescheduling</button>}
         </div>
       </form>
 

@@ -1,3 +1,4 @@
+import { period, reportQuery } from "../../app/businessDates";
 import { baseUrl } from "../../api/client";
 import { useRef, useCallback, useEffect, useState } from "react";
 
@@ -20,16 +21,6 @@ function makeKey() {
   );
 }
 
-function dateRange() {
-  const end = new Date();
-  const start = new Date(end);
-  start.setDate(start.getDate() - 30);
-  return {
-    start: start.toISOString().slice(0, 10),
-    end: end.toISOString().slice(0, 10),
-  };
-}
-
 export default function BillingPage({ user, request }) {
   const isStaff = ["manager", "staff"].includes(user?.role);
   const isManager = user?.role === "manager";
@@ -41,7 +32,7 @@ export default function BillingPage({ user, request }) {
   });
   const [audit, setAudit] = useState(null);
   const [summary, setSummary] = useState({ revenue: 0, outstanding: 0 });
-  const [range, setRange] = useState(dateRange);
+  const [range, setRange] = useState(() => period(31));
   const [status, setStatus] = useState("Loading billing records…");
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState(null);
@@ -93,22 +84,12 @@ export default function BillingPage({ user, request }) {
         ...data,
       });
       if (isStaff) {
-        const from = new Date(`${range.start}T00:00:00+05:30`).toISOString();
-        const until = new Date(`${range.end}T00:00:00+05:30`);
-        until.setUTCDate(until.getUTCDate() + 1);
-        const totals = await request(
-          `/billing/summary?start_at=${encodeURIComponent(from)}&end_at=${encodeURIComponent(until.toISOString())}`,
-        );
+        const query = reportQuery(range);
+        const [totals, reconciliation] = await Promise.all([
+          request('/billing/summary?' + query), request('/billing/reconciliation?' + query),
+        ]);
         setSummary(totals);
-        setAudit(
-          await request(
-            "/billing/reconciliation?" +
-              new URLSearchParams({
-                start_at: from,
-                end_at: until.toISOString(),
-              }),
-          ),
-        );
+        setAudit(reconciliation);
       }
       setStatus("Billing records are up to date.");
     } catch (cause) {
@@ -191,6 +172,7 @@ export default function BillingPage({ user, request }) {
 
   function recordPayment(event) {
     event.preventDefault();
+    if (!confirm(`Record payment of ${money(paymentForm.amount)} for invoice #${paymentForm.invoice_id}?`)) return;
     submit(async () => {
       await request(
         `/billing/invoices/${Number(paymentForm.invoice_id)}/payments`,
@@ -216,6 +198,7 @@ export default function BillingPage({ user, request }) {
 
   function recordRefund(event) {
     event.preventDefault();
+    if (!confirm(`Record refund of ${money(refundForm.amount)} for invoice #${refundForm.invoice_id}?`)) return;
     submit(async () => {
       await request(
         `/billing/invoices/${Number(refundForm.invoice_id)}/refunds`,

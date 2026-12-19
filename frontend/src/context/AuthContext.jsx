@@ -2,6 +2,8 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 
+import { observeSessionChange } from '../api/session.js';
+
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
@@ -9,6 +11,10 @@ export function AuthProvider({ children }) {
   const [account, setAccount] = useState(null);
   const [error, setError] = useState('');
   const isPublic = ['/activate', '/project', '/sign-in', '/sign-up'].includes(pathname);
+
+  useEffect(() => {
+    if (!isPublic) return observeSessionChange(() => window.location.replace('/home'));
+  }, [isPublic]);
 
   useEffect(() => {
     if (isPublic) {

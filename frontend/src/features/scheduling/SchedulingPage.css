@@ -14,7 +14,7 @@
 .schedule-summary article { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; padding: 17px 19px; border: 1px solid var(--schedule-line); border-radius: 14px; background: #fff; }
 .schedule-summary article > span { color: var(--schedule-muted); font-size: 0.86rem; font-weight: 650; }
 .schedule-summary strong { grid-column: 2; grid-row: 1 / span 2; font-size: 1.7rem; letter-spacing: -0.04em; }
-.schedule-summary small { margin-top: 4px; color: #75879a; font-size: 0.75rem; }
+.schedule-summary small { margin-top: 4px; color: #526579; font-size: 0.75rem; }
 
 .schedule-feedback { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 18px; padding: 12px 15px; border: 1px solid #a6dbc2; border-radius: 10px; color: #155b43; background: #eef9f3; font-size: 0.9rem; }
 .schedule-feedback.is-error { border-color: #efb7b7; color: #8b2828; background: #fff3f2; }
@@ -46,7 +46,7 @@
 .schedule-day-header span { overflow: hidden; color: #5e7285; font-size: 0.77rem; font-weight: 700; text-overflow: ellipsis; text-transform: uppercase; }
 .schedule-day-header strong { display: inline-grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border-radius: 50%; color: #fff; background: var(--accent); font-size: 0.8rem; }
 .schedule-day-bookings { display: grid; align-content: start; gap: 9px; min-height: 184px; padding: 9px; }
-.schedule-empty-day { margin: 8px 0; color: #8292a2; font-size: 0.77rem; text-align: center; }
+.schedule-empty-day { margin: 8px 0; color: #526579; font-size: 0.77rem; text-align: center; }
 .schedule-booking-card { min-width: 0; padding: 11px 10px; border: 1px solid #cae7dc; border-left: 3px solid #16825f; border-radius: 9px; background: #f2faf6; }
 .schedule-booking-card.kind-test { border-color: #d8d0ed; border-left-color: #7357a4; background: #f8f6fc; }
 .schedule-booking-card.kind-maintenance { border-color: #f0d5af; border-left-color: #bd7322; background: #fff9f0; }
@@ -55,7 +55,7 @@
 .schedule-booking-card h3 { margin: 7px 0 8px; color: #123d31; font-size: 0.88rem; line-height: 1.25; }
 .schedule-booking-card dl { display: grid; gap: 5px; margin: 0; }
 .schedule-booking-card dl > div { display: flex; flex-wrap: wrap; gap: 3px 5px; font-size: 0.71rem; line-height: 1.35; }
-.schedule-booking-card dt { color: #64786f; }
+.schedule-booking-card dt { color: #4a6257; }
 .schedule-booking-card dd { margin: 0; color: #2b443a; font-weight: 650; overflow-wrap: anywhere; }
 .schedule-status { display: inline-block; width: fit-content; padding: 3px 7px; border-radius: 999px; color: #255e49; background: #dff2e8; font-size: 0.65rem; font-weight: 800; line-height: 1.35; text-transform: capitalize; white-space: nowrap; }
 .schedule-status-attended { color: #345f83; background: #e3eef8; }

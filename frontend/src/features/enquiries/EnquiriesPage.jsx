@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 const SOURCES = [
   ["walk_in", "Walk-in"],
   ["phone", "Phone"],
+  ["whatsapp", "WhatsApp"],
+  ["parent", "Parent"],
   ["website", "Website"],
   ["referral", "Referral"],
   ["social_media", "Social media"],
@@ -414,7 +416,7 @@ export default function EnquiriesPage({ user, request }) {
             </span>
           </div>
         </div>
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-4 overflow-x-auto" role="region" aria-label="Conversions by source" tabIndex={0}>
           <table className="w-full min-w-[32rem] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-slate-600">

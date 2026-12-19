@@ -2,5 +2,9 @@
   "dependencies": {
     "@axe-core/playwright": "^4.14.1",
     "playwright": "^1.66.1"
+  },
+  "name": "firstgear-browser-tests",
+  "scripts": {
+    "test": "node dates.mjs && node session.mjs && node navigation.mjs && node move.mjs && node matrix.mjs && node admission.mjs"
   }
 }

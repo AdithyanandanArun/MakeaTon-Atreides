@@ -246,7 +246,7 @@ export function LearningCentrePage() {
                     <button
                       type="button"
                       onClick={() => handleProgressUpdate(resource.id, 'in_progress', 50)}
-                      className="rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700"
+                      className="rounded-lg bg-amber-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700"
                     >
                       Start
                     </button>

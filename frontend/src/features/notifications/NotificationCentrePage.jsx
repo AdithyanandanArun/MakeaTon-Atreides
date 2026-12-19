@@ -172,7 +172,7 @@ export function NotificationCentrePage() {
       </div>
 
       {loading ? (
-        <p className="text-slate-500">Loading notifications…</p>
+        <p className="text-slate-600">Loading notifications…</p>
       ) : notifications.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-6 text-slate-600">
           No notifications match these filters.
@@ -197,7 +197,7 @@ export function NotificationCentrePage() {
                         Unread
                       </span>
                     )}
-                    <span className="text-xs text-slate-500">
+                    <span className="text-xs text-slate-600">
                       {new Date(n.created_at).toLocaleString()}
                     </span>
                   </div>
@@ -254,7 +254,7 @@ export function NotificationCentrePage() {
               />
               <select
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={emitForm.event_type}
+                aria-label="Notification type" value={emitForm.event_type}
                 onChange={(e) => setEmitForm({ ...emitForm, event_type: e.target.value })}
               >
                 {EVENT_TYPES.map((ev) => (
@@ -306,7 +306,7 @@ export function NotificationCentrePage() {
 
           <div className="rounded-xl border border-slate-200 bg-white p-6">
             <h2 className="text-lg font-semibold">Optional External Adapters</h2>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-600">
               Email, SMS and WhatsApp stay optional behind replaceable adapters.
             </p>
             <ul className="mt-4 space-y-2 text-sm">
