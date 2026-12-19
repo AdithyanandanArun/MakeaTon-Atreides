@@ -4,6 +4,8 @@ import { Link, useParams } from 'react-router-dom';
 import { apiRequest } from '../../api/client.js';
 import { ApplicationSummary } from './LicenceApplicationsPage.jsx';
 
+const apiOrigin = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
+
 export function RtoApplicationsPage() {
   const { studentId } = useParams();
   const path = `/api/v1/students/${studentId}/licensing`;
@@ -11,6 +13,17 @@ export function RtoApplicationsPage() {
   const [documents, setDocuments] = useState(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [kind, setKind] = useState('learner');
+  const [paperwork, setPaperwork] = useState(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setPaperwork(null);
+    apiRequest(`${path}/paperwork?kind=${kind}`, { signal: controller.signal })
+      .then(setPaperwork)
+      .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, [path, kind]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -41,18 +54,23 @@ export function RtoApplicationsPage() {
   return <section className="max-w-2xl">
     <h1 className="mb-6 text-3xl font-bold">Licence applications for student #{studentId}</h1>
     <Link className="underline" to={`/students/${studentId}/documents`}>Review supporting documents</Link>
-    {documents?.missing.length > 0 && <p className="my-3">Pending verification · {documents.missing.join(', ')}</p>}
+    {paperwork && <dl className="my-4 grid gap-2 rounded border border-slate-200 bg-white p-4">
+      <div><dt className="font-semibold">Student</dt><dd>{paperwork.display_name}</dd></div>
+      <div><dt className="font-semibold">Contact</dt><dd>{paperwork.email} · {paperwork.phone}</dd></div>
+      <div><dt className="font-semibold">Pending verification</dt><dd>{paperwork.missing_documents.join(', ') || 'None'}</dd></div>
+    </dl>}
     {error && <p className="my-3" role="alert">{error}</p>}
     <form className="auth-form my-6 max-w-md" onSubmit={event => submit(
       event, path, 'POST', values => ({ category: values.get('category'), kind: values.get('kind') }),
     )}>
       <label>Category<select name="category"><option value="two_wheeler">Two-wheeler</option><option value="four_wheeler">Four-wheeler</option></select></label>
-      <label>Licence type<select name="kind"><option value="learner">Learner licence</option><option value="driving">Driving licence</option></select></label>
+      <label>Licence type<select name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="learner">Learner licence</option><option value="driving">Driving licence</option></select></label>
       <button disabled={pending}>Prepare application</button>
     </form>
     <div className="grid gap-4">
       {applications.map(application => <article key={application.id} className="rounded border border-slate-200 bg-white p-4">
         <ApplicationSummary application={application} />
+        <a className="my-2 inline-block underline" href={`${apiOrigin}${path}/${application.id}/paperwork`}>Download preparation worksheet</a>
         <ApplicationAction application={application} path={`${path}/${application.id}`} documents={documents}
           pending={pending} submit={submit} />
       </article>)}

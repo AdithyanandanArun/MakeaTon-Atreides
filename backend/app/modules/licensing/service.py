@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.integrations import operations
+from app.integrations.rto.gateway import RtoGateway
 from app.modules.documents import service as documents
 from app.modules.documents.models import DocumentKind
 from app.modules.identity.models import Account
@@ -85,13 +86,15 @@ def get_application(db: Session, student_id: int, application_id: int, *, lock: 
     return application
 
 
-def record_submission(db: Session, application: Application, reference: str) -> None:
+def record_submission(db: Session, application: Application, reference: str,
+                      gateway: RtoGateway) -> None:
     if application.external_reference == reference and application.status != "prepared":
         return
     if application.status != "prepared":
         raise HTTPException(409, "This application has already been submitted.")
     evidence_for(db, application.student_id, application.kind)
-    application.external_reference = reference
+    receipt = gateway.record_submission(application.id, reference)
+    application.external_reference = receipt.external_reference
     application.status = "submitted"
     db.commit()
 
