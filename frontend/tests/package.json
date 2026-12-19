@@ -5,6 +5,6 @@
   },
   "name": "firstgear-browser-tests",
   "scripts": {
-    "test": "node dates.mjs && node session.mjs && node navigation.mjs && node move.mjs && node matrix.mjs && node admission.mjs"
+    "test": "node dates.mjs && node session.mjs && node navigation.mjs && node move.mjs && node matrix.mjs && node admission.mjs && node student-setup.mjs"
   }
 }
