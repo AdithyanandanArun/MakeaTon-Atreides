@@ -1,4 +1,5 @@
 import { period, reportQuery } from "../../app/businessDates";
+import PayrollPanel from "./PayrollPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const money = (amount) =>
@@ -135,6 +136,7 @@ export default function ReportsPage({ user, request }) {
 
   const totals = report?.totals || {};
   const financials = report?.financials || {};
+  const breakdowns = report?.breakdowns || {};
   const cards = [
     ["Enrollments", totals.enrollments],
     ["Attendance", totals.attendance],
@@ -350,6 +352,32 @@ export default function ReportsPage({ user, request }) {
           </table>
         </div>
       </section>
+
+      <section aria-labelledby="breakdowns-title" className="space-y-3">
+        <h2 id="breakdowns-title" className="text-xl font-semibold">Breakdowns</h2>
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {[
+            ["By service (cash)", breakdowns.by_service, (r) => `${r.service} · ${r.category}`, (r) => money(r.collections)],
+            ["By payment method (cash)", breakdowns.by_method, (r) => r.method.replace("_", " "), (r) => money(r.collections)],
+            ["By learner (cash)", breakdowns.by_learner, (r) => r.student_name, (r) => money(r.collections)],
+            ["Tax (invoiced)", breakdowns.tax, (r) => `${r.treatment.replace("_", " ")} @ ${r.rate}% on ${money(r.taxable)}`, (r) => money(r.tax)],
+            ["Fees (invoiced)", breakdowns.fees, (r) => `${r.kind.replace("_", " ")} (tax ${money(r.tax)})`, (r) => money(r.total)],
+            ["Payroll", breakdowns.payroll && Object.entries(breakdowns.payroll).map(([pool, v]) => ({ pool, ...v })),
+              (r) => `${r.pool} · paid ${money(r.paid)}`, (r) => `due ${money(r.due)}`],
+          ].map(([title, rows, name, value]) => (
+            <section key={title} className="rounded-xl border border-slate-200 bg-white p-4">
+              <h3 className="font-semibold">{title}</h3>
+              {rows?.length ? rows.map((r, i) => (
+                <div className="flex justify-between gap-3 border-b py-3 text-sm" key={i}>
+                  <span className="capitalize">{name(r)}</span><strong>{value(r)}</strong>
+                </div>
+              )) : <p>No activity in this period.</p>}
+            </section>
+          ))}
+        </div>
+      </section>
+
+      {isManager && <PayrollPanel request={request} range={range} />}
 
       <div className="grid gap-8 xl:grid-cols-2">
         <section aria-labelledby="instructors-title" className="space-y-3">
