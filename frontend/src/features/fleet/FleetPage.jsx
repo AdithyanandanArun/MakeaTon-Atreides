@@ -204,7 +204,7 @@ export default function FleetPage({ user, request }) {
   }
 
   return (
-    <section className="space-y-6">
+    <section className="fleet-page space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <h2 className="text-xl font-semibold">Fleet management</h2>
         <button className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700" onClick={refresh} type="button">
@@ -218,7 +218,7 @@ export default function FleetPage({ user, request }) {
         </div>
       )}
 
-      <section aria-label="Fleet overview" className="grid gap-4 sm:grid-cols-3">
+      <section aria-label="Fleet overview" className="fleet-overview grid gap-4 sm:grid-cols-3">
         {[
           { label: 'Vehicles in fleet', value: vehicles.length, note: 'Registered vehicles' },
           { label: 'Active vehicles', value: activeVehicles.length, note: 'Enabled in the register' },
@@ -236,12 +236,15 @@ export default function FleetPage({ user, request }) {
 
       <section className="grid gap-6">
         <article className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-2 border-b border-slate-100 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 p-3 sm:px-6 sm:py-5">
             <div>
               <h2 className="text-lg font-bold text-slate-950">Vehicle register</h2>
-              <p className="mt-1 text-sm text-slate-500">Last 90 days · Cost per session divides logged vehicle expenses (excluding fines) by completed sessions. Shared sessions count once. Dashes indicate missing data.</p>
+              <details className="text-sm text-slate-500">
+                <summary className="cursor-pointer py-3">Last 90 days · How costs work</summary>
+                Vehicle expenses excluding fines are divided by completed sessions. Shared sessions count once. Dashes indicate missing data.
+              </details>
             </div>
-            <span className="w-fit rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">{activeVehicles.length} active</span>
+            <span className="hidden whitespace-nowrap rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 sm:block">{activeVehicles.length} active</span>
           </div>
           {loading ? (
             <p className="px-6 py-10 text-sm text-slate-500">Loading fleet…</p>
@@ -252,7 +255,7 @@ export default function FleetPage({ user, request }) {
             </div>
           ) : (
             <div className="p-3 sm:p-5">
-              <div className="mb-4 flex flex-wrap gap-2">
+              <div className="fleet-filters mb-4 flex flex-wrap gap-2">
                 {[['', 'All'], ['four_wheeler', 'Cars'], ['two_wheeler', 'Scooters']].map(([value, label]) =>
                   <button key={value} type="button" aria-pressed={filter === value}
                     className={filter === value ? primaryButtonClass : secondaryButtonClass}
@@ -291,9 +294,9 @@ export default function FleetPage({ user, request }) {
           <article id="vehicle-editor" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-5">
               <h2 className="text-lg font-bold text-slate-950">{editingVehicle ? 'Edit vehicle' : 'Add a vehicle'}</h2>
-              <p className="mt-1 text-sm text-slate-500">Register a vehicle and its training category.</p>
+              <p className="mt-1 text-sm text-slate-500">{editingVehicle ? plate : 'Register a vehicle and its training category.'}</p>
             </div>
-            <form key={editingVehicle || 'new-' + editorRevision} className="grid items-end gap-4 md:grid-cols-3" onSubmit={addVehicle}>
+            <form key={editingVehicle || 'new-' + editorRevision} className="grid grid-cols-1 items-end gap-4 md:grid-cols-3" onSubmit={addVehicle}>
               <label className={labelClass}>Model
                 <input className={fieldClass} maxLength={100} value={model} onChange={e => setModel(e.target.value)} />
               </label>

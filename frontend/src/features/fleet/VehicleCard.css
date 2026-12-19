@@ -41,3 +41,24 @@
 .vehicle-rating > div { border-radius:50%; padding:5px; background:conic-gradient(var(--tone) var(--arc),var(--line) 0); }
 .vehicle-rating b { display:block; border-radius:50%; width:46px; line-height:46px; background:var(--canvas); color:var(--ink); font-size:16px; }
 .vehicle-rating small { font-size:11px; font-weight:500; }
+@media (max-width:639px) {
+  .fleet-page > header { justify-content:flex-end; }
+  .fleet-page > header h2, .fleet-overview article div p:last-child { display:none; }
+  .fleet-page > header button { padding:0 10px; }
+  .fleet-page > header { margin-bottom:8px; }
+  .fleet-page :is(button,input,select) { min-height:44px; }
+  .fleet-page :is(input:not([type=checkbox]),select) { min-width:0; font-size:16px; }
+  .fleet-overview { grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; margin-bottom:12px; }
+  .fleet-overview article { display:flex; flex-direction:column-reverse; justify-content:flex-end; padding:10px 4px; text-align:center; border-radius:12px; }
+  .fleet-overview article > p { font-size:12px; line-height:16px; overflow-wrap:anywhere; }
+  .fleet-overview article div { margin:0 0 4px; justify-content:center; }
+  .fleet-overview article div p { font-size:22px; line-height:26px; }
+  .fleet-filters { display:grid; grid-template-columns:1fr 1.15fr 1.5fr; gap:4px; margin-bottom:12px; }
+  .fleet-filters button { padding:4px 2px; font-size:13px; }
+  .vehicle-actions { display:grid; grid-template-columns:1.25fr .75fr 1.3fr; gap:0; padding:0; }
+  .vehicle-actions :is(a,button) { justify-content:center; width:100%; min-height:48px; text-align:center; }
+  .vehicle-actions a + a { border-inline:1px solid var(--line); }
+  .vehicle-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(76px,1fr)); gap:10px 6px; overflow-wrap:anywhere; }
+  #vehicle-editor { scroll-margin-top:12px; padding:16px; }
+  #vehicle-editor label:has(input[type=checkbox]) { display:flex; align-items:center; gap:8px; }
+}
