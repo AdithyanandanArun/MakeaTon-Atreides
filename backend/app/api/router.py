@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 from app.api.contracts import ErrorResponse
 from app.modules.identity import api as identity
+from app.modules.courses import api as courses
 
 api_router = APIRouter(
     responses={
@@ -12,5 +13,6 @@ api_router = APIRouter(
 
 for module in (
     identity,
+    courses,
 ):
     api_router.include_router(module.router)

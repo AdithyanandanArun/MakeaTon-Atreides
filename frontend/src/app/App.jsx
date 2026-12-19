@@ -1,7 +1,118 @@
-/* Compose the browser router. Shared layout and public routes live in routes.jsx. */
-import { BrowserRouter } from 'react-router-dom';
-import { AppRoutes } from './routes.jsx';
+import { useState, useCallback } from "react";
+import { apiRequest } from "../api/client";
+import Catalog, { label } from "./Catalog";
 
+const pages = {
+  courses: Catalog,
+};
+const roles = {
+  manager: Object.keys(pages),
+  staff: [
+    "courses",
+  ],
+  student: ["courses"],
+  instructor: ["courses"],
+};
 export function App() {
-  return <BrowserRouter><AppRoutes /></BrowserRouter>;
+  const [session, signIn] = useState(null),
+    [page, open] = useState(""),
+    [error, set] = useState("");
+  const request = useCallback(
+    async (path, options = {}) => {
+      try {
+        return await apiRequest("/api/v1" + path, {
+          ...options,
+          token: session.token,
+        });
+      } catch (e) {
+        if (e.status === 401) {
+          signIn(null);
+          set("Session expired. Sign in again.");
+        }
+        if (e.details?.length)
+          e.message = e.details
+            .map((d) => d.field + " " + d.message)
+            .join(", ");
+        throw e;
+      }
+    },
+    [session],
+  );
+  if (!session)
+    return (
+      <main className="login">
+        <section>
+          <div className="brand">FirstGear</div>
+          <h1>School operations</h1>
+          <p>Sign in to manage your day.</p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                const data = await apiRequest("/api/v1/login", {
+                  method: "POST",
+                  body: Object.fromEntries(new FormData(e.target)),
+                });
+                set("");
+                open(roles[data.user.role][0]);
+                signIn(data);
+              } catch (err) {
+                set(err.message);
+              }
+            }}
+          >
+            <label>
+              Email
+              <input
+                type="email"
+                autoComplete="username"
+                required
+                name="email"
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                name="password"
+                required
+                autoComplete="current-password"
+              />
+            </label>
+            <button>Sign in</button>
+            {error && <p role="alert">{error}</p>}
+          </form>
+        </section>
+      </main>
+    );
+  const { user } = session,
+    Page = pages[page];
+  return (
+    <div className="workspace">
+      <aside>
+        <div className="brand">FirstGear</div>
+        <nav>
+          {roles[user.role].map((k) => (
+            <button
+              key={k}
+              aria-current={page === k ? "page" : undefined}
+              onClick={() => open(k)}
+            >
+              {label(k)}
+            </button>
+          ))}
+        </nav>
+        <button onClick={() => signIn(null)}>Sign out</button>
+      </aside>
+      <main>
+        <header className="top">
+          <h1>{label(page)}</h1>
+          <span>
+            {user.name} · {label(user.role)}
+          </span>
+        </header>
+        <Page key={page} {...{ page, user, request }} />
+      </main>
+    </div>
+  );
 }
