@@ -1,7 +1,4 @@
-/* Centralize native Fetch calls for feature services. Never store secrets here.
- * API paths include /api/v1 explicitly; health endpoints stay at the origin root.
- * Callers supply tokens when authentication is implemented; storage policy is pending.
- */
+/* Send the HTTP-only session cookie with API requests. */
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
 
 export class ApiError extends Error {
@@ -14,9 +11,8 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest(path, { token, body, headers, ...options } = {}) {
+export async function apiRequest(path, { body, headers, ...options } = {}) {
   const requestHeaders = new Headers(headers);
-  if (token) requestHeaders.set('Authorization', `Bearer ${token}`);
   const isForm = body instanceof FormData;
   if (body !== undefined && !isForm) requestHeaders.set('Content-Type', 'application/json');
   const response = await fetch(`${baseUrl}/${path.replace(/^\//, '')}`, {

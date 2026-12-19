@@ -7,22 +7,26 @@ import { getMyInstructorDashboard } from '../dashboard/dashboardApi.js';
 const ALLOWED_ROLES = new Set(['instructor', 'manager', 'admin']);
 
 export function InstructorTimetablePage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const isAllowed = Boolean(user && ALLOWED_ROLES.has(user.role));
+  const [timeZone, setTimeZone] = useState('Asia/Kolkata');
   const [slots, setSlots] = useState([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    if (!token || !isAllowed) return;
+    if (!isAllowed) return;
     setLoading(true);
-    getMyInstructorDashboard(token)
-      .then((data) => setSlots(data.upcoming_timetable || []))
+    getMyInstructorDashboard()
+      .then((data) => {
+        setTimeZone(data.school_timezone);
+        setSlots(data.upcoming_timetable || []);
+      })
       .catch((err) => setErrorMsg(err.message || 'Could not load instructor timetable.'))
       .finally(() => setLoading(false));
-  }, [token, isAllowed]);
+  }, [isAllowed]);
 
-  if (!token || !isAllowed) {
+  if (!isAllowed) {
     return (
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
         <h1 className="text-2xl font-bold text-slate-900">Instructor Timetable</h1>
@@ -66,7 +70,7 @@ export function InstructorTimetablePage() {
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-1">
                   <p className="text-lg font-semibold text-slate-900">
-                    {new Date(slot.scheduled_at).toLocaleString()} — {slot.student_name || slot.student_id}
+                    {new Date(slot.scheduled_at).toLocaleString('en-IN', { timeZone: timeZone, timeZoneName: 'short' })} — {slot.student_name || slot.student_id}
                   </p>
                   <p className="text-sm text-slate-600">
                     Vehicle: <strong>{slot.vehicle_category.replaceAll('_', ' ')}</strong> · Route:{' '}

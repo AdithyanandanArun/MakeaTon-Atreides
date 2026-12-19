@@ -12,26 +12,26 @@ function buildQuery(params) {
   return qs ? `?${qs}` : '';
 }
 
-export function listMyNotifications(token, filters = {}) {
-  return apiRequest(`/api/v1/notifications${buildQuery(filters)}`, { token });
+export function listMyNotifications(filters = {}) {
+  return apiRequest(`/api/v1/notifications${buildQuery(filters)}`, {});
 }
 
-export function getUnreadCount(token) {
-  return apiRequest('/api/v1/notifications/unread-count', { token });
+export function getUnreadCount() {
+  return apiRequest('/api/v1/notifications/unread-count', {});
 }
 
-export function markNotificationRead(token, notificationId) {
-  return apiRequest(`/api/v1/notifications/${notificationId}/read`, { method: 'PATCH', token });
+export function markNotificationRead(notificationId) {
+  return apiRequest(`/api/v1/notifications/${notificationId}/read`, { method: 'PATCH' });
 }
 
-export function markAllNotificationsRead(token) {
-  return apiRequest('/api/v1/notifications/read-all', { method: 'POST', token });
+export function markAllNotificationsRead() {
+  return apiRequest('/api/v1/notifications/read-all', { method: 'POST' });
 }
 
-export function emitNotificationEvent(token, payload) {
-  return apiRequest('/api/v1/notifications/events', { method: 'POST', token, body: payload });
+export function emitNotificationEvent(payload) {
+  return apiRequest('/api/v1/notifications/events', { method: 'POST', body: payload });
 }
 
-export function listNotificationAdapters(token) {
-  return apiRequest('/api/v1/notifications/adapters', { token });
+export function listNotificationAdapters() {
+  return apiRequest('/api/v1/notifications/adapters', {});
 }

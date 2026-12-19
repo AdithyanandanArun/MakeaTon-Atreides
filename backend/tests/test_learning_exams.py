@@ -10,7 +10,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.modules.learning.models  # noqa: F401
-from app.core.security import UserRole, create_access_token
+from app.api.learning import UserRole
+from learning_auth import create_access_token, learning_session
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
@@ -34,7 +35,7 @@ def db_session_factory():
 
 
 @pytest.fixture()
-def client(db_session_factory):
+def client(learning_session, db_session_factory):
     def override_get_db():
         with db_session_factory() as session:
             yield session

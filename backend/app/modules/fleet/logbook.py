@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import ForeignKey, DateTime, func, select
 from sqlalchemy.orm import Mapped, mapped_column
-from app.api.dependencies import DatabaseSession, CurrentUser, staff
+from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from app.db.base import Base
 from .models import Vehicle
 
@@ -17,7 +17,7 @@ class VehicleLog(Base):
     __tablename__ = "vehicle_logs"
     id: Mapped[int] = mapped_column(primary_key=True)
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
-    actor_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id"))
     kind: Mapped[str]
     details: Mapped[str]
     expires: Mapped[date | None]
@@ -47,13 +47,13 @@ class Entry(BaseModel):
 
 
 @router.get("")
-def history(db: DatabaseSession, user: CurrentUser):
+def history(db: DatabaseSession, user: OperationsUser):
     staff(user)
     return db.scalars(select(VehicleLog).order_by(VehicleLog.id.desc())).all()
 
 
 @router.post("")
-def record(data: Entry, db: DatabaseSession, user: CurrentUser):
+def record(data: Entry, db: DatabaseSession, user: OperationsUser):
     staff(user)
     vehicle = db.get(Vehicle, data.vehicle_id, with_for_update=True)
     if not vehicle:

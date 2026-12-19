@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.contracts import Page
-from app.api.dependencies import CurrentUser, DatabaseSession
+from app.api.dependencies import OperationsUser, DatabaseSession
 from app.core.pagination import Pagination
 from app.modules.enquiries import service
 from app.modules.enquiries.schemas import (
@@ -23,7 +23,7 @@ from app.modules.enquiries.schemas import (
 router = APIRouter(prefix="/enquiries", tags=["enquiries"])
 
 
-def authorize_staff(user: CurrentUser) -> None:
+def authorize_staff(user: OperationsUser) -> None:
     if user.role not in {"manager", "staff"}:
         raise HTTPException(status_code=403, detail="Only staff can manage enquiries.")
 
@@ -39,7 +39,7 @@ def translate_service_error(error: Exception) -> HTTPException:
 @router.get("/reminders", response_model=Page[EnquiryRead])
 def reminders(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     pagination: Pagination = Depends(),
     due_before: Annotated[datetime | None, Query()] = None,
 ) -> Page[EnquiryRead]:
@@ -55,7 +55,7 @@ def reminders(
 
 
 @router.get("/conversions/by-source", response_model=ConversionReport)
-def conversions_by_source(db: DatabaseSession, user: CurrentUser) -> ConversionReport:
+def conversions_by_source(db: DatabaseSession, user: OperationsUser) -> ConversionReport:
     authorize_staff(user)
     return service.conversion_report(db)
 
@@ -63,7 +63,7 @@ def conversions_by_source(db: DatabaseSession, user: CurrentUser) -> ConversionR
 @router.get("", response_model=Page[EnquiryRead])
 def list_enquiries(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     pagination: Pagination = Depends(),
     status: Annotated[Literal["open", "closed", "converted"] | None, Query()] = None,
     source: Annotated[EnquirySource | None, Query()] = None,
@@ -82,13 +82,13 @@ def list_enquiries(
 
 
 @router.post("", response_model=EnquiryRead, status_code=201)
-def create_enquiry(payload: EnquiryCreate, db: DatabaseSession, user: CurrentUser) -> EnquiryRead:
+def create_enquiry(payload: EnquiryCreate, db: DatabaseSession, user: OperationsUser) -> EnquiryRead:
     authorize_staff(user)
     return service.create_enquiry(db, payload, user.id)
 
 
 @router.get("/{enquiry_id}", response_model=EnquiryRead)
-def get_enquiry(enquiry_id: int, db: DatabaseSession, user: CurrentUser) -> EnquiryRead:
+def get_enquiry(enquiry_id: int, db: DatabaseSession, user: OperationsUser) -> EnquiryRead:
     authorize_staff(user)
     try:
         return service.get_enquiry(db, enquiry_id)
@@ -98,7 +98,7 @@ def get_enquiry(enquiry_id: int, db: DatabaseSession, user: CurrentUser) -> Enqu
 
 @router.patch("/{enquiry_id}", response_model=EnquiryRead)
 def update_enquiry(
-    enquiry_id: int, payload: EnquiryUpdate, db: DatabaseSession, user: CurrentUser
+    enquiry_id: int, payload: EnquiryUpdate, db: DatabaseSession, user: OperationsUser
 ) -> EnquiryRead:
     authorize_staff(user)
     try:
@@ -109,7 +109,7 @@ def update_enquiry(
 
 @router.post("/{enquiry_id}/convert", response_model=EnquiryRead)
 def convert_enquiry(
-    enquiry_id: int, payload: EnquiryConvert, db: DatabaseSession, user: CurrentUser
+    enquiry_id: int, payload: EnquiryConvert, db: DatabaseSession, user: OperationsUser
 ) -> EnquiryRead:
     authorize_staff(user)
     try:

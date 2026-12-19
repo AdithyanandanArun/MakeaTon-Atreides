@@ -189,6 +189,7 @@ class StudentProgressReportRead(BaseModel):
 
 
 class StudentDashboardRead(BaseModel):
+    school_timezone: str
     """Unified student dashboard aggregating lifecycle, booking, billing, theory, mastery, readiness and feedback."""
 
     generated_at: datetime
@@ -269,6 +270,7 @@ class InstructorStudentCard(BaseModel):
 
 
 class InstructorDashboardRead(BaseModel):
+    school_timezone: str
     generated_at: datetime
     instructor_id: str
     instructor_name: str | None = None

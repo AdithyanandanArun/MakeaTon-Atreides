@@ -86,51 +86,9 @@ export default function Dashboard({ request, user }) {
           </article>
         ))}
       </div>
-      <h2>Student reviews</h2>
-      <p role="status">{msg}</p>
-      {students.map((s) => (
-        <form
-          key={s.id}
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const f = new FormData(e.target);
-            try {
-              await request("/students/" + s.id + "/review", {
-                method: "PUT",
-                body: Object.fromEntries(
-                  [
-                    "practical_eligible",
-                    "review_pending",
-                    "application_pending",
-                  ].map((k) => [k, f.has(k)]),
-                ),
-              });
-              set("Review saved");
-              load();
-            } catch (err) {
-              set(err.message);
-            }
-          }}
-        >
-          <strong>
-            #{s.id} {s.name}
-          </strong>
-          {["review_pending", "application_pending", "practical_eligible"].map(
-            (k) => (
-              <label key={k}>
-                <input
-                  type="checkbox"
-                  name={k}
-                  disabled={user.role !== "manager"}
-                  defaultChecked={s[k]}
-                />
-                {label(k)}
-              </label>
-            ),
-          )}
-          {user.role === "manager" && <button>Save review</button>}
-        </form>
-      ))}
+      <h2>Student records</h2>
+      <a href="/students">Review registrations, documents and licences</a>
+      {students.map(student => <p key={student.id}>#{student.id} {student.name}</p>)}
     </>
   );
 }

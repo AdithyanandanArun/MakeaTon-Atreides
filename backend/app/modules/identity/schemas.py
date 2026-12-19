@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, SecretStr, StringConstraints
+from pydantic import Field, BaseModel, ConfigDict, EmailStr, SecretStr, StringConstraints
 
 from app.modules.identity.models import Role
 
@@ -21,6 +21,7 @@ class Signup(BaseModel):
 
 
 class AccountCreate(Signup):
+    student_id: int | None = Field(default=None, gt=0)
     role: Role
 
 
@@ -43,6 +44,7 @@ class AccountView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    operations_id: int
     email: Email
     display_name: str
     role: Role

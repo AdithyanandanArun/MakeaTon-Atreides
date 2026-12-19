@@ -8,7 +8,7 @@ from sqlalchemy import case, extract, func, select
 from sqlalchemy.orm import Session
 
 from app.modules.billing import service as billing_service
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
 from app.modules.reports.models import Expense
 from app.modules.scheduling.models import Booking

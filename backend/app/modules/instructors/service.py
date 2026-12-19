@@ -1,6 +1,6 @@
 from zoneinfo import ZoneInfo
 from datetime import time
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from .models import Instructor
 
 SCHOOL = ZoneInfo("Asia/Kolkata")

@@ -1,27 +1,11 @@
-/* Load Tailwind and a shared readable base for the application shell. */
-@import "tailwindcss";
-
-body {
-  margin: 0;
-  background: #f8fafc;
-  color: #0f172a;
-  font-family: system-ui, sans-serif;
-}
-a:focus-visible,
-button:focus-visible {
-  outline: 3px solid #2563eb;
-  outline-offset: 4px;
-}
-body {
-  background: #f3f6f7;
-  color: #183336;
-  font-size: 15px;
-}
 .workspace {
+
   display: grid;
   grid-template-columns: 212px minmax(0, 1fr);
-  min-height: 100vh;
+  min-height: 80vh;
 }
+
+.workspace {
 aside {
   background: #112f32;
   color: white;
@@ -48,7 +32,7 @@ aside {
   transform: skew(-22deg);
   margin-right: 10px;
 }
-main {
+.operation-body {
   padding: clamp(16px, 3vw, 48px);
   overflow: auto;
 }
@@ -207,7 +191,7 @@ small {
   border-radius: 8px;
 }
 @media (max-width: 760px) {
-  .workspace {
+  & {
     display: block;
   }
   aside {
@@ -235,4 +219,6 @@ small {
   form > * {
     max-width: 100%;
   }
+}
+
 }

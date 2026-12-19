@@ -10,12 +10,13 @@ from uuid import uuid4
 from fastapi import HTTPException, status
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
+from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
 from app.api.contracts import Page
 from app.core.config import get_settings
 from app.core.pagination import Pagination
-from app.core.security import AuthenticatedUser, STAFF_ROLES
+from app.api.learning import AuthenticatedUser, STAFF_ROLES
 from app.modules.learning.models import (
     LearningCourseEnrolment,
     LearningResource,
@@ -425,6 +426,8 @@ def create_assignment(
         notes=payload.notes.strip() if payload.notes else None,
         assigned_by=actor.user_id,
     )
+    if student_id:
+        notify_student(db, student_id, "resource_assignment", "Learning material assigned", resource.title + ".")
     db.add(assignment)
     try:
         db.commit()

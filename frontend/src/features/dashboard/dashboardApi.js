@@ -12,60 +12,58 @@ function buildQuery(params) {
   return qs ? `?${qs}` : '';
 }
 
-export function getStudentJourney(token, studentId, vehicleCategory) {
+export function getStudentJourney(studentId, vehicleCategory) {
   return apiRequest(
     `/api/v1/dashboard/students/${encodeURIComponent(studentId)}/journey${buildQuery({
       vehicle_category: vehicleCategory,
     })}`,
-    { token },
+    {},
   );
 }
 
-export function getStudentProgressReport(token, studentId, vehicleCategory) {
+export function getStudentProgressReport(studentId, vehicleCategory) {
   return apiRequest(
     `/api/v1/dashboard/students/${encodeURIComponent(studentId)}/progress-report${buildQuery({
       vehicle_category: vehicleCategory,
     })}`,
-    { token },
+    {},
   );
 }
 
-export function syncStudentLifecycle(token, studentId, payload) {
+export function syncStudentLifecycle(studentId, payload) {
   return apiRequest(`/api/v1/dashboard/students/${encodeURIComponent(studentId)}/lifecycle`, {
     method: 'PUT',
-    token,
     body: payload,
   });
 }
 
-export function getMyStudentDashboard(token, vehicleCategory) {
+export function getMyStudentDashboard(vehicleCategory) {
   return apiRequest(`/api/v1/dashboard/student${buildQuery({ vehicle_category: vehicleCategory })}`, {
-    token,
   });
 }
 
-export function getStudentDashboardSummary(token, studentId, vehicleCategory) {
+export function getStudentDashboardSummary(studentId, vehicleCategory) {
   return apiRequest(
     `/api/v1/dashboard/students/${encodeURIComponent(studentId)}/summary${buildQuery({
       vehicle_category: vehicleCategory,
     })}`,
-    { token },
+    {},
   );
 }
 
-export function getMyInstructorDashboard(token) {
-  return apiRequest('/api/v1/dashboard/instructor', { token });
+export function getMyInstructorDashboard() {
+  return apiRequest('/api/v1/dashboard/instructor', {});
 }
 
-export function getInstructorDashboardById(token, instructorId) {
-  return apiRequest(`/api/v1/dashboard/instructors/${encodeURIComponent(instructorId)}`, { token });
+export function getInstructorDashboardById(instructorId) {
+  return apiRequest(`/api/v1/dashboard/instructors/${encodeURIComponent(instructorId)}`, {});
 }
 
-export function getInstructorStudentHandover(token, studentId, vehicleCategory) {
+export function getInstructorStudentHandover(studentId, vehicleCategory) {
   return apiRequest(
     `/api/v1/dashboard/instructor/students/${encodeURIComponent(studentId)}/handover${buildQuery({
       vehicle_category: vehicleCategory,
     })}`,
-    { token },
+    {},
   );
 }

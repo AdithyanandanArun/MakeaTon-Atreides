@@ -18,10 +18,26 @@ class Role(StrEnum):
     ADMINISTRATOR = "administrator"
 
 
+class OperationsAccount(Base):
+    """Numeric identity shared by fleet, billing, scheduling and converted leads."""
+    __tablename__ = "operations_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    email: Mapped[str | None] = mapped_column(unique=True)
+    role: Mapped[str]
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+def operations_role(role: Role) -> str:
+    return {Role.ADMINISTRATOR: "manager", Role.TECHNICAL_STAFF: "staff"}.get(role, role.value)
+
+
 class Account(Base):
     __tablename__ = "accounts"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    operations_id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id"), unique=True)
     email: Mapped[str] = mapped_column(String(254), unique=True)
     display_name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(255))

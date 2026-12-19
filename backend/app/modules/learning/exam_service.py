@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.contracts import Page
 from app.core.pagination import Pagination
-from app.core.security import AuthenticatedUser, STAFF_ROLES
+from app.api.learning import AuthenticatedUser, STAFF_ROLES
 from app.modules.learning.models import (
     LearningExam,
     LearningExamAnswer,

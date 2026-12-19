@@ -15,6 +15,20 @@ from app.modules.documents import models as document_models  # noqa: F401
 from app.modules.licensing import models as licence_models  # noqa: F401
 from app.modules.students import models as student_models  # noqa: F401
 
+from app.modules.billing import models as billing_models  # noqa: F401
+from app.modules.courses import models as courses_models  # noqa: F401
+from app.modules.enquiries import models as enquiries_models  # noqa: F401
+from app.modules.fleet import models as fleet_models  # noqa: F401
+from app.modules.instructors import models as instructors_models  # noqa: F401
+from app.modules.reports import models as reports_models  # noqa: F401
+from app.modules.routes import models as routes_models  # noqa: F401
+from app.modules.scheduling import models as scheduling_models  # noqa: F401
+from app.modules.assessments import models as assessments_models  # noqa: F401
+from app.modules.dashboard import models as dashboard_models  # noqa: F401
+from app.modules.learning import models as learning_models  # noqa: F401
+from app.modules.notifications import models as notifications_models  # noqa: F401
+from app.modules.fleet import logbook  # noqa: F401
+
 config = context.config
 target_metadata = Base.metadata
 

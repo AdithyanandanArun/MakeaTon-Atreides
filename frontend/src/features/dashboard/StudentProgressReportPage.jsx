@@ -7,7 +7,7 @@ import { JourneyProgress } from './JourneyProgress.jsx';
 import { SkillMasteryChart, TheoryScoreChart } from './ProgressCharts.jsx';
 
 export function StudentProgressReportPage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const initialStudent = searchParams.get('student_id') || user?.studentId || '';
   const initialCategory =
@@ -28,33 +28,23 @@ export function StudentProgressReportPage() {
   }, [user, searchParams]);
 
   const loadReport = useCallback(async () => {
-    if (!token || !activeStudentId) return;
+    if (!activeStudentId) return;
     setLoading(true);
     setErrorMsg('');
     try {
-      const data = await getStudentProgressReport(token, activeStudentId, vehicleCategory);
+      const data = await getStudentProgressReport(activeStudentId, vehicleCategory);
       setReport(data);
     } catch (err) {
       setErrorMsg(err.message || 'Could not load student progress report.');
     } finally {
       setLoading(false);
     }
-  }, [token, activeStudentId, vehicleCategory]);
+  }, [activeStudentId, vehicleCategory]);
 
   useEffect(() => {
     loadReport();
   }, [loadReport]);
 
-  if (!token || !user) {
-    return (
-      <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Student Progress Report</h1>
-        <p className="mt-2 text-slate-700">
-          Set a student or staff session token in the header to view six-stage journey progress reports.
-        </p>
-      </section>
-    );
-  }
 
   return (
     <section className="space-y-8">

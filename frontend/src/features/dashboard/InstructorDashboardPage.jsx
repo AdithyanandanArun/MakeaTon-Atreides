@@ -12,7 +12,7 @@ import { JourneyProgress } from './JourneyProgress.jsx';
 const ALLOWED_ROLES = new Set(['instructor', 'manager', 'admin']);
 
 export function InstructorDashboardPage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const isAllowed = Boolean(user && ALLOWED_ROLES.has(user.role));
   const isManager = Boolean(user && (user.role === 'manager' || user.role === 'admin'));
@@ -27,14 +27,14 @@ export function InstructorDashboardPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   const loadDashboard = useCallback(async () => {
-    if (!token || !isAllowed) return;
+    if (!isAllowed) return;
     setLoading(true);
     setErrorMsg('');
     try {
       const data =
         isManager && activeInstructorId
-          ? await getInstructorDashboardById(token, activeInstructorId)
-          : await getMyInstructorDashboard(token);
+          ? await getInstructorDashboardById(activeInstructorId)
+          : await getMyInstructorDashboard();
       setDashboard(data);
       if (!selectedStudentId && data.assigned_students.length > 0) {
         setSelectedStudentId(data.assigned_students[0].student_id);
@@ -44,20 +44,20 @@ export function InstructorDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [token, isAllowed, isManager, activeInstructorId, selectedStudentId]);
+  }, [isAllowed, isManager, activeInstructorId, selectedStudentId]);
 
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
 
   useEffect(() => {
-    if (!token || !isAllowed || !selectedStudentId) {
+    if (!isAllowed || !selectedStudentId) {
       setHandover(null);
       return;
     }
     let active = true;
     setHandoverLoading(true);
-    getInstructorStudentHandover(token, selectedStudentId)
+    getInstructorStudentHandover(selectedStudentId)
       .then((data) => {
         if (active) setHandover(data);
       })
@@ -70,14 +70,14 @@ export function InstructorDashboardPage() {
     return () => {
       active = false;
     };
-  }, [token, isAllowed, selectedStudentId]);
+  }, [isAllowed, selectedStudentId]);
 
-  if (!token || !isAllowed) {
+  if (!isAllowed) {
     return (
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
         <h1 className="text-2xl font-bold text-slate-900">Instructor Learning Dashboard</h1>
         <p className="mt-2 text-slate-700">
-          Sign in with an <strong>instructor</strong>, <strong>manager</strong>, or <strong>admin</strong> session token to view assigned students, cross-instructor handover notes, and timetable links.
+          Sign in with an <strong>instructor</strong>, <strong>manager</strong>, or <strong>admin</strong> account to view assigned students, cross-instructor handover notes, and timetable links.
         </p>
       </section>
     );
@@ -155,7 +155,7 @@ export function InstructorDashboardPage() {
                   >
                     <div className="space-y-1 text-sm">
                       <p className="font-semibold text-slate-900">
-                        {new Date(slot.scheduled_at).toLocaleString()} · {slot.student_name || slot.student_id}{' '}
+                        {new Date(slot.scheduled_at).toLocaleString('en-IN', { timeZone: dashboard.school_timezone, timeZoneName: 'short' })} · {slot.student_name || slot.student_id}{' '}
                         <span className="rounded bg-blue-50 px-2 py-0.5 text-xs text-blue-700">
                           {slot.vehicle_category.replaceAll('_', ' ')}
                         </span>

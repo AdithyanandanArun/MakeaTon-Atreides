@@ -3,9 +3,9 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, AwareDatetime
 from sqlalchemy import select, func
-from app.api.dependencies import DatabaseSession, CurrentUser, staff
+from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from app.modules.routes.api import Category
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from app.modules.students.models import Student
 from .models import Instructor, Allocation
 from .service import eligible
@@ -28,7 +28,7 @@ class Profile(BaseModel):
 @router.get("")
 def profiles(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     category: Category | None = None,
     start_at: AwareDatetime | None = None,
     end_at: AwareDatetime | None = None,
@@ -71,7 +71,7 @@ def profiles(
 
 
 @router.post("")
-def save(data: Profile, db: DatabaseSession, user: CurrentUser):
+def save(data: Profile, db: DatabaseSession, user: OperationsUser):
     staff(user)
     account = db.get(Account, data.id)
     if not account or account.role != "instructor" or data.opens >= data.closes:
@@ -79,13 +79,19 @@ def save(data: Profile, db: DatabaseSession, user: CurrentUser):
             422, "Choose an instructor account and ordered working hours."
         )
     profile = db.merge(Instructor(**data.model_dump(mode="json")))
+    from app.modules.identity.models import Account as LoginAccount
+    from app.modules.audit.models import InstructorAccountLink
+
+    account_id = db.scalar(select(LoginAccount.id).filter_by(operations_id=data.id))
+    if account_id is not None:
+        db.merge(InstructorAccountLink(account_id=account_id, instructor_id=data.id))
     db.commit()
     return profile
 
 
 @router.put("/allocation/{student_id}")
 def allocate(
-    student_id: int, instructor_id: int, db: DatabaseSession, user: CurrentUser
+    student_id: int, instructor_id: int, db: DatabaseSession, user: OperationsUser
 ):
     staff(user)
     i = db.get(Instructor, instructor_id)

@@ -5,10 +5,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.api.dependencies import CurrentUser, DatabaseSession
-from app.core.security import (
+from app.api.dependencies import DatabaseSession
+from app.api.learning import CurrentUser
+from app.api.learning import (
     AuthenticatedUser,
-    STAFF_ROLES,
     UserRole,
     assert_student_self_or_staff,
     require_roles,
@@ -27,7 +27,7 @@ from app.modules.dashboard.schemas import (
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
-StaffUser = Annotated[AuthenticatedUser, Depends(require_roles(*STAFF_ROLES))]
+StaffUser = Annotated[AuthenticatedUser, Depends(require_roles(UserRole.MANAGER, UserRole.TECHNICAL_STAFF, UserRole.ADMIN))]
 InstructorOrManagerUser = Annotated[
     AuthenticatedUser,
     Depends(require_roles(UserRole.INSTRUCTOR, UserRole.MANAGER, UserRole.ADMIN)),
@@ -42,6 +42,8 @@ def sync_student_lifecycle_snapshot(
     _actor: StaffUser,
 ) -> LifecycleSnapshotRead:
     """Sync registration, documents, licensing, booking and credit state from owning modules."""
+    if student_id.isdecimal():
+        raise HTTPException(409, "Local student dashboards are computed from live records.")
     return service.upsert_lifecycle_snapshot(db, student_id, payload)
 
 

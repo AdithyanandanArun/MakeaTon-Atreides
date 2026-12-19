@@ -7,9 +7,10 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, statu
 from fastapi.responses import FileResponse
 
 from app.api.contracts import Page
-from app.api.dependencies import CurrentUser, DatabaseSession
+from app.api.dependencies import DatabaseSession
+from app.api.learning import CurrentUser
 from app.core.pagination import Pagination
-from app.core.security import (
+from app.api.learning import (
     AuthenticatedUser,
     LEARNING_AUTHOR_ROLES,
     STAFF_ROLES,

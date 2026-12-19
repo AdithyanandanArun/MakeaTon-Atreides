@@ -14,35 +14,34 @@ function buildQuery(params) {
   return qs ? `?${qs}` : '';
 }
 
-export function listResources(token, filters = {}) {
-  return apiRequest(`/api/v1/learning/resources${buildQuery(filters)}`, { token });
+export function listResources(filters = {}) {
+  return apiRequest(`/api/v1/learning/resources${buildQuery(filters)}`, {});
 }
 
-export function createResource(token, payload) {
-  return apiRequest('/api/v1/learning/resources', { method: 'POST', token, body: payload });
+export function createResource(payload) {
+  return apiRequest('/api/v1/learning/resources', { method: 'POST', body: payload });
 }
 
-export function updateResource(token, resourceId, payload) {
-  return apiRequest(`/api/v1/learning/resources/${resourceId}`, { method: 'PATCH', token, body: payload });
+export function updateResource(resourceId, payload) {
+  return apiRequest(`/api/v1/learning/resources/${resourceId}`, { method: 'PATCH', body: payload });
 }
 
-export function archiveResource(token, resourceId) {
-  return apiRequest(`/api/v1/learning/resources/${resourceId}`, { method: 'DELETE', token });
+export function archiveResource(resourceId) {
+  return apiRequest(`/api/v1/learning/resources/${resourceId}`, { method: 'DELETE' });
 }
 
-export function uploadResourcePdf(token, resourceId, file) {
+export function uploadResourcePdf(resourceId, file) {
   const form = new FormData();
   form.append('file', file);
   return apiRequest(`/api/v1/learning/resources/${resourceId}/pdf`, {
     method: 'POST',
-    token,
     body: form,
   });
 }
 
-export async function downloadResourcePdf(token, resourceId, filename = 'resource.pdf') {
+export async function downloadResourcePdf(resourceId, filename = 'resource.pdf') {
   const response = await fetch(`${baseUrl}/api/v1/learning/resources/${resourceId}/pdf`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    credentials: 'include',
   });
   if (!response.ok) {
     throw new Error('Could not download PDF document.');
@@ -58,90 +57,88 @@ export async function downloadResourcePdf(token, resourceId, filename = 'resourc
   URL.revokeObjectURL(objectUrl);
 }
 
-export function syncEnrolment(token, payload) {
-  return apiRequest('/api/v1/learning/enrolments', { method: 'POST', token, body: payload });
+export function syncEnrolment(payload) {
+  return apiRequest('/api/v1/learning/enrolments', { method: 'POST', body: payload });
 }
 
-export function listEnrolments(token, filters = {}) {
-  return apiRequest(`/api/v1/learning/enrolments${buildQuery(filters)}`, { token });
+export function listEnrolments(filters = {}) {
+  return apiRequest(`/api/v1/learning/enrolments${buildQuery(filters)}`, {});
 }
 
-export function listAssignments(token, filters = {}) {
-  return apiRequest(`/api/v1/learning/assignments${buildQuery(filters)}`, { token });
+export function listAssignments(filters = {}) {
+  return apiRequest(`/api/v1/learning/assignments${buildQuery(filters)}`, {});
 }
 
-export function createAssignment(token, payload) {
-  return apiRequest('/api/v1/learning/assignments', { method: 'POST', token, body: payload });
+export function createAssignment(payload) {
+  return apiRequest('/api/v1/learning/assignments', { method: 'POST', body: payload });
 }
 
-export function deleteAssignment(token, assignmentId) {
-  return apiRequest(`/api/v1/learning/assignments/${assignmentId}`, { method: 'DELETE', token });
+export function deleteAssignment(assignmentId) {
+  return apiRequest(`/api/v1/learning/assignments/${assignmentId}`, { method: 'DELETE' });
 }
 
-export function listStudentAssignedResources(token, studentId, filters = {}) {
+export function listStudentAssignedResources(studentId, filters = {}) {
   return apiRequest(`/api/v1/learning/students/${encodeURIComponent(studentId)}/resources${buildQuery(filters)}`, {
-    token,
   });
 }
 
-export function getStudentLearningSummary(token, studentId) {
-  return apiRequest(`/api/v1/learning/students/${encodeURIComponent(studentId)}/summary`, { token });
+export function getStudentLearningSummary(studentId) {
+  return apiRequest(`/api/v1/learning/students/${encodeURIComponent(studentId)}/summary`, {});
 }
 
-export function updateResourceCompletion(token, studentId, resourceId, payload) {
+export function updateResourceCompletion(studentId, resourceId, payload) {
   return apiRequest(
     `/api/v1/learning/students/${encodeURIComponent(studentId)}/completions/${resourceId}`,
-    { method: 'PUT', token, body: payload },
+    { method: 'PUT', body: payload },
   );
 }
 
 /* Issue #22: Question bank, timed exams, server grading and theory progress */
 
-export function listQuestions(token, filters = {}) {
-  return apiRequest(`/api/v1/learning/questions${buildQuery(filters)}`, { token });
+export function listQuestions(filters = {}) {
+  return apiRequest(`/api/v1/learning/questions${buildQuery(filters)}`, {});
 }
 
-export function createQuestion(token, payload) {
-  return apiRequest('/api/v1/learning/questions', { method: 'POST', token, body: payload });
+export function createQuestion(payload) {
+  return apiRequest('/api/v1/learning/questions', { method: 'POST', body: payload });
 }
 
-export function listExams(token, filters = {}) {
-  return apiRequest(`/api/v1/learning/exams${buildQuery(filters)}`, { token });
+export function listExams(filters = {}) {
+  return apiRequest(`/api/v1/learning/exams${buildQuery(filters)}`, {});
 }
 
-export function createExam(token, payload) {
-  return apiRequest('/api/v1/learning/exams', { method: 'POST', token, body: payload });
+export function createExam(payload) {
+  return apiRequest('/api/v1/learning/exams', { method: 'POST', body: payload });
 }
 
-export function startExamAttempt(token, examId, studentId) {
+export function startExamAttempt(examId, studentId) {
   return apiRequest(
     `/api/v1/learning/exams/${examId}/attempts${buildQuery({ student_id: studentId })}`,
-    { method: 'POST', token },
+    { method: 'POST' },
   );
 }
 
-export function submitExamAttempt(token, attemptId, answers) {
+export function submitExamAttempt(attemptId, answers) {
   return apiRequest(`/api/v1/learning/attempts/${attemptId}/submit`, {
     method: 'POST',
-    token,
     body: { answers },
   });
 }
 
-export function getExamAttempt(token, attemptId) {
-  return apiRequest(`/api/v1/learning/attempts/${attemptId}`, { token });
+export function getExamAttempt(attemptId) {
+  return apiRequest(`/api/v1/learning/attempts/${attemptId}`, {});
 }
 
-export function listStudentAttempts(token, studentId, filters = {}) {
+export function listStudentAttempts(studentId, filters = {}) {
   return apiRequest(
     `/api/v1/learning/students/${encodeURIComponent(studentId)}/attempts${buildQuery(filters)}`,
-    { token },
+    {},
   );
 }
 
-export function getStudentTheoryProgress(token, studentId) {
+export function getStudentTheoryProgress(studentId) {
   return apiRequest(
     `/api/v1/learning/students/${encodeURIComponent(studentId)}/theory-progress`,
-    { token },
+    {},
   );
 }

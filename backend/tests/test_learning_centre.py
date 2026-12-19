@@ -11,14 +11,15 @@ from sqlalchemy.pool import StaticPool
 
 import app.modules.learning.models  # noqa: F401
 from app.core.config import get_settings
-from app.core.security import UserRole, create_access_token
+from app.api.learning import UserRole
+from learning_auth import create_access_token, learning_session
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
+def client(learning_session, tmp_path, monkeypatch):
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     get_settings.cache_clear()
 

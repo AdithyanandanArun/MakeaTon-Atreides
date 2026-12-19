@@ -9,12 +9,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api.dependencies import current_user
+from app.api.dependencies import operations_user as current_user
 from app.db.base import Base
 from app.db.session import get_db
 from app.modules.enquiries.api import router
 from app.modules.enquiries.models import Enquiry
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from app.modules.students.models import Student
 
 

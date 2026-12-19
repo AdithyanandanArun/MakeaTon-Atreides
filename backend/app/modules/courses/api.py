@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import select
-from app.api.dependencies import DatabaseSession, CurrentUser, staff
+from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from .models import Course
 
 router = APIRouter(prefix="/courses")
@@ -23,7 +23,7 @@ class Package(BaseModel):
 
 
 @router.get("")
-def courses(db: DatabaseSession, user: CurrentUser):
+def courses(db: DatabaseSession, user: OperationsUser):
     query = select(Course).order_by(Course.id)
     return db.scalars(
         query if user.role in ("manager", "staff") else query.where(Course.active)
@@ -33,7 +33,7 @@ def courses(db: DatabaseSession, user: CurrentUser):
 @router.post("")
 @router.put("/{course_id}")
 def save(
-    data: Package, db: DatabaseSession, user: CurrentUser, course_id: int | None = None
+    data: Package, db: DatabaseSession, user: OperationsUser, course_id: int | None = None
 ):
     staff(user)
     course = Course() if course_id is None else db.get(Course, course_id)

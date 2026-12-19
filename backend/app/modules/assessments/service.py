@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.contracts import Page
 from app.core.pagination import Pagination
-from app.core.security import AuthenticatedUser
+from app.api.learning import AuthenticatedUser
 from app.modules.assessments.models import (
     DrivingReadinessRecord,
     LessonAssessment,

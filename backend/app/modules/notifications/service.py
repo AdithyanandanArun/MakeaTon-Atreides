@@ -273,3 +273,10 @@ def list_adapter_statuses(
 ) -> list[AdapterStatusRead]:
     reg = registry or adapter_registry
     return [AdapterStatusRead(**item) for item in reg.describe_all()]
+
+
+def notify_student(db: Session, student_id: int | str, event_type: str, title: str, body: str) -> None:
+    """Commit a student's inbox update together with the originating change."""
+    stage_notification(db, NotificationCreate(
+        recipient_user_id=str(student_id), event_type=event_type, title=title, body=body,
+    ))

@@ -18,8 +18,12 @@ class Category(StrEnum):
 class Student(Base):
     __tablename__ = "students"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), unique=True)
+    id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id"), primary_key=True)
+    enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    trial_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    test_result: Mapped[str | None]
+    test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    account_id: Mapped[UUID | None] = mapped_column(ForeignKey("accounts.id"), unique=True)
     phone: Mapped[str] = mapped_column(String(18))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

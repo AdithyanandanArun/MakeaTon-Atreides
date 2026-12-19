@@ -11,9 +11,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
+from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from app.modules.scheduling.models import (
     Booking,
     RecurringSchedule,
@@ -193,6 +194,8 @@ def _validate_student(
     db: Session,
     student_id: int,
     kind: str,
+    category: str,
+    start_at: datetime,
     *,
     lock: bool = False,
     omit_booking_id: int | None = None,
@@ -203,10 +206,13 @@ def _validate_student(
     student = db.scalar(query)
     if student is None:
         raise HTTPException(404, "Student not found.")
-    if kind == "practical" and not student.practical_eligible:
-        raise HTTPException(
-            403, "A verified learner licence is required for practical lessons."
-        )
+    if kind in ("practical", "test"):
+        from app.modules.licensing.service import practical_eligibility
+        from app.modules.instructors.service import SCHOOL
+
+        eligibility = practical_eligibility(db, student.id, category, on=start_at.astimezone(SCHOOL).date())
+        if not eligibility.eligible:
+            raise HTTPException(403, eligibility.reason)
     if kind == "trial":
         max_trials = settings_for(db)["max_trial_bookings"]
         used_count = (
@@ -243,7 +249,7 @@ def _validate_resources(
     Vehicle, _Instructor = _external_models()
     if student_id is not None:
         _validate_student(
-            db, student_id, kind, lock=True, omit_booking_id=omit_booking_id
+            db, student_id, kind, category, start_at, lock=True, omit_booking_id=omit_booking_id
         )
         if _booking_conflict(
             db,
@@ -324,8 +330,6 @@ def create_booking(db: Session, user: Account, request: BookingCreate) -> Bookin
         raise HTTPException(403, "This account cannot create a booking.")
     if request.kind in ("trial", "practical") and student_id is None:
         raise HTTPException(422, "A student is required for a lesson booking.")
-    if request.kind == "test" and student_id is not None:
-        _validate_student(db, student_id, "practical", lock=True)
 
     _validate_window(
         request.start_at, request.end_at, request.kind, db, request.category
@@ -362,11 +366,12 @@ def create_booking(db: Session, user: Account, request: BookingCreate) -> Bookin
         # First flush allocates the booking id before the ledger entry; the
         # reservation and booking still share the same database transaction.
         db.flush()
-        if request.kind == "practical" or (
-            request.kind == "test" and student_id is not None
-        ):
+        if request.kind == "practical":
             reserve_credit, _settle_credit = _credit_service()
             reserve_credit(db, booking)
+        if booking.student_id:
+            notify_student(db, booking.student_id, "lesson_booking", "Booking confirmed",
+                           f"{booking.kind.title()} session on {booking.start_at.isoformat()}.")
         _event(db, "booking.confirmed", booking, kind=booking.kind)
         db.flush()
     except IntegrityError as exc:
@@ -436,9 +441,12 @@ def cancel_booking(db: Session, booking: Booking, actor: Account) -> Booking:
             raise HTTPException(409, "This booking is within the cancellation window.")
     booking.status = "cancelled"
     db.flush()
-    if booking.kind in ("practical", "test") and booking.student_id is not None:
+    if booking.kind == "practical" and booking.student_id is not None:
         _reserve_credit, settle_credit = _credit_service()
         settle_credit(db, booking)
+    if booking.student_id:
+        notify_student(db, booking.student_id, "lesson_cancellation", "Booking cancelled",
+                       f"{booking.kind.title()} session on {booking.start_at.isoformat()} cancelled.")
     _event(db, "booking.cancelled", booking)
     _offer_waitlist(db, booking)
     db.flush()
@@ -521,7 +529,7 @@ def update_status(
         booking.note = request.note
     db.flush()
     if (
-        booking.kind in ("practical", "test")
+        booking.kind == "practical"
         and booking.student_id is not None
         and target in ("completed", "no_show")
     ):
@@ -652,7 +660,7 @@ def list_availability(
         raise HTTPException(422, "Availability can be requested for at most 31 days.")
     duration = duration_for(db, kind)
     if student_id is not None:
-        _validate_student(db, student_id, kind)
+        _validate_student(db, student_id, kind, category, range_start)
     if route_id is not None:
         _route_service()(db, route_id, category, pickup, dropoff)
 
@@ -803,7 +811,7 @@ def create_waitlist_entry(
         raise HTTPException(422, "Staff-created waitlist entries require a student id.")
     else:
         raise HTTPException(403, "This account cannot join the waitlist.")
-    _validate_student(db, student_id, request.kind)
+    _validate_student(db, student_id, request.kind, request.category, datetime.now(UTC))
     if request.route_id is not None:
         _route_service()(
             db, request.route_id, request.category, request.pickup, request.dropoff

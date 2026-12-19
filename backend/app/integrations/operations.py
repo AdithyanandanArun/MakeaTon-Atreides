@@ -28,7 +28,7 @@ def matching_courses(db: Session, category: str):
     require_available(db, courses.name)
     return select(courses).where(
         courses.c.active.is_(True), courses.c.additional.is_(False),
-        courses.c.category.in_((category, "both")),
+        courses.c.category.in_((category, "combined", "both")),
     )
 
 

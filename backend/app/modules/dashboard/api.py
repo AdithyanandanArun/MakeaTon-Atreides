@@ -2,8 +2,9 @@ from datetime import datetime, timedelta, UTC
 from collections import Counter
 from sqlalchemy import select, func
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from app.api.dependencies import DatabaseSession, CurrentUser, staff
+from app.modules.documents.models import Document
+from app.modules.licensing.models import Application
+from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from app.modules.billing.service import summary
 from app.modules.enquiries.models import Enquiry
 from app.modules.fleet.models import Vehicle
@@ -11,37 +12,13 @@ from app.modules.instructors.models import Instructor
 from app.modules.instructors.service import SCHOOL, eligible
 from app.modules.scheduling.models import Booking
 from app.modules.students.models import Student
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 
 router = APIRouter()
 
 
-class Review(BaseModel):
-    practical_eligible: bool
-    review_pending: bool
-    application_pending: bool
-
-
-@router.put("/students/{student_id}/review")
-def review(student_id: int, data: Review, db: DatabaseSession, user: CurrentUser):
-    staff(user, True)
-    student = db.get(Student, student_id)
-    if not student:
-        raise HTTPException(404, "Unknown student")
-    if data.practical_eligible and (
-        not student.enrolled_at or data.review_pending or data.application_pending
-    ):
-        raise HTTPException(
-            422, "Complete enrolment and pending reviews before granting eligibility."
-        )
-    for k, v in data.model_dump().items():
-        setattr(student, k, v)
-    db.commit()
-    return student
-
-
 @router.get("/dashboard")
-def dashboard(db: DatabaseSession, user: CurrentUser):
+def dashboard(db: DatabaseSession, user: OperationsUser):
     staff(user)
     now = datetime.now(SCHOOL)
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -75,6 +52,8 @@ def dashboard(db: DatabaseSession, user: CurrentUser):
         .select_from(Enquiry)
         .where(Enquiry.status == "open", Enquiry.follow_up_at <= now)
     )
+    review_ids = set(db.scalars(select(Document.student_id).where(Document.status == "pending")))
+    licence_ids = set(db.scalars(select(Application.student_id).where(Application.status != "issued")))
     stats = dict(
         students=len(students),
         today_bookings=len(bookings),
@@ -85,8 +64,8 @@ def dashboard(db: DatabaseSession, user: CurrentUser):
         trials=sum(b.kind == "trial" for b in bookings),
         tests=sum(b.kind == "test" for b in bookings),
         pending_registrations=sum(not s.enrolled_at for s, _ in students),
-        document_reviews=sum(s.review_pending for s, _ in students),
-        licence_applications=sum(s.application_pending for s, _ in students),
+        document_reviews=sum(s.id in review_ids for s, _ in students),
+        licence_applications=sum(s.id in licence_ids for s, _ in students),
         callbacks_due=callbacks,
     )
     if user.role == "manager":
@@ -117,9 +96,8 @@ def dashboard(db: DatabaseSession, user: CurrentUser):
             dict(
                 id=s.id,
                 name=n,
-                practical_eligible=s.practical_eligible,
-                review_pending=s.review_pending,
-                application_pending=s.application_pending,
+                review_pending=s.id in review_ids,
+                application_pending=s.id in licence_ids,
             )
             for s, n in students
         ],
@@ -127,7 +105,7 @@ def dashboard(db: DatabaseSession, user: CurrentUser):
 
 
 @router.get("/lessons/{booking_id}/record")
-def lesson_record(booking_id: int, db: DatabaseSession, user: CurrentUser):
+def lesson_record(booking_id: int, db: DatabaseSession, user: OperationsUser):
     """A scoped handoff from a timetable entry to its learning record."""
     from app.modules.scheduling.service import get_visible_booking
     from app.modules.scheduling.models import SchedulingEvent

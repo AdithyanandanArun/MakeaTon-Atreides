@@ -98,4 +98,4 @@ Read the numbered sections in issue order. The first file in each section is the
 
 ## Cross-team integration
 
-The PostgreSQL integration tests exercise the expected operations and assessment table shapes with fixture records. The full teammate branches still need a coordinated merge because their account models, authentication, bootstrap migration and student identifiers differ. Use the core account UUID for authentication and the numeric student profile ID for course, reservation and assessment links. The [README](../README.md#core-licensing-workflows) gives the service contracts and the regular booking admission check.
+The integrated PostgreSQL tests use the operations, assessment and registration tables together. Authentication uses the account UUID. Booking, billing, learning and assessment use the numeric operations ID. Read [the testing guide](../README.md#try-the-integrated-mvp) to exercise the connected workflow.

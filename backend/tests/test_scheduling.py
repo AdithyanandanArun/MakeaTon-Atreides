@@ -16,7 +16,7 @@ from sqlalchemy.schema import CreateTable
 
 from app.db.base import Base
 from app.modules.fleet.models import Vehicle  # register external foreign-key targets
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
 from app.modules.routes.models import Route
 from app.modules.scheduling import service
@@ -177,7 +177,7 @@ def _seed_scheduling_data(db: Session, *, extra_resources: int = 1):
         instructor_account = Account(name=f"Instructor {index}", role="instructor", active=True)
         db.add_all([student_account, instructor_account])
         db.flush()
-        db.add(Student(id=student_account.id, phone=f"555{student_account.id:07d}", practical_eligible=True))
+        db.add(Student(id=student_account.id, phone=f"555{student_account.id:07d}"))
         db.add(
             Instructor(
                 id=instructor_account.id,
@@ -247,6 +247,9 @@ def test_postgres_adjacent_reservations_succeed_and_rollback_releases_slot(isola
 def test_postgres_simultaneous_bookings_for_same_vehicle_have_one_winner(
     isolated_postgres, monkeypatch
 ):
+    from app.modules.licensing import service as licensing
+    from app.modules.licensing.schemas import Eligibility
+    monkeypatch.setattr(licensing, "practical_eligibility", lambda *a, **kw: Eligibility(eligible=True))
     setup = Session(isolated_postgres)
     manager, students, instructors, vehicle, route = _seed_scheduling_data(
         setup, extra_resources=2

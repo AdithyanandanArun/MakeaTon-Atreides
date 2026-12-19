@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import SESSION_COOKIE
 from app.db.session import get_db
-from app.modules.identity.models import Account, Role
+from app.modules.identity.models import Account, Role, OperationsAccount
 from app.modules.identity.service import session_account
 
 DatabaseSession = Annotated[Session, Depends(get_db)]
@@ -33,3 +33,15 @@ def require_roles(*roles: Role) -> Callable[..., Account]:
         return account
 
     return authorize
+
+
+def operations_user(db: DatabaseSession, account: CurrentUser) -> OperationsAccount:
+    return db.get(OperationsAccount, account.operations_id)
+
+
+OperationsUser = Annotated[OperationsAccount, Depends(operations_user)]
+
+
+def staff(user: OperationsAccount, manager: bool = False) -> None:
+    if user.role != "manager" and (manager or user.role != "staff"):
+        raise HTTPException(403, "Insufficient permissions.")

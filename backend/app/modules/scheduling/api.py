@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import AwareDatetime
 from sqlalchemy import select
 
-from app.api.dependencies import CurrentUser, DatabaseSession
+from app.api.dependencies import OperationsUser, DatabaseSession
 from app.modules.scheduling import service
 from app.modules.scheduling.models import (
     Booking,
@@ -44,13 +44,13 @@ def _commit(db) -> None:
 
 
 @router.get("/scheduling/settings", response_model=SchedulingSettingsRead)
-def get_settings(db: DatabaseSession, user: CurrentUser):
+def get_settings(db: DatabaseSession, user: OperationsUser):
     return service.settings_for(db)
 
 
 @router.put("/scheduling/settings", response_model=SchedulingSettingsRead)
 def put_settings(
-    request: SchedulingSettingsUpdate, db: DatabaseSession, user: CurrentUser
+    request: SchedulingSettingsUpdate, db: DatabaseSession, user: OperationsUser
 ):
     _require_staff(user, manager=True)
     result = service.update_settings(db, request)
@@ -59,7 +59,7 @@ def put_settings(
 
 
 @router.get("/scheduling/recurring-schedules", response_model=list[RecurringScheduleRead])
-def recurring_schedules(db: DatabaseSession, user: CurrentUser):
+def recurring_schedules(db: DatabaseSession, user: OperationsUser):
     return db.scalars(
         select(RecurringSchedule)
         .where(RecurringSchedule.active.is_(True))
@@ -73,7 +73,7 @@ def recurring_schedules(db: DatabaseSession, user: CurrentUser):
     status_code=status.HTTP_201_CREATED,
 )
 def add_recurring_schedule(
-    request: RecurringScheduleCreate, db: DatabaseSession, user: CurrentUser
+    request: RecurringScheduleCreate, db: DatabaseSession, user: OperationsUser
 ):
     _require_staff(user, manager=True)
     result = service.create_recurring_schedule(db, request)
@@ -82,7 +82,7 @@ def add_recurring_schedule(
 
 
 @router.delete("/scheduling/recurring-schedules/{schedule_id}", status_code=204)
-def delete_recurring_schedule(schedule_id: int, db: DatabaseSession, user: CurrentUser):
+def delete_recurring_schedule(schedule_id: int, db: DatabaseSession, user: OperationsUser):
     _require_staff(user, manager=True)
     row = db.get(RecurringSchedule, schedule_id)
     if row is None:
@@ -95,7 +95,7 @@ def delete_recurring_schedule(schedule_id: int, db: DatabaseSession, user: Curre
 @router.get("/scheduling/availability", response_model=list[AvailabilitySlot])
 def availability(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     category: Literal["two_wheeler", "four_wheeler"],
     kind: Literal["trial", "practical", "test"],
     start_at: AwareDatetime,
@@ -137,7 +137,7 @@ def availability(
 @router.post(
     "/scheduling/bookings", response_model=BookingRead, status_code=status.HTTP_201_CREATED
 )
-def create_booking(request: BookingCreate, db: DatabaseSession, user: CurrentUser):
+def create_booking(request: BookingCreate, db: DatabaseSession, user: OperationsUser):
     booking = service.create_booking(db, user, request)
     _commit(db)
     return service.booking_views(db, [booking])[0]
@@ -146,7 +146,7 @@ def create_booking(request: BookingCreate, db: DatabaseSession, user: CurrentUse
 @router.get("/scheduling/bookings", response_model=list[BookingRead])
 def bookings(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     start_at: AwareDatetime | None = None,
     end_at: AwareDatetime | None = None,
     status_filter: Literal[
@@ -169,7 +169,7 @@ def bookings(
 
 
 @router.get("/scheduling/bookings/{booking_id}", response_model=BookingRead)
-def booking(booking_id: int, db: DatabaseSession, user: CurrentUser):
+def booking(booking_id: int, db: DatabaseSession, user: OperationsUser):
     return service.booking_views(db, [service.get_visible_booking(db, booking_id, user)])[0]
 
 
@@ -177,7 +177,7 @@ def booking(booking_id: int, db: DatabaseSession, user: CurrentUser):
     "/scheduling/bookings/{booking_id}/history",
     response_model=list[SchedulingEventRead],
 )
-def booking_history(booking_id: int, db: DatabaseSession, user: CurrentUser):
+def booking_history(booking_id: int, db: DatabaseSession, user: OperationsUser):
     service.get_visible_booking(db, booking_id, user)
     return db.scalars(
         select(SchedulingEvent)
@@ -187,7 +187,7 @@ def booking_history(booking_id: int, db: DatabaseSession, user: CurrentUser):
 
 
 @router.post("/scheduling/bookings/{booking_id}/cancel", response_model=BookingRead)
-def cancel_booking(booking_id: int, db: DatabaseSession, user: CurrentUser):
+def cancel_booking(booking_id: int, db: DatabaseSession, user: OperationsUser):
     row = service.get_visible_booking(db, booking_id, user, for_update=True)
     result = service.cancel_booking(db, row, user)
     _commit(db)
@@ -199,7 +199,7 @@ def reschedule_booking(
     booking_id: int,
     request: BookingReschedule,
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
 ):
     row = service.get_visible_booking(db, booking_id, user, for_update=True)
     result = service.reschedule_booking(db, row, user, request)
@@ -212,7 +212,7 @@ def update_booking_status(
     booking_id: int,
     request: BookingStatusUpdate,
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
 ):
     row = service.get_visible_booking(db, booking_id, user, for_update=True)
     result = service.update_status(db, row, user, request)
@@ -223,7 +223,7 @@ def update_booking_status(
 @router.get("/scheduling/timetable", response_model=list[BookingRead])
 def timetable(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     date_on: date = Query(alias="date"),
     view: Literal["day", "week"] = "week",
     instructor_id: int | None = None,
@@ -255,14 +255,14 @@ def timetable(
 @router.post(
     "/scheduling/waitlist", response_model=WaitlistRead, status_code=status.HTTP_201_CREATED
 )
-def join_waitlist(request: WaitlistCreate, db: DatabaseSession, user: CurrentUser):
+def join_waitlist(request: WaitlistCreate, db: DatabaseSession, user: OperationsUser):
     entry = service.create_waitlist_entry(db, user, request)
     _commit(db)
     return entry
 
 
 @router.get("/scheduling/waitlist", response_model=list[WaitlistRead])
-def waitlist(db: DatabaseSession, user: CurrentUser):
+def waitlist(db: DatabaseSession, user: OperationsUser):
     return service.list_waitlist(db, user)
 
 
@@ -271,7 +271,7 @@ def accept_waitlist(
     entry_id: int,
     request: WaitlistAccept,
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
 ):
     entry = db.get(WaitlistEntry, entry_id, with_for_update=True)
     if entry is None:
@@ -282,7 +282,7 @@ def accept_waitlist(
 
 
 @router.post("/scheduling/waitlist/{entry_id}/cancel", response_model=WaitlistRead)
-def leave_waitlist(entry_id: int, db: DatabaseSession, user: CurrentUser):
+def leave_waitlist(entry_id: int, db: DatabaseSession, user: OperationsUser):
     entry = db.get(WaitlistEntry, entry_id, with_for_update=True)
     if entry is None:
         raise HTTPException(404, "Waitlist entry not found.")

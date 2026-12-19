@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.contracts import Page
-from app.api.dependencies import CurrentUser, DatabaseSession, staff
+from app.api.dependencies import OperationsUser, DatabaseSession, staff
 from app.core.pagination import Pagination
 from app.modules.scheduling.models import Booking
 from .models import Vehicle
@@ -105,7 +105,7 @@ def _has_vehicle_conflict(db: DatabaseSession, vehicle_id: int, start_at, end_at
 
 @router.get("/vehicles", response_model=Page[VehicleRead])
 def list_vehicles(
-    db: DatabaseSession, user: CurrentUser, pagination: Annotated[Pagination, Depends()]
+    db: DatabaseSession, user: OperationsUser, pagination: Annotated[Pagination, Depends()]
 ) -> Page[VehicleRead]:
     """List fleet records, hiding inactive vehicles from non-staff accounts."""
     query = select(Vehicle)
@@ -128,7 +128,7 @@ def list_vehicles(
 @router.get("/bookings", response_model=Page[BookingRead])
 def list_fleet_bookings(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     pagination: Annotated[Pagination, Depends()],
     kind: Literal["maintenance", "test"] | None = None,
     vehicle_id: int | None = Query(default=None, gt=0),
@@ -161,7 +161,7 @@ def list_fleet_bookings(
 
 @router.post("/vehicles", response_model=VehicleRead, status_code=201)
 def create_vehicle(
-    payload: VehicleCreate, db: DatabaseSession, user: CurrentUser
+    payload: VehicleCreate, db: DatabaseSession, user: OperationsUser
 ) -> Vehicle:
     """Register a vehicle; staff and managers own fleet administration."""
     staff(user)
@@ -178,7 +178,7 @@ def create_vehicle(
 
 @router.patch("/vehicles/{vehicle_id}", response_model=VehicleRead)
 def update_vehicle(
-    vehicle_id: int, payload: VehicleUpdate, db: DatabaseSession, user: CurrentUser
+    vehicle_id: int, payload: VehicleUpdate, db: DatabaseSession, user: OperationsUser
 ) -> Vehicle:
     """Edit vehicle classification, registration plate or active availability."""
     staff(user)
@@ -200,7 +200,7 @@ def update_vehicle(
 @router.get("/availability", response_model=list[VehicleRead])
 def vehicle_availability(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     start_at: AwareDatetime | None = None,
     end_at: AwareDatetime | None = None,
     category: Category | None = None,
@@ -227,7 +227,7 @@ def vehicle_availability(
 
 @router.post("/bookings", response_model=BookingRead, status_code=201)
 def reserve_vehicle(
-    payload: FleetReservationCreate, db: DatabaseSession, user: CurrentUser
+    payload: FleetReservationCreate, db: DatabaseSession, user: OperationsUser
 ) -> Booking:
     """Insert a test or maintenance reservation into the shared booking ledger."""
     staff(user)

@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.api.dependencies import current_user
+from app.api.dependencies import operations_user as current_user
 from app.db.session import get_db
 from app.db.base import Base
 from app.modules.billing.api import router as billing_router
@@ -22,7 +22,7 @@ from app.modules.billing.service import (
 )
 from app.modules.courses.models import Course
 from app.modules.fleet.models import Vehicle
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
 from app.modules.routes.models import Route
 from app.modules.scheduling.models import Booking

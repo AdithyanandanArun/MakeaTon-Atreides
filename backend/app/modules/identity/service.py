@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.security import new_session_token, password_hash, session_digest
 from app.modules.audit.service import record_change
-from app.modules.identity.models import Account, LoginSession, Role
+from app.modules.identity.models import Account, LoginSession, Role, OperationsAccount, operations_role
+from app.modules.students.models import Student
 from app.modules.identity.schemas import AccountUpdate, Signup
 
 
@@ -25,9 +26,24 @@ def create_account(db: Session, data: Signup, role: Role, actor_id: UUID | None 
         password_hash=password_hash.hash(data.password.get_secret_value()),
         role=role,
     )
-    db.add(account)
+    student_id = getattr(data, "student_id", None)
     try:
+        if student_id is not None:
+            student = db.get(Student, student_id, with_for_update=True)
+            if role != Role.STUDENT or not student or student.account_id is not None:
+                raise HTTPException(409, "Select an unlinked converted student.")
+            profile = db.get(OperationsAccount, student.id)
+        else:
+            profile = OperationsAccount(role=operations_role(role))
+            db.add(profile)
+        profile.name = account.display_name
+        profile.email = account.email
         db.flush()
+        account.operations_id = profile.id
+        db.add(account)
+        db.flush()
+        if student_id is not None:
+            student.account_id = account.id
         record_change(db, actor_id, "account.created", "account", account.id)
         db.commit()
     except IntegrityError as exc:
@@ -109,6 +125,9 @@ def update_account(db: Session, account_id: UUID, actor: Account, data: AccountU
     if account.role != data.role or account.active != data.active:
         account.role = data.role
         account.active = data.active
+        profile = db.get(OperationsAccount, account.operations_id)
+        profile.role = operations_role(account.role)
+        profile.active = account.active
         revoke_account_sessions(db, account.id)
         record_change(db, actor.id, "account.permissions_changed", "account", account.id)
     db.commit()

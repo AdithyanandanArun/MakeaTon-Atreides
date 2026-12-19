@@ -39,7 +39,7 @@ class Enquiry(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="open", server_default="open")
-    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"))
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("operations_accounts.id"))
     converted_student_id: Mapped[int | None] = mapped_column(ForeignKey("students.id"))
     converted_kind: Mapped[str | None] = mapped_column(String(16))
     converted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

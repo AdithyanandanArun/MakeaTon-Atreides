@@ -35,6 +35,8 @@ def link_instructor(db: Session, actor: Account, account_id: UUID, instructor_id
     account = db.get(Account, account_id)
     if account is None or account.role != Role.INSTRUCTOR or not account.active:
         raise HTTPException(409, "Select an active instructor account.")
+    if account.operations_id != instructor_id:
+        raise HTTPException(409, "Use the operations ID assigned to this instructor account.")
     require_available(db, instructors.name)
     if db.scalar(select(instructors.c.id).where(
         instructors.c.id == instructor_id, instructors.c.active.is_(True),

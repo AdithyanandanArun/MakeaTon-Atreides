@@ -1,13 +1,16 @@
 """Keep registration transitions and record permissions consistent."""
 
+from datetime import UTC, datetime
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
+from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
 from app.integrations import operations
 from app.modules.audit.service import is_assigned, record_change
-from app.modules.identity.models import Account, Role
+from app.modules.identity.models import Account, Role, OperationsAccount
+from app.modules.learning.models import LearningCourseEnrolment
 from app.modules.students.models import Registration, RegistrationEvent, Student
 from app.modules.students.schemas import ApplicationInput, EventView, RegistrationView, ReviewInput, StudentRecord
 
@@ -29,7 +32,7 @@ def my_profile(db: Session, actor: Account, *, lock: bool = False) -> Student:
 
 
 def upsert_profile(db: Session, actor: Account, phone: str) -> Student:
-    statement = insert(Student).values(account_id=actor.id, phone=phone)
+    statement = insert(Student).values(id=actor.operations_id, account_id=actor.id, phone=phone)
     statement = statement.on_conflict_do_update(
         index_elements=[Student.account_id], set_={"phone": statement.excluded.phone},
     ).returning(Student)
@@ -49,9 +52,13 @@ def get_student(db: Session, student_id: int, actor: Account, *, training_access
 
 
 def transition(db: Session, record: Registration, actor: Account, status: str, reason: str | None = None):
+    if status == "trial_requested":
+        db.get(Student, record.student_id).trial_at = datetime.now(UTC)
     record.status = status
     db.flush()
     record_change(db, actor.id, "registration." + status, "registration", record.id)
+    notify_student(db, record.student_id, "registration", "Registration updated",
+                   f"{record.category.replace('_', ' ')} registration: {status.replace('_', ' ')}.")
     db.add(RegistrationEvent(registration_id=record.id, actor_id=actor.id, status=status, reason=reason))
 
 
@@ -99,12 +106,21 @@ def review(db: Session, record: Registration, actor: Account, data: ReviewInput)
         if course is None:
             raise HTTPException(409, "Select an active course for this category.")
         record.course_id = data.course_id
+        student = db.get(Student, record.student_id)
+        student.enrolled_at = student.enrolled_at or datetime.now(UTC)
+        enrolment = insert(LearningCourseEnrolment).values(
+            student_id=str(student.id), course_id=str(record.course_id),
+            vehicle_category="both" if course.category == "combined" else record.category,
+        )
+        db.execute(enrolment.on_conflict_do_update(
+            index_elements=["student_id", "course_id"], set_={"status": "active"},
+        ))
     transition(db, record, actor, data.status, data.reason)
     db.commit()
 
 
 def read_record(db: Session, student: Student) -> StudentRecord:
-    account = db.get(Account, student.account_id)
+    account = db.get(OperationsAccount, student.id)
     registrations = db.scalars(select(Registration).filter_by(student_id=student.id)
                                .order_by(Registration.id)).all()
     history: dict[int, list[EventView]] = {record.id: [] for record in registrations}
@@ -116,7 +132,7 @@ def read_record(db: Session, student: Student) -> StudentRecord:
             history[event.registration_id].append(EventView.model_validate(event))
     return StudentRecord(
         id=student.id, account_id=student.account_id, phone=student.phone,
-        created_at=student.created_at, display_name=account.display_name,
+        created_at=student.created_at, display_name=account.name,
         registrations=[
             RegistrationView(
                 id=record.id, category=record.category, status=record.status, course_id=record.course_id,
@@ -126,3 +142,22 @@ def read_record(db: Session, student: Student) -> StudentRecord:
             for record in registrations
         ],
     )
+
+
+def convert(db, name, phone, kind):
+    phone = "".join(c for c in phone if c.isdecimal())
+    if not phone or kind not in ("trial", "enrolment"):
+        raise HTTPException(422, "Invalid conversion details")
+    student = db.scalar(select(Student).filter_by(phone=phone).with_for_update())
+    if not student:
+        account = OperationsAccount(name=name, role="student")
+        db.add(account)
+        db.flush()
+        student = Student(id=account.id, phone=phone)
+        db.add(student)
+    if kind == "trial" and not student.trial_at:
+        student.trial_at = datetime.now(UTC)
+    if kind == "enrolment" and not student.enrolled_at:
+        student.enrolled_at = datetime.now(UTC)
+    db.flush()
+    return student

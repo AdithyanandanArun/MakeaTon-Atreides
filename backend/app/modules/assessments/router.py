@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from app.modules.scheduling.models import Booking
 
 from app.api.contracts import Page
-from app.api.dependencies import CurrentUser, DatabaseSession
+from app.api.dependencies import DatabaseSession
+from app.api.learning import CurrentUser
 from app.core.pagination import Pagination
-from app.core.security import (
+from app.api.learning import (
     AuthenticatedUser,
     UserRole,
     assert_student_self_or_staff,
@@ -69,6 +71,16 @@ def create_lesson_assessment(
     actor: AssessorUser,
 ) -> LessonAssessmentRead:
     """Persist a practical skill assessment against a completed lesson from scheduling."""
+    assert_student_self_or_staff(actor, payload.student_id)
+    if payload.student_id.isdecimal():
+        key = payload.lesson_id
+        booking = db.get(Booking, int(key)) if key.isdecimal() and len(key) <= 10 else None
+        if (not booking or str(booking.id) != key or str(booking.student_id) != payload.student_id
+                or booking.status != "completed" or booking.kind != "practical"
+                or booking.category != payload.vehicle_category
+                or (actor.role == UserRole.INSTRUCTOR and str(booking.instructor_id) != actor.user_id)):
+            raise HTTPException(409, "Choose a completed practical booking for this student and instructor.")
+        payload.lesson_date = booking.start_at
     return service.create_lesson_assessment(db, payload, actor)
 
 
@@ -111,6 +123,7 @@ def record_driving_readiness(
     actor: AssessorUser,
 ) -> ReadinessDecisionRead:
     """Record an explicit driving-test readiness decision (ready, in_review, deferred, not_ready)."""
+    assert_student_self_or_staff(actor, student_id)
     return service.record_readiness_decision(db, student_id, payload, actor)
 
 

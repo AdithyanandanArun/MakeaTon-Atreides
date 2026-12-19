@@ -30,7 +30,7 @@ const VEHICLE_CATEGORIES = [
 ];
 
 export function ResourceAdminPage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const prefilledStudent = searchParams.get('student_id') || '';
   const [resources, setResources] = useState([]);
@@ -73,13 +73,13 @@ export function ResourceAdminPage() {
   const isAuthorized = Boolean(user && AUTHOR_ROLES.has(user.role));
 
   const loadData = useCallback(async () => {
-    if (!token || !isAuthorized) return;
+    if (!isAuthorized) return;
     setLoading(true);
     setErrorMsg('');
     try {
       const [resPage, assignPage] = await Promise.all([
-        listResources(token, { resource_type: typeFilter, search, page_size: 50 }),
-        listAssignments(token, { page_size: 50 }),
+        listResources({ resource_type: typeFilter, search, page_size: 50 }),
+        listAssignments({ page_size: 50 }),
       ]);
       setResources(resPage.items);
       setAssignments(assignPage.items);
@@ -91,7 +91,7 @@ export function ResourceAdminPage() {
     } finally {
       setLoading(false);
     }
-  }, [token, isAuthorized, typeFilter, search, assignForm.resource_id]);
+  }, [isAuthorized, typeFilter, search, assignForm.resource_id]);
 
   useEffect(() => {
     loadData();
@@ -116,9 +116,9 @@ export function ResourceAdminPage() {
         road_sign_code: form.resource_type === 'road_sign' ? form.road_sign_code || null : null,
         road_sign_category: form.resource_type === 'road_sign' ? form.road_sign_category || null : null,
       };
-      const created = await createResource(token, payload);
+      const created = await createResource(payload);
       if (form.resource_type === 'pdf' && pdfFile) {
-        await uploadResourcePdf(token, created.id, pdfFile);
+        await uploadResourcePdf(created.id, pdfFile);
       }
       setStatusMsg(`Created "${created.title}".`);
       setForm((prev) => ({ ...prev, title: '', description: '', youtube_url: '', content_body: '', road_sign_code: '' }));
@@ -142,7 +142,7 @@ export function ResourceAdminPage() {
         due_at: assignForm.due_at ? new Date(assignForm.due_at).toISOString() : null,
         notes: assignForm.notes || null,
       };
-      await createAssignment(token, payload);
+      await createAssignment(payload);
       setStatusMsg('Assignment created.');
       setAssignForm((prev) => ({ ...prev, student_id: '', course_id: '', notes: '' }));
       await loadData();
@@ -156,7 +156,7 @@ export function ResourceAdminPage() {
     setErrorMsg('');
     setStatusMsg('');
     try {
-      await syncEnrolment(token, { ...enrolForm, status: 'active' });
+      await syncEnrolment({ ...enrolForm, status: 'active' });
       setStatusMsg(`Linked student ${enrolForm.student_id} to course ${enrolForm.course_id}.`);
       setEnrolForm({ student_id: '', course_id: '', vehicle_category: 'both' });
     } catch (err) {
@@ -167,7 +167,7 @@ export function ResourceAdminPage() {
   async function handleArchive(resourceId) {
     setErrorMsg('');
     try {
-      await archiveResource(token, resourceId);
+      await archiveResource(resourceId);
       setStatusMsg('Resource archived.');
       await loadData();
     } catch (err) {
@@ -178,7 +178,7 @@ export function ResourceAdminPage() {
   async function handleDeleteAssignment(assignmentId) {
     setErrorMsg('');
     try {
-      await deleteAssignment(token, assignmentId);
+      await deleteAssignment(assignmentId);
       setStatusMsg('Assignment removed.');
       await loadData();
     } catch (err) {
@@ -186,13 +186,13 @@ export function ResourceAdminPage() {
     }
   }
 
-  if (!token || !isAuthorized) {
+  if (!isAuthorized) {
     return (
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
         <h1 className="text-2xl font-bold text-slate-900">Resource &amp; Assignment Manager</h1>
         <p className="mt-2 text-slate-700">
           Sign in with an <strong>instructor</strong>, <strong>manager</strong>,{' '}
-          <strong>technical_staff</strong>, or <strong>admin</strong> session token to author and assign learning materials.
+          <strong>technical_staff</strong>, or <strong>admin</strong> account to author and assign learning materials.
         </p>
       </section>
     );

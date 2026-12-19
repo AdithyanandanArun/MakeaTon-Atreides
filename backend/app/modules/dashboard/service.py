@@ -8,10 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.pagination import Pagination
-from app.core.security import AuthenticatedUser, UserRole
+from app.api.learning import AuthenticatedUser, UserRole
 from app.modules.assessments import service as assessments_service
 from app.modules.assessments.models import LessonAssessment
 from app.modules.assessments.schemas import PracticalVehicleCategory
+from app.modules.dashboard.live import instructor_students, student_snapshot
+from app.modules.scheduling.service import settings_for
+from app.modules.scheduling.models import Booking
+from app.modules.routes.models import Route
 from app.modules.dashboard.models import StudentLifecycleSnapshot
 from app.modules.dashboard.schemas import (
     AppointmentSnapshot,
@@ -75,9 +79,10 @@ def build_journey_progress(
     student_id: str,
     *,
     vehicle_category: PracticalVehicleCategory | None = None,
+    snapshot: StudentLifecycleSnapshot | None = None,
 ) -> JourneyProgressRead:
     """Derive the canonical 6-stage journey tracker, handling missing data, new enrolments & repeat attempts."""
-    snapshot = db.get(StudentLifecycleSnapshot, student_id)
+    snapshot = snapshot or student_snapshot(db, student_id, vehicle_category)
     has_missing_data = snapshot is None
 
     raw_cat = snapshot.vehicle_category if snapshot else (vehicle_category.value if vehicle_category else "four_wheeler")
@@ -331,13 +336,14 @@ def build_student_progress_report(
     student_id: str,
     *,
     vehicle_category: PracticalVehicleCategory | None = None,
+    snapshot: StudentLifecycleSnapshot | None = None,
 ) -> StudentProgressReportRead:
     """Build a complete progress report with charts, lesson counts, history and graceful empty-state notes."""
-    snapshot = db.get(StudentLifecycleSnapshot, student_id)
+    snapshot = snapshot or student_snapshot(db, student_id, vehicle_category)
     raw_cat = snapshot.vehicle_category if snapshot else (vehicle_category.value if vehicle_category else "four_wheeler")
     practical_cat = _practical_category_for(raw_cat, vehicle_category)
 
-    journey = build_journey_progress(db, student_id, vehicle_category=practical_cat)
+    journey = build_journey_progress(db, student_id, vehicle_category=practical_cat, snapshot=snapshot)
     learning_summary = learning_service.get_student_learning_summary(db, student_id)
     theory_progress = exam_service.get_student_theory_progress(db, student_id)
     mastery = assessments_service.get_student_mastery(db, student_id, practical_cat)
@@ -434,8 +440,8 @@ def build_student_dashboard(
     vehicle_category: PracticalVehicleCategory | None = None,
 ) -> StudentDashboardRead:
     """Aggregate registration, documents, licence, next booking, credits, progress, mastery, readiness and feedback."""
-    report = build_student_progress_report(db, student_id, vehicle_category=vehicle_category)
-    snapshot = db.get(StudentLifecycleSnapshot, student_id)
+    snapshot = student_snapshot(db, student_id, vehicle_category)
+    report = build_student_progress_report(db, student_id, vehicle_category=vehicle_category, snapshot=snapshot)
 
     next_lesson = None
     if snapshot and snapshot.next_booking:
@@ -455,6 +461,7 @@ def build_student_dashboard(
     unread = notifications_service.get_unread_count(db, student_id)
 
     return StudentDashboardRead(
+        school_timezone=settings_for(db)["timezone_name"],
         generated_at=_utcnow(),
         student_id=student_id,
         student_name=snapshot.student_name if snapshot else None,
@@ -502,6 +509,8 @@ def _build_instructor_action_links(
 
 def _get_instructor_student_ids(db: Session, instructor_id: str) -> list[str]:
     """Find students assigned to, scheduled with, or recently assessed by this instructor."""
+    if instructor_id.isdecimal():
+        return sorted(instructor_students(db, int(instructor_id)))
     snapshots = db.scalars(select(StudentLifecycleSnapshot)).all()
     student_ids: set[str] = set()
     for snap in snapshots:
@@ -516,6 +525,8 @@ def is_instructor_authorized_for_student(
     db: Session, instructor_id: str, student_id: str
 ) -> bool:
     """Allow an instructor to inspect a student if assigned, scheduled with them, or prior assessor."""
+    if instructor_id.isdecimal():
+        return student_id in instructor_students(db, int(instructor_id))
     snap = db.get(StudentLifecycleSnapshot, student_id)
     if snap is not None:
         if snap.assigned_instructor_id == instructor_id:
@@ -545,11 +556,11 @@ def build_instructor_dashboard(
     timetable: list[TimetableSlotItem] = []
 
     for student_id in student_ids:
-        snap = db.get(StudentLifecycleSnapshot, student_id)
+        snap = student_snapshot(db, student_id)
         raw_cat = snap.vehicle_category if snap else "four_wheeler"
         practical_cat = _practical_category_for(raw_cat, None)
 
-        journey = build_journey_progress(db, student_id, vehicle_category=practical_cat)
+        journey = build_journey_progress(db, student_id, vehicle_category=practical_cat, snapshot=snap)
         mastery = assessments_service.get_student_mastery(db, student_id, practical_cat)
         readiness = assessments_service.get_student_readiness(db, student_id, practical_cat)
         theory = exam_service.get_student_theory_progress(db, student_id)
@@ -604,7 +615,7 @@ def build_instructor_dashboard(
             )
         )
 
-        if next_booking and (
+        if not instructor_id.isdecimal() and next_booking and (
             next_booking.instructor_id == instructor_id
             or (next_booking.instructor_id is None and snap and snap.assigned_instructor_id == instructor_id)
         ):
@@ -625,10 +636,31 @@ def build_instructor_dashboard(
                 )
             )
 
+    # The student summary only contains one booking. Include every upcoming
+    # lesson for this instructor, including a second category or later slot.
+    if instructor_id.isdecimal():
+        by_student = {card.student_id: card for card in cards}
+        rows = db.execute(select(Booking, Route.name).outerjoin(Route, Booking.route_id == Route.id).where(
+            Booking.instructor_id == int(instructor_id), Booking.status == "confirmed",
+            Booking.kind.in_(["trial", "practical"]), Booking.start_at >= _utcnow(),
+        ))
+        for booking, route_name in rows:
+            card = by_student.get(str(booking.student_id))
+            if card is None:
+                continue
+            category = PracticalVehicleCategory(booking.category)
+            timetable.append(TimetableSlotItem(
+                booking_id=str(booking.id), student_id=card.student_id, student_name=card.student_name,
+                scheduled_at=booking.start_at, vehicle_category=category, route_name=route_name,
+                pickup_point=booking.pickup, dropoff_point=booking.dropoff, status=booking.status,
+                weaknesses=card.recurring_weaknesses[:5], readiness_status=card.readiness_status,
+                action_links=_build_instructor_action_links(card.student_id, category, str(booking.id)),
+            ))
     timetable.sort(key=lambda slot: slot.scheduled_at)
     unread = notifications_service.get_unread_count(db, instructor_id)
 
     return InstructorDashboardRead(
+        school_timezone=settings_for(db)["timezone_name"],
         generated_at=_utcnow(),
         instructor_id=instructor_id,
         instructor_name=instructor_name,
@@ -655,11 +687,11 @@ def build_instructor_student_handover(
             detail="Instructors may only access handover records for students assigned to or taught by them.",
         )
 
-    snap = db.get(StudentLifecycleSnapshot, student_id)
+    snap = student_snapshot(db, student_id, vehicle_category)
     raw_cat = snap.vehicle_category if snap else (vehicle_category.value if vehicle_category else "four_wheeler")
     practical_cat = _practical_category_for(raw_cat, vehicle_category)
 
-    journey = build_journey_progress(db, student_id, vehicle_category=practical_cat)
+    journey = build_journey_progress(db, student_id, vehicle_category=practical_cat, snapshot=snap)
     mastery = assessments_service.get_student_mastery(db, student_id, practical_cat)
     readiness = assessments_service.get_student_readiness(db, student_id, practical_cat)
     theory = exam_service.get_student_theory_progress(db, student_id)

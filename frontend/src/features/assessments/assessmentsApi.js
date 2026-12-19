@@ -12,49 +12,46 @@ function buildQuery(params) {
   return qs ? `?${qs}` : '';
 }
 
-export function listSkillRubrics(token, vehicleCategory) {
+export function listSkillRubrics(vehicleCategory) {
   return apiRequest(`/api/v1/assessments/rubrics${buildQuery({ vehicle_category: vehicleCategory })}`, {
-    token,
   });
 }
 
-export function createLessonAssessment(token, payload) {
+export function createLessonAssessment(payload) {
   return apiRequest('/api/v1/assessments/lessons', {
     method: 'POST',
-    token,
     body: payload,
   });
 }
 
-export function listStudentLessonAssessments(token, studentId, filters = {}) {
+export function listStudentLessonAssessments(studentId, filters = {}) {
   return apiRequest(
     `/api/v1/assessments/students/${encodeURIComponent(studentId)}/lessons${buildQuery(filters)}`,
-    { token },
+    {},
   );
 }
 
-export function getStudentPracticalMastery(token, studentId, vehicleCategory) {
+export function getStudentPracticalMastery(studentId, vehicleCategory) {
   return apiRequest(
     `/api/v1/assessments/students/${encodeURIComponent(studentId)}/mastery${buildQuery({
       vehicle_category: vehicleCategory,
     })}`,
-    { token },
+    {},
   );
 }
 
-export function getStudentDrivingReadiness(token, studentId, vehicleCategory) {
+export function getStudentDrivingReadiness(studentId, vehicleCategory) {
   return apiRequest(
     `/api/v1/assessments/students/${encodeURIComponent(studentId)}/readiness${buildQuery({
       vehicle_category: vehicleCategory,
     })}`,
-    { token },
+    {},
   );
 }
 
-export function recordDrivingReadinessDecision(token, studentId, payload) {
+export function recordDrivingReadinessDecision(studentId, payload) {
   return apiRequest(`/api/v1/assessments/students/${encodeURIComponent(studentId)}/readiness`, {
     method: 'POST',
-    token,
     body: payload,
   });
 }

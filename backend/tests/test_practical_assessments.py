@@ -10,14 +10,15 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.modules.assessments.models  # noqa: F401
-from app.core.security import UserRole, create_access_token
+from app.api.learning import UserRole
+from learning_auth import create_access_token, learning_session
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 
 
 @pytest.fixture()
-def client():
+def client(learning_session, ):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},

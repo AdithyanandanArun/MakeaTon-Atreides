@@ -10,13 +10,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api.dependencies import current_user
+from app.api.dependencies import operations_user as current_user
 from app.db.base import Base
 from app.db.session import get_db
 from app.modules.billing.models import Invoice, Payment
 from app.modules.courses.models import Course
 from app.modules.fleet.models import Vehicle
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
 from app.modules.reports.api import router
 from app.modules.reports.models import Expense
@@ -67,12 +67,12 @@ def reports_client():
         ),
         Student(
             id=2, phone="9000000001", enrolled_at=datetime(2025, 3, 10, tzinfo=UTC),
-            trial_at=datetime(2025, 3, 5, tzinfo=UTC), practical_eligible=True,
+            trial_at=datetime(2025, 3, 5, tzinfo=UTC),
             test_result="pass", test_at=datetime(2025, 3, 25, tzinfo=UTC),
         ),
         Student(
             id=4, phone="9000000002", enrolled_at=datetime(2025, 3, 20, tzinfo=UTC),
-            trial_at=None, practical_eligible=False, test_result="fail",
+            trial_at=None,  test_result="fail",
             test_at=datetime(2025, 3, 27, tzinfo=UTC),
         ),
         Instructor(

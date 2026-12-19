@@ -2,7 +2,7 @@ from typing import Literal, Annotated
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
-from app.api.dependencies import DatabaseSession, CurrentUser, staff
+from app.api.dependencies import DatabaseSession, OperationsUser, staff
 from .models import Route
 
 router = APIRouter(prefix="/routes")
@@ -23,7 +23,7 @@ class Itinerary(BaseModel):
 
 
 @router.get("")
-def routes(db: DatabaseSession, user: CurrentUser):
+def routes(db: DatabaseSession, user: OperationsUser):
     query = select(Route).order_by(Route.id)
     return db.scalars(
         query if user.role in ("manager", "staff") else query.where(Route.active)
@@ -33,7 +33,7 @@ def routes(db: DatabaseSession, user: CurrentUser):
 @router.post("")
 @router.put("/{route_id}")
 def save(
-    data: Itinerary, db: DatabaseSession, user: CurrentUser, route_id: int | None = None
+    data: Itinerary, db: DatabaseSession, user: OperationsUser, route_id: int | None = None
 ):
     staff(user)
     route = Route() if route_id is None else db.get(Route, route_id)

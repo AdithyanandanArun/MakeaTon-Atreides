@@ -9,12 +9,12 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api.dependencies import current_user
+from app.api.dependencies import operations_user as current_user
 from app.db.base import Base
 from app.db.session import get_db
 from app.modules.fleet.api import router
 from app.modules.fleet.models import Vehicle
-from app.modules.identity.models import Account  # noqa: F401 - registers booking FK targets
+from app.modules.identity.models import OperationsAccount as Account  # noqa: F401 - registers booking FK targets
 from app.modules.instructors.models import Instructor  # noqa: F401
 from app.modules.routes.models import Route  # noqa: F401
 from app.modules.scheduling.models import Booking

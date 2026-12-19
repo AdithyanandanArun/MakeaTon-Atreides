@@ -5,7 +5,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import case, func, select
 
-from app.api.dependencies import CurrentUser, DatabaseSession
+from app.api.dependencies import OperationsUser, DatabaseSession
 from app.modules.billing.models import CreditAccount, CreditLedger, CreditLot, Invoice, Payment
 from app.modules.billing.schemas import CreditAdjustment, InvoiceCreate, InvoiceRead, PaymentCreate, PaymentRead, RefundCreate
 from app.modules.billing.service import (
@@ -17,7 +17,7 @@ from app.modules.billing.service import (
     summary,
     _is_unexpired,
 )
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 
 router = APIRouter(prefix="/billing", tags=["billing"])
 STAFF_ROLES = {"manager", "staff"}
@@ -64,7 +64,7 @@ def _invoice_dict(db, invoice: Invoice) -> dict:
 @router.get("/summary")
 def get_summary(
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     start_at: datetime = Query(),
     end_at: datetime = Query(),
 ) -> dict[str, Decimal]:
@@ -73,7 +73,7 @@ def get_summary(
 
 
 @router.get("/overview")
-def overview(db: DatabaseSession, user: CurrentUser, student_id: int | None = Query(default=None, gt=0)) -> dict:
+def overview(db: DatabaseSession, user: OperationsUser, student_id: int | None = Query(default=None, gt=0)) -> dict:
     scoped_student_id = _student_scope(user, student_id)
     invoice_query = select(Invoice).order_by(Invoice.created_at.desc(), Invoice.id.desc())
     payment_query = select(Payment).order_by(Payment.paid_at.desc(), Payment.id.desc())
@@ -114,7 +114,7 @@ def overview(db: DatabaseSession, user: CurrentUser, student_id: int | None = Qu
 
 
 @router.post("/invoices", response_model=InvoiceRead, status_code=201)
-def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: CurrentUser) -> dict:
+def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: OperationsUser) -> dict:
     _staff(user)
     from app.modules.courses.models import Course
 
@@ -160,7 +160,7 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: CurrentUse
 
 
 @router.get("/invoices")
-def list_invoices(db: DatabaseSession, user: CurrentUser, student_id: int | None = Query(default=None, gt=0)) -> list[dict]:
+def list_invoices(db: DatabaseSession, user: OperationsUser, student_id: int | None = Query(default=None, gt=0)) -> list[dict]:
     scoped_student_id = _student_scope(user, student_id)
     query = select(Invoice).order_by(Invoice.created_at.desc(), Invoice.id.desc()).limit(100)
     if scoped_student_id is not None:
@@ -169,7 +169,7 @@ def list_invoices(db: DatabaseSession, user: CurrentUser, student_id: int | None
 
 
 @router.post("/invoices/{invoice_id}/payments", response_model=PaymentRead, status_code=201)
-def record_payment(invoice_id: int, payload: PaymentCreate, db: DatabaseSession, user: CurrentUser) -> Payment:
+def record_payment(invoice_id: int, payload: PaymentCreate, db: DatabaseSession, user: OperationsUser) -> Payment:
     _staff(user)
     existing = db.scalar(select(Payment).where(Payment.idempotency_key == payload.idempotency_key))
     if existing is not None:
@@ -206,7 +206,7 @@ def record_payment(invoice_id: int, payload: PaymentCreate, db: DatabaseSession,
 
 
 @router.post("/invoices/{invoice_id}/refunds", response_model=PaymentRead, status_code=201)
-def refund_payment(invoice_id: int, payload: RefundCreate, db: DatabaseSession, user: CurrentUser) -> Payment:
+def refund_payment(invoice_id: int, payload: RefundCreate, db: DatabaseSession, user: OperationsUser) -> Payment:
     if user.role != "manager":
         raise HTTPException(status_code=403, detail="Only managers can record refunds.")
     existing = db.scalar(select(Payment).where(Payment.idempotency_key == payload.idempotency_key))
@@ -243,7 +243,7 @@ def refund_payment(invoice_id: int, payload: RefundCreate, db: DatabaseSession, 
 
 
 @router.get("/payments")
-def list_payments(db: DatabaseSession, user: CurrentUser, student_id: int | None = Query(default=None, gt=0)) -> list[dict]:
+def list_payments(db: DatabaseSession, user: OperationsUser, student_id: int | None = Query(default=None, gt=0)) -> list[dict]:
     scoped_student_id = _student_scope(user, student_id)
     query = select(Payment).order_by(Payment.paid_at.desc(), Payment.id.desc()).limit(100)
     if scoped_student_id is not None:
@@ -252,7 +252,7 @@ def list_payments(db: DatabaseSession, user: CurrentUser, student_id: int | None
 
 
 @router.get("/payments/{payment_id}/receipt")
-def get_receipt(payment_id: int, db: DatabaseSession, user: CurrentUser) -> dict:
+def get_receipt(payment_id: int, db: DatabaseSession, user: OperationsUser) -> dict:
     scoped_student_id = _student_scope(user, None)
     payment = db.get(Payment, payment_id)
     if payment is None or (scoped_student_id is not None and payment.student_id != scoped_student_id):
@@ -272,7 +272,7 @@ def get_receipt(payment_id: int, db: DatabaseSession, user: CurrentUser) -> dict
 
 
 @router.post("/credits/adjustments", status_code=201)
-def adjust_credits(payload: CreditAdjustment, db: DatabaseSession, user: CurrentUser) -> dict:
+def adjust_credits(payload: CreditAdjustment, db: DatabaseSession, user: OperationsUser) -> dict:
     if user.role != "manager":
         raise HTTPException(status_code=403, detail="Only managers can adjust lesson credits.")
     student = db.get(Account, payload.student_id)

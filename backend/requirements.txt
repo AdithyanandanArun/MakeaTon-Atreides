@@ -8,3 +8,4 @@ pydantic-settings>=2.7,<3
 alembic>=1.14,<2
 pwdlib[argon2]>=0.2,<1
 python-multipart>=0.0.20,<1
+reportlab>=4,<5

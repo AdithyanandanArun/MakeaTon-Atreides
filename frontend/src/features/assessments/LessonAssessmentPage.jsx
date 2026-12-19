@@ -21,7 +21,7 @@ const READINESS_BADGE = {
 };
 
 export function LessonAssessmentPage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const isAssessor = Boolean(user && ASSESSOR_ROLES.has(user.role));
 
@@ -65,10 +65,10 @@ export function LessonAssessmentPage() {
   }, [user, searchParams]);
 
   const loadData = useCallback(async () => {
-    if (!token || !user) return;
+    if (!user) return;
     setErrorMsg('');
     try {
-      const rubricList = await listSkillRubrics(token, vehicleCategory);
+      const rubricList = await listSkillRubrics(vehicleCategory);
       setRubrics(rubricList);
       setScores((prev) => {
         const next = {};
@@ -80,9 +80,9 @@ export function LessonAssessmentPage() {
 
       if (activeStudentId) {
         const [masteryData, readinessData, lessonsPage] = await Promise.all([
-          getStudentPracticalMastery(token, activeStudentId, vehicleCategory),
-          getStudentDrivingReadiness(token, activeStudentId, vehicleCategory),
-          listStudentLessonAssessments(token, activeStudentId, {
+          getStudentPracticalMastery(activeStudentId, vehicleCategory),
+          getStudentDrivingReadiness(activeStudentId, vehicleCategory),
+          listStudentLessonAssessments(activeStudentId, {
             vehicle_category: vehicleCategory,
             page_size: 20,
           }),
@@ -94,7 +94,7 @@ export function LessonAssessmentPage() {
     } catch (err) {
       setErrorMsg(err.message || 'Could not load practical skill assessments.');
     }
-  }, [token, user, vehicleCategory, activeStudentId]);
+  }, [user, vehicleCategory, activeStudentId]);
 
   useEffect(() => {
     loadData();
@@ -113,7 +113,7 @@ export function LessonAssessmentPage() {
         rubric_item_id: r.id,
         score: Number(scores[r.id]) || 3,
       }));
-      await createLessonAssessment(token, {
+      await createLessonAssessment({
         lesson_id: lessonForm.lesson_id,
         lesson_status: 'completed',
         student_id: activeStudentId,
@@ -145,7 +145,7 @@ export function LessonAssessmentPage() {
     setErrorMsg('');
     setStatusMsg('');
     try {
-      await recordDrivingReadinessDecision(token, activeStudentId, {
+      await recordDrivingReadinessDecision(activeStudentId, {
         vehicle_category: vehicleCategory,
         status: readinessForm.status,
         rationale: readinessForm.rationale,
@@ -159,16 +159,6 @@ export function LessonAssessmentPage() {
     }
   }
 
-  if (!token || !user) {
-    return (
-      <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Practical Skill Assessments &amp; Readiness</h1>
-        <p className="mt-2 text-slate-700">
-          Set an instructor, staff, or student session token in the header to view practical skill mastery and record lesson assessments.
-        </p>
-      </section>
-    );
-  }
 
   return (
     <section className="space-y-8">
@@ -203,7 +193,7 @@ export function LessonAssessmentPage() {
               <input
                 aria-label="Student ID"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                placeholder="Student ID (e.g. stu-1)"
+                placeholder="Student ID (e.g. 3)"
                 value={studentIdInput}
                 onChange={(e) => setStudentIdInput(e.target.value)}
               />
@@ -360,7 +350,7 @@ export function LessonAssessmentPage() {
                   <input
                     required
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                    placeholder="les-2026-001"
+                    placeholder="Completed booking ID"
                     value={lessonForm.lesson_id}
                     onChange={(e) => setLessonForm({ ...lessonForm, lesson_id: e.target.value })}
                   />

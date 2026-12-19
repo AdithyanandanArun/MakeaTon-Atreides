@@ -7,7 +7,7 @@ import { JourneyProgress } from './JourneyProgress.jsx';
 import { SkillMasteryChart, TheoryScoreChart } from './ProgressCharts.jsx';
 
 export function StudentDashboardPage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const isStudent = user?.role === 'student';
 
@@ -27,36 +27,26 @@ export function StudentDashboardPage() {
   }, [isStudent, user]);
 
   const loadDashboard = useCallback(async () => {
-    if (!token || !user) return;
+    if (!user) return;
     if (!isStudent && !activeStudentId) return;
     setLoading(true);
     setErrorMsg('');
     try {
       const data = isStudent
-        ? await getMyStudentDashboard(token, vehicleCategory || undefined)
-        : await getStudentDashboardSummary(token, activeStudentId, vehicleCategory || undefined);
+        ? await getMyStudentDashboard(vehicleCategory || undefined)
+        : await getStudentDashboardSummary(activeStudentId, vehicleCategory || undefined);
       setDashboard(data);
     } catch (err) {
       setErrorMsg(err.message || 'Could not load student dashboard.');
     } finally {
       setLoading(false);
     }
-  }, [token, user, isStudent, activeStudentId, vehicleCategory]);
+  }, [user, isStudent, activeStudentId, vehicleCategory]);
 
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
 
-  if (!token || !user) {
-    return (
-      <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Student Dashboard</h1>
-        <p className="mt-2 text-slate-700">
-          Set your student session token in the header to view your journey progress, next lesson, credits, theory scores, and instructor feedback.
-        </p>
-      </section>
-    );
-  }
 
   return (
     <section className="space-y-8">
@@ -125,7 +115,7 @@ export function StudentDashboardPage() {
               {dashboard.next_lesson ? (
                 <div className="mt-3 space-y-2 text-sm text-slate-700">
                   <p className="text-lg font-bold text-slate-900">
-                    {new Date(dashboard.next_lesson.scheduled_at).toLocaleString()}
+                    {new Date(dashboard.next_lesson.scheduled_at).toLocaleString('en-IN', { timeZone: dashboard.school_timezone, timeZoneName: 'short' })}
                   </p>
                   <p>
                     <strong>Instructor:</strong> {dashboard.next_lesson.instructor_name || dashboard.next_lesson.instructor_id || 'Assigned shortly'}
@@ -222,7 +212,7 @@ export function StudentDashboardPage() {
                   <ul className="mt-1 space-y-1 text-xs text-slate-700">
                     {dashboard.upcoming_appointments.map((apt, idx) => (
                       <li key={idx}>
-                        {apt.appointment_type.replaceAll('_', ' ')} · {new Date(apt.scheduled_at).toLocaleString()}
+                        {apt.appointment_type.replaceAll('_', ' ')} · {new Date(apt.scheduled_at).toLocaleString('en-IN', { timeZone: dashboard.school_timezone, timeZoneName: 'short' })}
                         {apt.location ? ` (${apt.location})` : ''}
                       </li>
                     ))}

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
 from app.modules.audit.service import record_change
@@ -80,6 +81,8 @@ def review(db: Session, document: Document, actor: Account, decision: ReviewDeci
             return document
     document.status = decision.status
     document.expires_on = decision.expires_on
+    notify_student(db, document.student_id, "document_review", "Document reviewed",
+                   f"{document.kind.replace('_', ' ')}: {decision.status}.")
     record_change(db, actor.id, "document." + decision.status, "document", document.id)
     db.add(DocumentReview(
         document_id=document.id, reviewer_id=actor.id, status=decision.status,

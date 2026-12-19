@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
 
 from app.integrations import operations
@@ -137,6 +138,8 @@ def schedule(db: Session, application: Application, data: Appointment, actor: Ac
         vehicle_id=reservation["vehicle_id"] if reservation else None,
         instructor_id=reservation["instructor_id"] if reservation else None,
     ))
+    notify_student(db, application.student_id, "test_appointment", "Test scheduled",
+                   f"{application.kind.title()} test at {data.location} on {data.starts_at.isoformat()}.")
     application.status = "scheduled"
     record_change(db, actor.id, "licence.test_scheduled", "licence_application", application.id)
     if reservation:
@@ -155,6 +158,10 @@ def record_result(db: Session, application: Application, data: Result, actor: Ac
         raise HTTPException(409, "An open test appointment is required.")
     if attempt.starts_at > datetime.now(UTC):
         raise HTTPException(409, "Record the result after the scheduled test begins.")
+    if application.kind == LicenceKind.DRIVING:
+        student = db.get(Student, application.student_id)
+        student.test_at = attempt.starts_at
+        student.test_result = "pass" if data.outcome == "passed" else "fail"
     attempt.outcome = data.outcome
     attempt.failure_reason = reason
     application.status = data.outcome

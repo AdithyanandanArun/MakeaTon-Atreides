@@ -14,6 +14,21 @@ from app.modules.documents.router import router as document_router
 from app.modules.licensing.router import router as licensing_router
 from app.modules.students.router import router as student_router
 
+from app.modules.billing import api as billing_api
+from app.modules.courses import api as courses_api
+from app.modules.enquiries import api as enquiries_api
+from app.modules.fleet import api as fleet_api
+from app.modules.instructors import api as instructors_api
+from app.modules.reports import api as reports_api
+from app.modules.routes import api as routes_api
+from app.modules.scheduling import api as scheduling_api
+from app.modules.dashboard import api as dashboard_api
+from app.modules.assessments import router as assessments_routes
+from app.modules.dashboard import router as dashboard_routes
+from app.modules.learning import router as learning_routes
+from app.modules.notifications import router as notifications_routes
+from app.modules.fleet import logbook
+
 api_router = APIRouter(dependencies=[Depends(validate_request_origin)], responses={
     code: {"model": ErrorResponse}
     for code in (400, 401, 403, 404, 409, 413, 415, 422, 500, 503)
@@ -24,3 +39,17 @@ api_router.include_router(student_router)
 api_router.include_router(document_router)
 api_router.include_router(licensing_router)
 api_router.include_router(audit_router)
+api_router.include_router(billing_api.router)
+api_router.include_router(courses_api.router)
+api_router.include_router(enquiries_api.router)
+api_router.include_router(fleet_api.router)
+api_router.include_router(instructors_api.router)
+api_router.include_router(reports_api.router)
+api_router.include_router(routes_api.router)
+api_router.include_router(scheduling_api.router)
+api_router.include_router(dashboard_api.router)
+api_router.include_router(assessments_routes.router)
+api_router.include_router(dashboard_routes.router)
+api_router.include_router(learning_routes.router)
+api_router.include_router(notifications_routes.router)
+api_router.include_router(logbook.router)

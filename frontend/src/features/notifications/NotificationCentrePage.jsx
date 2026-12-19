@@ -24,7 +24,7 @@ const EVENT_TYPES = [
 ];
 
 export function NotificationCentrePage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const isStaff = Boolean(user && STAFF_ROLES.has(user.role));
 
   const [notifications, setNotifications] = useState([]);
@@ -45,18 +45,18 @@ export function NotificationCentrePage() {
   });
 
   const loadData = useCallback(async () => {
-    if (!token || !user) return;
+    if (!user) return;
     setLoading(true);
     setErrorMsg('');
     try {
-      const page = await listMyNotifications(token, {
+      const page = await listMyNotifications({
         unread_only: unreadOnly ? 'true' : undefined,
         event_type: eventFilter,
         page_size: 50,
       });
       setNotifications(page.items);
       if (isStaff) {
-        const adapterList = await listNotificationAdapters(token);
+        const adapterList = await listNotificationAdapters();
         setAdapters(adapterList);
       }
     } catch (err) {
@@ -64,7 +64,7 @@ export function NotificationCentrePage() {
     } finally {
       setLoading(false);
     }
-  }, [token, user, unreadOnly, eventFilter, isStaff]);
+  }, [user, unreadOnly, eventFilter, isStaff]);
 
   useEffect(() => {
     loadData();
@@ -73,7 +73,7 @@ export function NotificationCentrePage() {
   async function handleMarkRead(id) {
     setErrorMsg('');
     try {
-      await markNotificationRead(token, id);
+      await markNotificationRead(id);
       await loadData();
     } catch (err) {
       setErrorMsg(err.message || 'Could not update notification.');
@@ -83,7 +83,7 @@ export function NotificationCentrePage() {
   async function handleMarkAllRead() {
     setErrorMsg('');
     try {
-      const res = await markAllNotificationsRead(token);
+      const res = await markAllNotificationsRead();
       setStatusMsg(`Marked ${res.marked_read} notification(s) as read.`);
       await loadData();
     } catch (err) {
@@ -105,7 +105,7 @@ export function NotificationCentrePage() {
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const res = await emitNotificationEvent(token, {
+      const res = await emitNotificationEvent({
         recipient_user_id: emitForm.recipient_user_id,
         event_type: emitForm.event_type,
         title: emitForm.title,
@@ -125,16 +125,6 @@ export function NotificationCentrePage() {
     }
   }
 
-  if (!token || !user) {
-    return (
-      <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Notification Centre</h1>
-        <p className="mt-2 text-slate-700">
-          Set an authenticated session token in the header to view your notifications and reminders.
-        </p>
-      </section>
-    );
-  }
 
   return (
     <section className="space-y-8">

@@ -4,7 +4,8 @@ import Logbook from "../features/fleet/Logbook";
 import { useState, useCallback } from "react";
 import { apiRequest } from "../api/client";
 import Dashboard from "./Dashboard";
-import Accounts from "./Accounts";
+import { useAuth } from "../context/AuthContext";
+import "./operations.css";
 import Catalog, { label } from "./Catalog";
 import Enquiries from "../features/enquiries/EnquiriesPage";
 import Fleet from "../features/fleet/FleetPage";
@@ -20,7 +21,6 @@ const pages = {
   fleet: Fleet,
   billing: Billing,
   reports: Reports,
-  accounts: Accounts,
 };
 const roles = {
   manager: Object.keys(pages),
@@ -38,80 +38,23 @@ const roles = {
   student: ["scheduling", "courses", "routes", "instructors", "billing"],
   instructor: ["scheduling", "routes", "courses"],
 };
-export function App() {
-  const [session, signIn] = useState(null),
-    [page, open] = useState(""),
-    [error, set] = useState("");
-  const request = useCallback(
-    async (path, options = {}) => {
-      try {
-        return await apiRequest("/api/v1" + path, {
-          ...options,
-          token: session.token,
-        });
-      } catch (e) {
-        if (e.status === 401) {
-          signIn(null);
-          set("Session expired. Sign in again.");
-        }
-        if (e.details?.length)
-          e.message = e.details
-            .map((d) => d.field + " " + d.message)
-            .join(", ");
-        throw e;
+export function Operations() {
+  const { user: account } = useAuth();
+  const role = { admin: "manager", technical_staff: "staff" }[account.role] || account.role;
+  const user = { role, id: Number(account.userId), name: account.fullName };
+  const [page, open] = useState(roles[role][0]);
+  const request = useCallback(async (path, options = {}) => {
+    try {
+      return await apiRequest("/api/v1" + path, options);
+    } catch (error) {
+      if (error.status === 401) window.location.assign("/sign-in");
+      if (error.details?.length) {
+        error.message = error.details.map(detail => detail.field + " " + detail.message).join(", ");
       }
-    },
-    [session],
-  );
-  if (!session)
-    return (
-      <main className="login">
-        <section>
-          <div className="brand">FirstGear</div>
-          <h1>School operations</h1>
-          <p>Sign in to manage your day.</p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                const data = await apiRequest("/api/v1/login", {
-                  method: "POST",
-                  body: Object.fromEntries(new FormData(e.target)),
-                });
-                set("");
-                open(roles[data.user.role][0]);
-                signIn(data);
-              } catch (err) {
-                set(err.message);
-              }
-            }}
-          >
-            <label>
-              Email
-              <input
-                type="email"
-                autoComplete="username"
-                required
-                name="email"
-              />
-            </label>
-            <label>
-              Password
-              <input
-                type="password"
-                name="password"
-                required
-                autoComplete="current-password"
-              />
-            </label>
-            <button>Sign in</button>
-            {error && <p role="alert">{error}</p>}
-          </form>
-        </section>
-      </main>
-    );
-  const { user } = session,
-    Page = pages[page];
+      throw error;
+    }
+  }, []);
+  const Page = pages[page];
   return (
     <div className="workspace">
       <aside>
@@ -127,9 +70,9 @@ export function App() {
             </button>
           ))}
         </nav>
-        <button onClick={() => signIn(null)}>Sign out</button>
+
       </aside>
-      <main>
+      <section className="operation-body">
         <header className="top">
           <h1>{label(page)}</h1>
           <span>
@@ -138,7 +81,7 @@ export function App() {
         </header>
         <Page key={page} {...{ page, user, request }} />
         {page === "fleet" && <Logbook request={request} />}
-      </main>
+      </section>
     </div>
   );
 }

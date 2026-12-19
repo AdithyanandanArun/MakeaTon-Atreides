@@ -1,4 +1,4 @@
-# Run a local PostgreSQL instance for the future persistence layer.
+# Run a local PostgreSQL instance for FirstGear.
 services:
   postgres:
     image: postgres:16

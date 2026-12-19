@@ -31,6 +31,7 @@ export function AccountAdministrationPage() {
     event.preventDefault();
     const form = event.currentTarget;
     const body = Object.fromEntries(new FormData(form));
+    if (!body.student_id) delete body.student_id;
     if (id) body.active = body.active === 'true';
     setPending(true);
     setError('');
@@ -80,13 +81,14 @@ export function AccountAdministrationPage() {
         <label>Email<input name="email" type="email" required /></label>
         <label>Initial password<input name="password" type="password" autoComplete="new-password" minLength={15} maxLength={128} required /></label>
         <label>Role<select name="role" defaultValue="instructor"><RoleOptions /></select></label>
+        <label>Converted student ID (optional)<input type="number" min="1" name="student_id" /></label>
         <button disabled={pending}>Create account</button>
       </form>
       <h2 className="mb-4 text-xl font-semibold">Existing accounts</h2>
       <ul className="grid gap-4">
         {result.items.map(account => <li className="rounded-lg border border-slate-200 bg-white p-4" key={account.id}>
           <p className="font-semibold">{account.display_name}</p>
-          <p>{account.email}</p>
+          <p>{account.email} · Operations ID #{account.operations_id}</p>
           <form className="auth-form mt-3 max-w-md" key={`${account.role}-${account.active}`} onSubmit={event => submit(event, account.id)}>
             <label>Role<select name="role" defaultValue={account.role}><RoleOptions /></select></label>
             <label>Status<select name="active" defaultValue={String(account.active)}>

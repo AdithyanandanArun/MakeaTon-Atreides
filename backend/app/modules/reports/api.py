@@ -12,7 +12,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.api.dependencies import CurrentUser, DatabaseSession
+from app.api.dependencies import OperationsUser, DatabaseSession
 from app.modules.reports import service
 from app.modules.reports.schemas import ExpenseCreate, ExpenseRead
 
@@ -181,7 +181,7 @@ def reports_summary(
     start_at: AwareDatetime,
     end_at: AwareDatetime,
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
 ):
     return _report(db, start_at, end_at, user)
 
@@ -191,7 +191,7 @@ def expenses(
     start_at: AwareDatetime,
     end_at: AwareDatetime,
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
     limit: int = Query(default=500, ge=1, le=5000),
 ):
     _require_staff(user)
@@ -203,7 +203,7 @@ def expenses(
     response_model=ExpenseRead,
     status_code=status.HTTP_201_CREATED,
 )
-def add_expense(payload: ExpenseCreate, db: DatabaseSession, user: CurrentUser):
+def add_expense(payload: ExpenseCreate, db: DatabaseSession, user: OperationsUser):
     if user.role != "manager":
         raise HTTPException(status_code=403, detail="Only managers can record expenses.")
     expense = service.create_expense(db, payload, user.id)
@@ -217,7 +217,7 @@ def export_csv(
     start_at: AwareDatetime,
     end_at: AwareDatetime,
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
 ):
     report = _report(db, start_at, end_at, user)
     contents = _export_csv(report, _expense_rows(db, start_at, end_at))
@@ -233,7 +233,7 @@ def export_pdf(
     start_at: AwareDatetime,
     end_at: AwareDatetime,
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
 ):
     report = _report(db, start_at, end_at, user)
     contents = _export_pdf(report, _expense_rows(db, start_at, end_at))
@@ -249,7 +249,7 @@ def export_pdf_data(
     start_at: AwareDatetime,
     end_at: AwareDatetime,
     db: DatabaseSession,
-    user: CurrentUser,
+    user: OperationsUser,
 ):
     """Return base64 PDF for authenticated fetch clients that cannot read blobs."""
     report = _report(db, start_at, end_at, user)

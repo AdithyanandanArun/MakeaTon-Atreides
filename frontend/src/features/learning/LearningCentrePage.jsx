@@ -9,7 +9,7 @@ import {
 } from './learningApi.js';
 
 export function LearningCentrePage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const [studentIdInput, setStudentIdInput] = useState(user?.studentId || '');
   const [activeStudentId, setActiveStudentId] = useState(user?.studentId || '');
   const [typeFilter, setTypeFilter] = useState('');
@@ -28,17 +28,17 @@ export function LearningCentrePage() {
   }, [user]);
 
   const loadFeed = useCallback(async () => {
-    if (!token || !activeStudentId) return;
+    if (!activeStudentId) return;
     setLoading(true);
     setErrorMsg('');
     try {
       const [page, sum] = await Promise.all([
-        listStudentAssignedResources(token, activeStudentId, {
+        listStudentAssignedResources(activeStudentId, {
           resource_type: typeFilter,
           completion_status: statusFilter,
           page_size: 50,
         }),
-        getStudentLearningSummary(token, activeStudentId),
+        getStudentLearningSummary(activeStudentId),
       ]);
       setItems(page.items);
       setSummary(sum);
@@ -47,7 +47,7 @@ export function LearningCentrePage() {
     } finally {
       setLoading(false);
     }
-  }, [token, activeStudentId, typeFilter, statusFilter]);
+  }, [activeStudentId, typeFilter, statusFilter]);
 
   useEffect(() => {
     loadFeed();
@@ -56,7 +56,7 @@ export function LearningCentrePage() {
   async function handleProgressUpdate(resourceId, nextStatus, progressPercent) {
     setErrorMsg('');
     try {
-      await updateResourceCompletion(token, activeStudentId, resourceId, {
+      await updateResourceCompletion(activeStudentId, resourceId, {
         status: nextStatus,
         progress_percent: progressPercent,
       });
@@ -69,22 +69,12 @@ export function LearningCentrePage() {
   async function handlePdfDownload(resource) {
     setErrorMsg('');
     try {
-      await downloadResourcePdf(token, resource.id, resource.pdf_filename || `${resource.title}.pdf`);
+      await downloadResourcePdf(resource.id, resource.pdf_filename || `${resource.title}.pdf`);
     } catch (err) {
       setErrorMsg(err.message || 'Could not download PDF.');
     }
   }
 
-  if (!token || !user) {
-    return (
-      <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Learning Centre</h1>
-        <p className="mt-2 text-slate-700">
-          Provide an authenticated student or staff session token in the header to view assigned learning materials and track completion.
-        </p>
-      </section>
-    );
-  }
 
   const isStaff = user.role !== 'student';
 

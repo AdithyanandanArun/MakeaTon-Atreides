@@ -46,7 +46,7 @@ export function AccountPage() {
     {!account && !error && <p role="status">Loading account…</p>}
     {account && <>
       <p className="font-semibold">{account.display_name}</p>
-      <p>{account.email}</p>
+      <p>{account.email} · Operations ID #{account.operations_id}</p>
       <p className="capitalize">{account.role.replaceAll('_', ' ')}</p>
       {account.role === 'administrator' && <Link className="my-4 block underline" to="/accounts">Manage accounts</Link>}
       {['administrator', 'manager'].includes(account.role) &&

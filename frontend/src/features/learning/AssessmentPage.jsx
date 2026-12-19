@@ -29,7 +29,7 @@ function formatSeconds(totalSeconds) {
 }
 
 export function AssessmentPage() {
-  const { token, user } = useAuth();
+  const { user } = useAuth();
   const isStaff = Boolean(user && AUTHOR_ROLES.has(user.role));
 
   const [tab, setTab] = useState('take');
@@ -82,15 +82,15 @@ export function AssessmentPage() {
   }, [user]);
 
   const loadTakeData = useCallback(async () => {
-    if (!token || !user) return;
+    if (!user) return;
     setErrorMsg('');
     try {
-      const examPage = await listExams(token, { exam_type: examTypeFilter, page_size: 50 });
+      const examPage = await listExams({ exam_type: examTypeFilter, page_size: 50 });
       setExams(examPage.items);
       if (activeStudentId) {
         const [attemptPage, progress] = await Promise.all([
-          listStudentAttempts(token, activeStudentId, { page_size: 20 }),
-          getStudentTheoryProgress(token, activeStudentId),
+          listStudentAttempts(activeStudentId, { page_size: 20 }),
+          getStudentTheoryProgress(activeStudentId),
         ]);
         setAttempts(attemptPage.items);
         setTheoryProgress(progress);
@@ -98,17 +98,17 @@ export function AssessmentPage() {
     } catch (err) {
       setErrorMsg(err.message || 'Could not load quizzes and exams.');
     }
-  }, [token, user, examTypeFilter, activeStudentId]);
+  }, [user, examTypeFilter, activeStudentId]);
 
   const loadQuestionBank = useCallback(async () => {
-    if (!token || !isStaff) return;
+    if (!isStaff) return;
     try {
-      const qPage = await listQuestions(token, { page_size: 100 });
+      const qPage = await listQuestions({ page_size: 100 });
       setQuestions(qPage.items);
     } catch (err) {
       setErrorMsg(err.message || 'Could not load question bank.');
     }
-  }, [token, isStaff]);
+  }, [isStaff]);
 
   useEffect(() => {
     loadTakeData();
@@ -130,7 +130,7 @@ export function AssessmentPage() {
         selected_option_index:
           selectedAnswers[q.question_id] !== undefined ? selectedAnswers[q.question_id] : null,
       }));
-      const result = await submitExamAttempt(token, activeAttempt.attempt_id, answers);
+      const result = await submitExamAttempt(activeAttempt.attempt_id, answers);
       setActiveAttempt(null);
       setSecondsLeft(null);
       setGradedResult(result);
@@ -140,7 +140,7 @@ export function AssessmentPage() {
     } finally {
       submittingRef.current = false;
     }
-  }, [activeAttempt, selectedAnswers, token, loadTakeData]);
+  }, [activeAttempt, selectedAnswers, loadTakeData]);
 
   useEffect(() => {
     if (!activeAttempt) return undefined;
@@ -160,7 +160,7 @@ export function AssessmentPage() {
     setErrorMsg('');
     setGradedResult(null);
     try {
-      const started = await startExamAttempt(token, examId, activeStudentId || undefined);
+      const started = await startExamAttempt(examId, activeStudentId || undefined);
       setActiveAttempt(started);
       setSelectedAnswers({});
     } catch (err) {
@@ -171,7 +171,7 @@ export function AssessmentPage() {
   async function handleInspectAttempt(attemptId) {
     setErrorMsg('');
     try {
-      const detail = await getExamAttempt(token, attemptId);
+      const detail = await getExamAttempt(attemptId);
       if (detail.review) {
         setActiveAttempt(null);
         setGradedResult(detail);
@@ -190,7 +190,7 @@ export function AssessmentPage() {
     setStatusMsg('');
     const options = [qForm.opt0, qForm.opt1, qForm.opt2, qForm.opt3].map((o) => o.trim()).filter(Boolean);
     try {
-      await createQuestion(token, {
+      await createQuestion({
         question_type: qForm.question_type,
         prompt: qForm.prompt,
         options,
@@ -214,7 +214,7 @@ export function AssessmentPage() {
     setErrorMsg('');
     setStatusMsg('');
     try {
-      const created = await createExam(token, {
+      const created = await createExam({
         ...examForm,
         time_limit_minutes: Number(examForm.time_limit_minutes) || 15,
         pass_score_pct: Number(examForm.pass_score_pct) || 60,
@@ -239,16 +239,6 @@ export function AssessmentPage() {
     });
   }
 
-  if (!token || !user) {
-    return (
-      <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <h1 className="text-2xl font-bold text-slate-900">Quizzes, Practice Exams &amp; LL Mock Tests</h1>
-        <p className="mt-2 text-slate-700">
-          Set a student or staff session token in the header to take timed mock tests or manage the question bank.
-        </p>
-      </section>
-    );
-  }
 
   return (
     <section className="space-y-8">

@@ -1,63 +1,50 @@
-/* Provide shared bearer token and decoded actor state for authenticated feature pages. */
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
+import { Navigate, useLocation } from 'react-router-dom';
+import { apiRequest } from '../api/client.js';
 
-const STORAGE_KEY = 'firstgear_access_token';
 const AuthContext = createContext(null);
 
-function decodeJwtPayload(token) {
-  if (!token) return null;
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-    const json = atob(padded);
-    const payload = JSON.parse(json);
-    if (!payload || !payload.sub || !payload.role) return null;
-    return {
-      userId: String(payload.sub),
-      role: String(payload.role),
-      studentId: payload.student_id ? String(payload.student_id) : payload.role === 'student' ? String(payload.sub) : null,
-      fullName: payload.full_name ? String(payload.full_name) : String(payload.sub),
-      email: payload.email ? String(payload.email) : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function AuthProvider({ children }) {
-  const [token, setTokenState] = useState(() => {
-    try {
-      return window.sessionStorage.getItem(STORAGE_KEY) || '';
-    } catch {
-      return '';
+  const { pathname } = useLocation();
+  const [account, setAccount] = useState(null);
+  const [error, setError] = useState('');
+  const isPublic = ['/', '/project', '/sign-in', '/sign-up'].includes(pathname);
+
+  useEffect(() => {
+    if (isPublic) {
+      setAccount(null);
+      setError('');
+      return;
     }
-  });
+    const controller = new AbortController();
+    apiRequest('/api/v1/auth/me', { signal: controller.signal })
+      .then(data => {
+        setError('');
+        setAccount({
+          userId: String(data.operations_id),
+          studentId: data.role === 'student' ? String(data.operations_id) : null,
+          role: data.role === 'administrator' ? 'admin' : data.role,
+          fullName: data.display_name,
+          email: data.email,
+        });
+      })
+      .catch(failure => {
+        if (!controller.signal.aborted) {
+          setAccount(null);
+          setError(failure.status === 401 ? 'signed-out' : failure.message);
+        }
+      });
+    return () => controller.abort();
+  }, [isPublic, pathname]);
 
-  const setToken = (nextToken) => {
-    const trimmed = (nextToken || '').trim();
-    setTokenState(trimmed);
-    try {
-      if (trimmed) window.sessionStorage.setItem(STORAGE_KEY, trimmed);
-      else window.sessionStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors in restricted environments.
-    }
-  };
-
-  const clearToken = () => setToken('');
-
-  const value = useMemo(() => {
-    const user = decodeJwtPayload(token);
-    return { token, user, setToken, clearToken };
-  }, [token]);
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  if (!isPublic && error === 'signed-out') return <Navigate to="/sign-in" replace />;
+  if (!isPublic && error) return <p role="alert">{error}</p>;
+  if (!isPublic && !account) return <p role="status" className="p-8">Loading your account…</p>;
+  return <AuthContext.Provider value={{ user: account, authenticated: Boolean(account) }}>
+    {children}
+  </AuthContext.Provider>;
 }
 
 export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error('useAuth must be used inside AuthProvider.');
-  return ctx;
+  return useContext(AuthContext);
 }

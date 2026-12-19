@@ -36,8 +36,8 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["created_by_id"],
-            ["accounts.id"],
-            name=op.f("fk_report_expenses_created_by_id_accounts"),
+            ["operations_accounts.id"],
+            name=op.f("fk_report_expenses_created_by_id_operations_accounts"),
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_report_expenses")),
@@ -66,8 +66,8 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["actor_id"],
-            ["accounts.id"],
-            name=op.f("fk_vehicle_logs_actor_id_accounts"),
+            ["operations_accounts.id"],
+            name=op.f("fk_vehicle_logs_actor_id_operations_accounts"),
         ),
         sa.ForeignKeyConstraint(
             ["vehicle_id"],

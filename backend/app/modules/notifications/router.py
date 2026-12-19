@@ -6,9 +6,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, status
 
 from app.api.contracts import Page
-from app.api.dependencies import CurrentUser, DatabaseSession
+from app.api.dependencies import DatabaseSession
+from app.api.learning import CurrentUser
 from app.core.pagination import Pagination
-from app.core.security import AuthenticatedUser, STAFF_ROLES, require_roles
+from app.api.learning import AuthenticatedUser, STAFF_ROLES, require_roles
 from app.modules.notifications import service
 from app.modules.notifications.schemas import (
     AdapterStatusRead,

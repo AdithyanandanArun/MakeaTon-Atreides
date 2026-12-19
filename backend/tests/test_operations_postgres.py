@@ -15,7 +15,7 @@ from app.db.base import Base
 from app.modules.billing.models import CreditAccount, CreditLot
 from app.modules.billing.service import reserve_credit, settle_credit
 from app.modules.fleet.models import Vehicle
-from app.modules.identity.models import Account
+from app.modules.identity.models import OperationsAccount as Account
 from app.modules.students.service import convert
 from app.modules.instructors.models import Instructor
 from app.modules.routes.models import Route
@@ -91,10 +91,12 @@ def test_vehicle_overlap_and_adjacent_slots(sessions):
     assert reserve(hour)
 
 
-def test_last_credit_and_rollback(sessions):
+def test_last_credit_and_rollback(sessions, monkeypatch):
+    from app.modules.licensing import service as licensing
+    from app.modules.licensing.schemas import Eligibility
+    monkeypatch.setattr(licensing, "practical_eligibility", lambda *a, **kw: Eligibility(eligible=True))
     with sessions.begin() as db:
         student = convert(db, "Learner", "1234567890", "enrolment")
-        student.practical_eligible = True
         teacher = Account(name="Coach", role="instructor")
         db.add(teacher)
         db.flush()
@@ -177,20 +179,13 @@ def test_last_credit_and_rollback(sessions):
 def test_manager_to_student_handoff(sessions, monkeypatch):
     from fastapi.testclient import TestClient
     from app.db.session import get_db
-    from app.modules.identity.api import passwords
-    from app.core.config import get_settings
+    from app.modules.identity.models import Role
+    from app.modules.identity.schemas import Signup
+    from app.modules.identity.service import create_account
 
-    monkeypatch.setattr(get_settings(), "jwt_secret_key", uuid4().hex)
-    credentials = dict(email="manager@example.test", password=uuid4().hex)
-    with sessions.begin() as db:
-        db.add(
-            Account(
-                name="Manager",
-                role="manager",
-                email=credentials["email"],
-                password_hash=passwords.hash(credentials["password"]),
-            )
-        )
+    credentials = dict(email="manager@example.com", password=uuid4().hex)
+    with sessions() as db:
+        create_account(db, Signup(display_name="Manager", **credentials), Role.ADMINISTRATOR)
 
     def database():
         with sessions() as db:
@@ -205,9 +200,7 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
             return response.json()
 
         def login(data):
-            client.headers["Authorization"] = (
-                "Bearer " + call("POST", "/login", data)["token"]
-            )
+            call("POST", "/auth/login", data)
 
         login(credentials)
         lead = call(
@@ -219,11 +212,11 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
             "POST", f"/enquiries/{lead['id']}/convert", dict(kind="enrolment")
         )
         student = profile["converted_student_id"]
-        account = dict(email="learner@example.test", password=uuid4().hex)
+        account = dict(email="learner@example.com", password=uuid4().hex)
         call(
             "POST",
-            "/accounts",
-            dict(**account, role="student", student_id=student, name="Student"),
+            "/auth/accounts",
+            dict(**account, role="student", student_id=student, display_name="Student"),
         )
         course = call(
             "POST",
@@ -247,15 +240,15 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
         path = f"/billing/invoices/{invoice['id']}/payments"
         assert call("POST", path, payment) == call("POST", path, payment)
         assert float(call("GET", "/dashboard")["stats"]["today_revenue"]) == 2000
-        coach_login = dict(email="coach@example.test", password=uuid4().hex)
+        coach_login = dict(email="coach@example.com", password=uuid4().hex)
         coach = call(
-            "POST", "/accounts", dict(**coach_login, name="Coach", role="instructor")
+            "POST", "/auth/accounts", dict(**coach_login, display_name="Coach", role="instructor")
         )
         call(
             "POST",
             "/instructors",
             dict(
-                id=coach["id"],
+                id=coach["operations_id"],
                 qualifications="A",
                 categories=[category],
                 weekdays=list(range(7)),
@@ -263,7 +256,7 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
                 closes="19:00",
             ),
         )
-        call("PUT", f"/instructors/allocation/{student}?instructor_id={coach['id']}")
+        call("PUT", f"/instructors/allocation/{student}?instructor_id={coach['operations_id']}")
         assert call("GET", "/instructors")[0]["students"] == 1
         route = call(
             "POST",
@@ -279,15 +272,8 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
             ),
         )
         car = call("POST", "/fleet/vehicles", dict(category=category, plate="TEST-01"))
-        call(
-            "PUT",
-            f"/students/{student}/review",
-            dict(
-                practical_eligible=True, review_pending=False, application_pending=False
-            ),
-        )
         login(account)
-        assert client.get("/api/v1/accounts").status_code == 403
+        assert client.get("/api/v1/auth/accounts").status_code == 403
         assert client.get("/api/v1/dashboard").status_code == 403
         data = call("GET", "/billing/overview")
         assert len(data["payments"]) == 1 and data["balances"][0]["available"] == 10
@@ -295,7 +281,7 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
         lesson = dict(
             kind="practical",
             category=category,
-            instructor_id=coach["id"],
+            instructor_id=coach["operations_id"],
             route_id=route["id"],
             vehicle_id=car["id"],
             pickup="North",
@@ -303,6 +289,10 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
             start_at=start.isoformat(),
             end_at=(start + hour).isoformat(),
         )
+        assert client.post("/api/v1/scheduling/bookings", json=lesson).status_code == 403
+        from app.modules.licensing import service as licensing
+        from app.modules.licensing.schemas import Eligibility
+        monkeypatch.setattr(licensing, "practical_eligibility", lambda *a, **kw: Eligibility(eligible=True))
         assert (
             client.post(
                 "/api/v1/scheduling/bookings", json=dict(lesson, pickup="Wrong")
