@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 export default function LessonRecord({ id, request }) {
   const [record, set] = useState(),
     [error, fail] = useState("");
@@ -31,7 +32,17 @@ export default function LessonRecord({ id, request }) {
               .filter(Boolean)
               .join(" → ")}
           </p>
+          <dl>
+            <div><dt>Pickup</dt><dd>{record.booking.pickup || "Not set"}</dd></div>
+            <div><dt>Drop-off</dt><dd>{record.booking.dropoff || "Not set"}</dd></div>
+          </dl>
           <p>{record.booking.note}</p>
+          {record.booking.student_id && record.booking.kind === "practical" && (
+            <Link className="desk-link" to={"/assessments?" + new URLSearchParams({
+              student_id: record.booking.student_id, lesson_id: record.booking.id,
+              vehicle_category: record.booking.category,
+            })}>Skills, focus and readiness</Link>
+          )}
           {record.history.map((event) => (
             <p key={event.id}>
               {new Date(event.created_at).toLocaleString()} ·{" "}

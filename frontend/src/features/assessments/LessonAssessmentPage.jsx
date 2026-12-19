@@ -1,5 +1,5 @@
 /* Record 2W/4W practical skill ratings, cross-instructor handover feedback and separate driving readiness. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../../api/client.js';
 import { getMyInstructorDashboard } from '../dashboard/dashboardApi.js';
@@ -12,6 +12,55 @@ import {
   listStudentLessonAssessments,
   recordDrivingReadinessDecision,
 } from './assessmentsApi.js';
+
+
+// Session storage is confined to this tab and is never sent to the service worker.
+const draftPrefix = 'firstgear-assessment-draft:';
+function draftKey(user, student, booking, kind) {
+  return [draftPrefix + encodeURIComponent(user), student, booking, kind].map(String).join(':');
+}
+function readDraft(key) {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key));
+    if (value && Date.now() - value.savedAt < 24 * 60 * 60 * 1000) return value.data;
+    sessionStorage.removeItem(key);
+  } catch { /* Storage may be unavailable. */ }
+  return null;
+}
+function writeDraft(key, data) {
+  try { sessionStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), data })); return true; }
+  catch { return false; }
+}
+function removeDraft(key) { try { sessionStorage.removeItem(key); } catch { /* unavailable */ } }
+
+function DraftFields({ user, student, item, kind, onSubmit }) {
+  const key = draftKey(user.userId, student, item.lesson_id, kind);
+  const defaults = kind === 'feedback' ? { feedback: item.feedback || '', next_lesson_focus: item.next_lesson_focus || '' } : { note: '' };
+  const [values, setValues] = useState(() => readDraft(key) || defaults);
+  const [storageError, setStorageError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState(() => Boolean(readDraft(key + ':pending')));
+  const lock = useRef(false);
+  function change(event) {
+    const next = { ...values, [event.target.name]: event.target.value };
+    setValues(next);
+    setStorageError(!writeDraft(key, next));
+  }
+  async function submit(event) {
+    event.preventDefault();
+    if (lock.current || uncertain) return;
+    lock.current = true; setBusy(true);
+    try { const result = await onSubmit(values, item); if (result === true) { removeDraft(key); if (kind === 'handoff') setValues(defaults); } else if (result === 'uncertain') { writeDraft(key + ':pending', true); setUncertain(true); } }
+    finally { lock.current = false; setBusy(false); }
+  }
+  return <form className="auth-form mt-3" onSubmit={submit}>
+    {kind === 'feedback' ? <><label>Feedback<textarea name="feedback" value={values.feedback} onChange={change} required minLength={3} maxLength={4000} rows={3} /></label><label>Next lesson focus<input name="next_lesson_focus" value={values.next_lesson_focus} onChange={change} maxLength={2000} /></label></> : <label>Private handoff for the next instructor<textarea name="note" value={values.note} onChange={change} required minLength={3} maxLength={2000} /></label>}
+    <p>{storageError ? 'Draft could not be stored in this tab.' : 'Draft stays in this tab for up to 24 hours; submit when connected.'}</p>
+    {uncertain && <p role="alert">The last save may have succeeded. Check the latest record before trying again. <button type="button" onClick={() => { removeDraft(key + ':pending'); setUncertain(false); }}>I checked the latest record</button></p>}
+    <button type="button" onClick={() => { removeDraft(key); setValues(defaults); }}>Discard draft</button>
+    <button disabled={busy || uncertain}>{busy ? 'Saving…' : kind === 'feedback' ? 'Save feedback' : 'Save private handoff'}</button>
+  </form>;
+}
 
 const ASSESSOR_ROLES = new Set(['instructor', 'manager', 'admin']);
 
@@ -26,6 +75,9 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const isAssessor = Boolean(user && ASSESSOR_ROLES.has(user.role));
+  useEffect(() => {
+    try { for (const key of Object.keys(sessionStorage)) if (key.startsWith(draftPrefix)) readDraft(key); } catch { /* Storage may be disabled. */ }
+  }, [user?.userId]);
 
   const initialStudent = studentId || searchParams.get('student_id') || user?.studentId || '';
   const initialLesson = searchParams.get('lesson_id') || '';
@@ -40,6 +92,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
   const [mastery, setMastery] = useState(null);
   const [readiness, setReadiness] = useState(null);
   const [history, setHistory] = useState([]);
+  const [handoffs, setHandoffs] = useState([]);
   const [completedBookings, setCompletedBookings] = useState([]);
   const [assignedStudents, setAssignedStudents] = useState([]);
 
@@ -65,7 +118,8 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
     return () => controller.abort();
   }, [activeStudentId, isAssessor, vehicleCategory]);
 
-  const [lessonForm, setLessonForm] = useState({
+  const initialDraft = initialLesson && initialStudent && user?.userId ? readDraft(draftKey(user.userId, initialStudent, initialLesson, 'checklist')) : null;
+  const [lessonForm, setLessonForm] = useState(initialDraft?.form || {
     lesson_id: initialLesson,
     objectives: '',
     weaknessesText: '',
@@ -73,7 +127,23 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
     next_lesson_focus: '',
     test_recommendation: 'needs_more_practice',
   });
-  const [scores, setScores] = useState({});
+  const [scores, setScores] = useState(initialDraft?.scores || {});
+  const [saving, setSaving] = useState(false);
+  const [draftError, setDraftError] = useState(false);
+  const [uncertainKey, setUncertainKey] = useState(() => { const key = initialLesson && initialStudent && user?.userId && draftKey(user.userId, initialStudent, initialLesson, 'checklist'); return key && readDraft(key + ':pending') ? key : ''; });
+  const saveLock = useRef(false);
+  const currentDraftKey = lessonForm.lesson_id && user?.userId && activeStudentId ? draftKey(user.userId, activeStudentId, lessonForm.lesson_id, 'checklist') : null;
+  function updateLesson(next) {
+    setLessonForm(next);
+    if (next.lesson_id) setDraftError(!writeDraft(draftKey(user.userId, activeStudentId, next.lesson_id, 'checklist'), { form: next, scores }));
+  }
+  function selectLesson(id) {
+    const key = id && draftKey(user.userId, activeStudentId, id, 'checklist');
+    setUncertainKey(key && readDraft(key + ':pending') ? key : '');
+    const saved = id && readDraft(draftKey(user.userId, activeStudentId, id, 'checklist'));
+    setLessonForm(saved?.form || { lesson_id: id, objectives: '', weaknessesText: '', feedback: '', next_lesson_focus: '', test_recommendation: 'needs_more_practice' });
+    setScores(saved?.scores || {});
+  }
 
   const [readinessForm, setReadinessForm] = useState({
     status: 'ready_for_test',
@@ -116,11 +186,14 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
         setMastery(masteryData);
         setReadiness(readinessData);
         setHistory(lessonsPage.items);
+        if (isAssessor) {
+          setHandoffs(await apiRequest(`/api/v1/assessments/students/${encodeURIComponent(activeStudentId)}/handoffs`));
+        }
       }
     } catch (err) {
       setErrorMsg(err.message || 'Could not load practical skill assessments.');
     }
-  }, [user, vehicleCategory, activeStudentId]);
+  }, [user, vehicleCategory, activeStudentId, isAssessor]);
 
   useEffect(() => {
     loadData();
@@ -128,6 +201,8 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
 
   async function handleSaveAssessment(event) {
     event.preventDefault();
+    if (saveLock.current || uncertainKey) return;
+    saveLock.current = true; setSaving(true);
     setErrorMsg('');
     setStatusMsg('');
     try {
@@ -151,6 +226,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
         test_recommendation: lessonForm.test_recommendation,
         skill_ratings,
       });
+      if (currentDraftKey) removeDraft(currentDraftKey);
       setStatusMsg(`Assessment recorded for completed lesson ${lessonForm.lesson_id}.`);
       setLessonForm({
         lesson_id: '',
@@ -163,24 +239,37 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
       await loadData();
       onSaved?.();
     } catch (err) {
-      setErrorMsg(err.message || 'Could not save lesson assessment.');
-    }
+      if (err.status === 0 && currentDraftKey) { writeDraft(currentDraftKey + ':pending', true); setUncertainKey(currentDraftKey); }
+      setErrorMsg((err.message || 'Could not save lesson assessment.') + (err.status === 0 ? ' Check lesson history before submitting again.' : ''));
+    } finally { saveLock.current = false; setSaving(false); }
   }
 
-  async function reviseFeedback(event, item) {
-    event.preventDefault();
+  async function reviseFeedback(values, item) {
     setErrorMsg('');
     setStatusMsg('');
     try {
       await apiRequest('/api/v1/assessments/lessons/' + encodeURIComponent(item.id) + '/feedback', {
-        method: 'PATCH', body: Object.fromEntries(new FormData(event.currentTarget)),
+        method: 'PATCH', body: values,
       });
       setStatusMsg('Lesson feedback updated.');
       await loadData();
       onSaved?.();
+      return true;
     } catch (err) {
       setErrorMsg(err.message || 'Could not update lesson feedback.');
+      return err.status === 0 ? 'uncertain' : false;
     }
+  }
+
+  async function saveHandoff(values, item) {
+    try {
+      await apiRequest(`/api/v1/assessments/lessons/${encodeURIComponent(item.id)}/handoffs`, {
+        method: 'POST', body: values,
+      });
+      setStatusMsg('Private handoff saved.');
+      await loadData();
+      return true;
+    } catch (err) { setErrorMsg((err.message || 'Could not save handoff.') + (err.status === 0 ? ' Check handoffs before submitting again.' : '')); return err.status === 0 ? 'uncertain' : false; }
   }
 
   async function handleRecordReadiness(event) {
@@ -217,7 +306,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
             aria-label="Vehicle category"
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             value={vehicleCategory}
-            onChange={(e) => setVehicleCategory(e.target.value)}
+            onChange={(e) => { setVehicleCategory(e.target.value); setLessonForm({ lesson_id: '', objectives: '', weaknessesText: '', feedback: '', next_lesson_focus: '', test_recommendation: 'needs_more_practice' }); setScores({}); setUncertainKey(''); }}
           >
             <option value="four_wheeler">Four-Wheeler (4W)</option>
             <option value="two_wheeler">Two-Wheeler (2W)</option>
@@ -227,7 +316,8 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
             <select aria-label="Assigned student" className="rounded-lg border border-slate-300 bg-white px-3 py-2"
               value={activeStudentId} onChange={event => {
                 setActiveStudentId(event.target.value);
-                setLessonForm(current => ({ ...current, lesson_id: '' }));
+                setLessonForm({ lesson_id: '', objectives: '', weaknessesText: '', feedback: '', next_lesson_focus: '', test_recommendation: 'needs_more_practice' });
+                setScores({}); setUncertainKey('');
               }}>
               <option value="">Choose a student</option>
               {assignedStudents.map(student => <option key={student.student_id} value={student.student_id}>
@@ -241,6 +331,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
               onSubmit={(e) => {
                 e.preventDefault();
                 setActiveStudentId(studentIdInput.trim());
+                setLessonForm({ lesson_id: '', objectives: '', weaknessesText: '', feedback: '', next_lesson_focus: '', test_recommendation: 'needs_more_practice' }); setScores({}); setUncertainKey('');
               }}
             >
               <input
@@ -270,6 +361,12 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
         </p>
       ) : (
         <>
+          {isAssessor && <section className="rounded-xl border border-slate-200 bg-white p-4">
+            <h2>Private instructor handoff</h2>
+            <p>Visible to assigned instructors and managers, not learners or parents.</p>
+            {handoffs.length === 0 && <p>No handoff notes yet.</p>}
+            {handoffs.map(note => <p key={note.id} className="desk-item">{new Date(note.created_at).toLocaleString()} · {note.note}</p>)}
+          </section>}
           <div className="grid gap-6 lg:grid-cols-2">
             {mastery && (
               <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
@@ -396,13 +493,13 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
 
           {isAssessor && (
             <form onSubmit={handleSaveAssessment} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
-              <h2 className="text-xl font-semibold">Record Completed Lesson Assessment</h2>
+              <h2 className="text-xl font-semibold">Record Completed Lesson Assessment</h2><p>{draftError ? "Draft could not be stored in this tab." : "Select a lesson to save a draft in this tab for up to 24 hours. Submit when connected."}</p>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm font-medium text-slate-700">
                   Completed lesson
                   <select required aria-label="Completed lesson" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                     value={lessonForm.lesson_id}
-                    onChange={event => setLessonForm(current => ({ ...current, lesson_id: event.target.value }))}>
+                    onChange={event => selectLesson(event.target.value)}>
                     <option value="">Choose a completed lesson</option>
                     {completedBookings.filter(booking => !history.some(item => item.lesson_id === String(booking.id)))
                       .map(booking => <option key={booking.id} value={booking.id}>
@@ -415,7 +512,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                   <select
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                     value={lessonForm.test_recommendation}
-                    onChange={(e) => setLessonForm({ ...lessonForm, test_recommendation: e.target.value })}
+                    onChange={(e) => updateLesson({ ...lessonForm, test_recommendation: e.target.value })}
                   >
                     <option value="not_ready">Not Ready</option>
                     <option value="needs_more_practice">Needs More Practice</option>
@@ -431,7 +528,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                     <select
                       className="rounded border border-slate-300 px-2 py-1 text-sm"
                       value={scores[r.id] || 3}
-                      onChange={(e) => setScores((prev) => ({ ...prev, [r.id]: Number(e.target.value) }))}
+                      onChange={(e) => { const next = { ...scores, [r.id]: Number(e.target.value) }; setScores(next); if (currentDraftKey) setDraftError(!writeDraft(currentDraftKey, { form: lessonForm, scores: next })); }}
                     >
                       <option value={1}>1 - Novice</option>
                       <option value={2}>2 - Developing</option>
@@ -452,7 +549,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                     placeholder="What was practised in this session…"
                     value={lessonForm.objectives}
-                    onChange={(e) => setLessonForm({ ...lessonForm, objectives: e.target.value })}
+                    onChange={(e) => updateLesson({ ...lessonForm, objectives: e.target.value })}
                   />
                 </label>
                 <label className="block text-sm font-medium text-slate-700">
@@ -462,7 +559,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                     placeholder="slope rollback, late mirror checks"
                     value={lessonForm.weaknessesText}
-                    onChange={(e) => setLessonForm({ ...lessonForm, weaknessesText: e.target.value })}
+                    onChange={(e) => updateLesson({ ...lessonForm, weaknessesText: e.target.value })}
                   />
                 </label>
               </div>
@@ -476,7 +573,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                     placeholder="Detailed observation for student and next instructor…"
                     value={lessonForm.feedback}
-                    onChange={(e) => setLessonForm({ ...lessonForm, feedback: e.target.value })}
+                    onChange={(e) => updateLesson({ ...lessonForm, feedback: e.target.value })}
                   />
                 </label>
                 <label className="block text-sm font-medium text-slate-700">
@@ -486,16 +583,18 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                     placeholder="Recommended drills for next session…"
                     value={lessonForm.next_lesson_focus}
-                    onChange={(e) => setLessonForm({ ...lessonForm, next_lesson_focus: e.target.value })}
+                    onChange={(e) => updateLesson({ ...lessonForm, next_lesson_focus: e.target.value })}
                   />
                 </label>
               </div>
 
+              {currentDraftKey && <button type="button" onClick={() => { removeDraft(currentDraftKey); setLessonForm({ lesson_id: lessonForm.lesson_id, objectives: "", weaknessesText: "", feedback: "", next_lesson_focus: "", test_recommendation: "needs_more_practice" }); setScores({}); }}>Discard draft</button>}
+              {uncertainKey && <p role="alert">The last save may have succeeded. Check lesson history before trying again. <button type="button" onClick={() => { removeDraft(uncertainKey + ":pending"); setUncertainKey(""); }}>I checked the latest record</button></p>}
               <button
-                type="submit"
+                type="submit" disabled={saving || Boolean(uncertainKey)}
                 className="rounded-lg bg-blue-700 px-5 py-2 font-medium text-white hover:bg-blue-800"
               >
-                Save Lesson Assessment
+                {saving ? 'Saving…' : 'Save Lesson Assessment'}
               </button>
             </form>
           )}
@@ -526,13 +625,11 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                     {isAssessor && (user.role !== 'instructor' || item.instructor_id === user.userId) && (
                       <details className="mt-3">
                         <summary className="text-sm font-medium text-blue-700">Edit feedback</summary>
-                        <form className="auth-form mt-3" onSubmit={event => reviseFeedback(event, item)}>
-                          <label>Feedback<textarea name="feedback" defaultValue={item.feedback} className="rounded-lg border border-slate-300 px-3 py-2"
-                            required minLength={3} maxLength={4000} rows={3} /></label>
-                          <label>Next lesson focus<input name="next_lesson_focus" defaultValue={item.next_lesson_focus} maxLength={2000} /></label>
-                          <button>Save feedback</button>
-                        </form>
+                        <DraftFields key={`${user.userId}:${item.lesson_id}:feedback`} user={user} student={activeStudentId} item={item} kind="feedback" onSubmit={reviseFeedback} />
                       </details>
+                    )}
+                    {isAssessor && (user.role !== 'instructor' || item.instructor_id === user.userId) && (
+                      <DraftFields key={`${user.userId}:${item.lesson_id}:handoff`} user={user} student={activeStudentId} item={item} kind="handoff" onSubmit={saveHandoff} />
                     )}
                     {item.next_lesson_focus && (
                       <p className="mt-1 text-sm text-slate-600">
