@@ -84,7 +84,7 @@ def list_accounts(db: DatabaseSession, actor: Administrator, page: Annotated[Pag
 
 @router.post("/accounts", status_code=201, response_model=AccountView)
 def create_account(data: AccountCreate, db: DatabaseSession, actor: Administrator):
-    return service.create_account(db, data, data.role)
+    return service.create_account(db, data, data.role, actor.id)
 
 
 @router.put("/accounts/{account_id}", response_model=AccountView)

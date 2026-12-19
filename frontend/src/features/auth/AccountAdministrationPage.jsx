@@ -50,6 +50,24 @@ export function AccountAdministrationPage() {
     }
   }
 
+  async function linkInstructor(event, accountId) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const instructorId = Number(new FormData(form).get('instructor_id'));
+    setPending(true);
+    setError('');
+    try {
+      await apiRequest(`/api/v1/audit/instructor-links/${accountId}`, {
+        method: 'PUT', body: { instructor_id: instructorId },
+      });
+      form.reset();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
   return <section>
     <Link className="underline" to="/account">Your account</Link>
     <h1 className="my-5 text-3xl font-bold">Manage accounts</h1>
@@ -76,6 +94,11 @@ export function AccountAdministrationPage() {
             </select></label>
             <button disabled={pending}>Save changes</button>
           </form>
+          {account.role === 'instructor' && account.active &&
+            <form className="auth-form mt-3 max-w-md" onSubmit={event => linkInstructor(event, account.id)}>
+              <label>Operations instructor ID<input name="instructor_id" type="number" min="1" required /></label>
+              <button disabled={pending}>Link instructor</button>
+            </form>}
         </li>)}
       </ul>
       <div className="mt-5 flex gap-4">

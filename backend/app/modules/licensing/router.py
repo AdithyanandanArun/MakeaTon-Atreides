@@ -52,7 +52,7 @@ def eligibility(student_id: int, category: Category, db: DatabaseSession, actor:
 @router.post("", response_model=ApplicationView)
 def prepare(student_id: int, data: PrepareApplication, db: DatabaseSession, actor: RegistrationStaff):
     student = get_student(db, student_id, actor)
-    return service.read_application(db, service.prepare(db, student, data))
+    return service.read_application(db, service.prepare(db, student, data, actor))
 
 
 @router.get("/paperwork", response_model=PaperworkPreview)
@@ -104,7 +104,7 @@ def paperwork_download(student_id: int, application_id: int, db: DatabaseSession
 def record_submission(student_id: int, application_id: int, data: Submission,
                       db: DatabaseSession, actor: RegistrationStaff, gateway: RtoProvider):
     application = service.get_application(db, student_id, application_id, lock=True)
-    service.record_submission(db, application, data.external_reference, gateway)
+    service.record_submission(db, application, data.external_reference, gateway, actor)
     return service.read_application(db, application)
 
 
@@ -112,7 +112,7 @@ def record_submission(student_id: int, application_id: int, data: Submission,
 def schedule(student_id: int, application_id: int, data: Appointment,
              db: DatabaseSession, actor: RegistrationStaff):
     application = service.get_application(db, student_id, application_id, lock=True)
-    service.schedule(db, application, data)
+    service.schedule(db, application, data, actor)
     return service.read_application(db, application)
 
 
@@ -120,7 +120,7 @@ def schedule(student_id: int, application_id: int, data: Appointment,
 def result(student_id: int, application_id: int, data: Result,
            db: DatabaseSession, actor: RegistrationStaff):
     application = service.get_application(db, student_id, application_id, lock=True)
-    service.record_result(db, application, data)
+    service.record_result(db, application, data, actor)
     return service.read_application(db, application)
 
 

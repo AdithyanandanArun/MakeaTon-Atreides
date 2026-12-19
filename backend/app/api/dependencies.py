@@ -18,7 +18,9 @@ SessionToken = Annotated[str | None, Security(session_cookie)]
 
 
 def current_user(db: DatabaseSession, token: SessionToken) -> Account:
-    return session_account(db, token)
+    account = session_account(db, token)
+    db.info["actor_id"] = account.id
+    return account
 
 
 CurrentUser = Annotated[Account, Depends(current_user)]

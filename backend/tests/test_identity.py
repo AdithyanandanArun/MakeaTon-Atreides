@@ -6,11 +6,12 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select, or_
 
 from app.core.security import SESSION_COOKIE, session_digest
 from app.db.session import SessionLocal
 from app.main import app
+from app.modules.audit.models import AuditEvent
 from app.modules.identity.models import Account, LoginSession, Role
 from app.modules.identity.schemas import Signup
 from app.modules.identity.service import create_account
@@ -36,7 +37,14 @@ def sample_accounts():
     yield accounts
 
     with SessionLocal() as db:
-        db.execute(delete(Account).where(Account.email.in_([data["email"] for data in accounts.values()])))
+        account_ids = db.scalars(select(Account.id).where(
+            Account.email.in_([data["email"] for data in accounts.values()])
+        )).all()
+        db.execute(delete(AuditEvent).where(or_(
+            AuditEvent.actor_id.in_(account_ids),
+            (AuditEvent.target_type == "account") & AuditEvent.target_id.in_([str(value) for value in account_ids]),
+        )))
+        db.execute(delete(Account).where(Account.id.in_(account_ids)))
         db.commit()
 
 

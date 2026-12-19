@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.integrations import operations
 from app.integrations.rto.gateway import RtoGateway
+from app.modules.audit.service import record_change
 from app.modules.documents import service as documents
 from app.modules.documents.models import DocumentKind
 from app.modules.identity.models import Account
@@ -43,7 +44,7 @@ def evidence_for(db: Session, student_id: int, kind: str):
     return [verified[item] for item in required]
 
 
-def prepare(db: Session, student: Student, data: PrepareApplication) -> Application:
+def prepare(db: Session, student: Student, data: PrepareApplication, actor: Account) -> Application:
     documents.lock_student(db, student.id)
     registration = require_registration(db, student.id, data.category)
     application = db.scalar(select(Application).filter_by(
@@ -57,6 +58,7 @@ def prepare(db: Session, student: Student, data: PrepareApplication) -> Applicat
     application = Application(student_id=student.id, category=data.category, kind=data.kind)
     db.add(application)
     db.flush()
+    record_change(db, actor.id, "licence.prepared", "licence_application", application.id)
     db.add_all([ApplicationEvidence(application_id=application.id, document_id=item.id) for item in verified])
     db.commit()
     return application
@@ -87,7 +89,7 @@ def get_application(db: Session, student_id: int, application_id: int, *, lock: 
 
 
 def record_submission(db: Session, application: Application, reference: str,
-                      gateway: RtoGateway) -> None:
+                      gateway: RtoGateway, actor: Account) -> None:
     if application.external_reference == reference and application.status != "prepared":
         return
     if application.status != "prepared":
@@ -96,6 +98,7 @@ def record_submission(db: Session, application: Application, reference: str,
     receipt = gateway.record_submission(application.id, reference)
     application.external_reference = receipt.external_reference
     application.status = "submitted"
+    record_change(db, actor.id, "licence.submitted", "licence_application", application.id)
     db.commit()
 
 
@@ -104,7 +107,7 @@ def latest_attempt(db: Session, application: Application) -> TestAttempt | None:
                      .order_by(TestAttempt.number.desc()).limit(1))
 
 
-def schedule(db: Session, application: Application, data: Appointment) -> None:
+def schedule(db: Session, application: Application, data: Appointment, actor: Account) -> None:
     previous = latest_attempt(db, application)
     if previous and application.status == "scheduled":
         if previous.starts_at == data.starts_at and previous.location == data.location and previous.booking_id == data.booking_id:
@@ -135,10 +138,13 @@ def schedule(db: Session, application: Application, data: Appointment) -> None:
         instructor_id=reservation["instructor_id"] if reservation else None,
     ))
     application.status = "scheduled"
+    record_change(db, actor.id, "licence.test_scheduled", "licence_application", application.id)
+    if reservation:
+        record_change(db, actor.id, "booking.assigned_to_test", "booking", reservation["id"])
     db.commit()
 
 
-def record_result(db: Session, application: Application, data: Result) -> None:
+def record_result(db: Session, application: Application, data: Result, actor: Account) -> None:
     attempt = latest_attempt(db, application)
     if attempt is None or attempt.number != data.attempt_number:
         raise HTTPException(409, "Select the latest test attempt before recording a result.")
@@ -152,6 +158,7 @@ def record_result(db: Session, application: Application, data: Result) -> None:
     attempt.outcome = data.outcome
     attempt.failure_reason = reason
     application.status = data.outcome
+    record_change(db, actor.id, "licence.test_" + data.outcome, "licence_application", application.id)
     db.commit()
 
 
@@ -167,6 +174,7 @@ def issue(db: Session, application: Application, data: VerifyLicence, actor: Acc
         raise HTTPException(409, "Select the current verified licence document.")
     db.add(IssuedLicence(application_id=application.id, verified_by=actor.id, **data.model_dump()))
     application.status = "issued"
+    record_change(db, actor.id, "licence.issued", "licence_application", application.id)
     db.commit()
 
 

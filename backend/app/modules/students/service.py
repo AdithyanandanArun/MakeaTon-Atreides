@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.integrations import operations
+from app.modules.audit.service import is_assigned, record_change
 from app.modules.identity.models import Account, Role
 from app.modules.students.models import Registration, RegistrationEvent, Student
 from app.modules.students.schemas import ApplicationInput, EventView, RegistrationView, ReviewInput, StudentRecord
@@ -37,16 +38,20 @@ def upsert_profile(db: Session, actor: Account, phone: str) -> Student:
     return student
 
 
-def get_student(db: Session, student_id: int, actor: Account) -> Student:
+def get_student(db: Session, student_id: int, actor: Account, *, training_access: bool = False) -> Student:
     student = db.get(Student, student_id)
-    if student is None or (actor.role not in REGISTRATION_STAFF and student.account_id != actor.id):
+    if student is None:
         raise HTTPException(404, "Student profile not found.")
+    if actor.role not in REGISTRATION_STAFF and student.account_id != actor.id:
+        if not training_access or not is_assigned(db, actor, student.id):
+            raise HTTPException(404, "Student profile not found.")
     return student
 
 
 def transition(db: Session, record: Registration, actor: Account, status: str, reason: str | None = None):
     record.status = status
     db.flush()
+    record_change(db, actor.id, "registration." + status, "registration", record.id)
     db.add(RegistrationEvent(registration_id=record.id, actor_id=actor.id, status=status, reason=reason))
 
 

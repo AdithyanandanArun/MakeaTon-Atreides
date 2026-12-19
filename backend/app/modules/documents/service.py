@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.modules.audit.service import record_change
 from app.modules.documents.models import Document, DocumentKind, DocumentReview
 from app.modules.documents.schemas import DocumentView, ReviewDecision
 from app.modules.identity.models import Account
@@ -48,9 +49,11 @@ def upload(db: Session, student: Student, actor: Account, kind: DocumentKind,
     filename, media_type, content = file_data
     document = Document(
         student_id=student.id, uploader_id=actor.id, kind=kind, filename=filename,
-        media_type=media_type, content=content,
+        media_type=media_type, content=content, created_at=func.clock_timestamp(),
     )
     db.add(document)
+    db.flush()
+    record_change(db, actor.id, "document.uploaded", "document", document.id)
     db.commit()
     return document
 
@@ -77,6 +80,7 @@ def review(db: Session, document: Document, actor: Account, decision: ReviewDeci
             return document
     document.status = decision.status
     document.expires_on = decision.expires_on
+    record_change(db, actor.id, "document." + decision.status, "document", document.id)
     db.add(DocumentReview(
         document_id=document.id, reviewer_id=actor.id, status=decision.status,
         reason=decision.reason, expires_on=decision.expires_on,

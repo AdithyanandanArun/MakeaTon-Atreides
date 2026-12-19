@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import new_session_token, password_hash, session_digest
+from app.modules.audit.service import record_change
 from app.modules.identity.models import Account, LoginSession, Role
 from app.modules.identity.schemas import AccountUpdate, Signup
 
@@ -17,7 +18,7 @@ from app.modules.identity.schemas import AccountUpdate, Signup
 DUMMY_PASSWORD_HASH = password_hash.hash(new_session_token())
 
 
-def create_account(db: Session, data: Signup, role: Role) -> Account:
+def create_account(db: Session, data: Signup, role: Role, actor_id: UUID | None = None) -> Account:
     account = Account(
         email=data.email.casefold(),
         display_name=data.display_name,
@@ -26,6 +27,8 @@ def create_account(db: Session, data: Signup, role: Role) -> Account:
     )
     db.add(account)
     try:
+        db.flush()
+        record_change(db, actor_id, "account.created", "account", account.id)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -107,6 +110,7 @@ def update_account(db: Session, account_id: UUID, actor: Account, data: AccountU
         account.role = data.role
         account.active = data.active
         revoke_account_sessions(db, account.id)
+        record_change(db, actor.id, "account.permissions_changed", "account", account.id)
     db.commit()
     return account
 

@@ -16,6 +16,8 @@ import { DocumentReviewPage } from '../features/documents/DocumentReviewPage.jsx
 import { LicenceApplicationsPage } from '../features/licensing/LicenceApplicationsPage.jsx';
 import { RtoApplicationsPage } from '../features/licensing/RtoApplicationsPage.jsx';
 
+import { AuditLogPage } from '../features/audit/AuditLogPage.jsx';
+
 function Layout() {
   return <div className="min-h-screen">
     <header className="border-b border-slate-200 bg-white px-6 py-5">
@@ -31,13 +33,9 @@ function Layout() {
 
 function Overview() {
   return <section aria-labelledby="overview-title">
-    <p className="mb-3 text-sm font-semibold uppercase tracking-widest text-blue-700">Driving school management</p>
     <h1 id="overview-title" className="text-4xl font-bold">Welcome to FirstGear</h1>
     <p className="mt-5 max-w-2xl text-lg text-slate-600">One connected journey from first enquiry to driving licence.</p>
-    <div className="mt-10 rounded-xl border border-slate-200 bg-white p-6">
-      <h2 className="text-xl font-semibold">Framework ready for team development</h2>
-      <p className="mt-3 text-slate-600">Registration, scheduling and learning workflows will be built together once the team is connected.</p>
-    </div>
+    <NavLink className="mt-8 inline-block rounded bg-blue-700 px-4 py-2 text-white" to="/account">Go to your account</NavLink>
   </section>;
 }
 
@@ -75,6 +73,7 @@ export function AppRoutes() {
     <Route path="students/:studentId/documents" element={<DocumentReviewPage />} />
     <Route path="licensing" element={<LicenceApplicationsPage />} />
     <Route path="students/:studentId/licensing" element={<RtoApplicationsPage />} />
+    <Route path="audit" element={<AuditLogPage />} />
     <Route path="*" element={<section><h1 className="text-3xl font-bold">Page not found</h1><p className="mt-4">Use the navigation to return to the overview.</p></section>} />
   </Route></Routes>;
 }

@@ -49,6 +49,8 @@ export function AccountPage() {
       <p>{account.email}</p>
       <p className="capitalize">{account.role.replaceAll('_', ' ')}</p>
       {account.role === 'administrator' && <Link className="my-4 block underline" to="/accounts">Manage accounts</Link>}
+      {['administrator', 'manager'].includes(account.role) &&
+        <Link className="my-4 block underline" to="/audit">Audit history</Link>}
       {account.role === 'student' && <Link className="my-4 block underline" to="/enrolment">Training registration</Link>}
       {account.role === 'student' && <Link className="my-4 block underline" to="/documents">Your documents</Link>}
       {account.role === 'student' && <Link className="my-4 block underline" to="/licensing">Licence applications</Link>}

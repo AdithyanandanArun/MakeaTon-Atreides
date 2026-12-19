@@ -71,3 +71,15 @@ After applying migrations, run `python -m app.modules.identity.bootstrap` from `
 Use the same hostname for the frontend and API, such as `localhost` for both. The browser sends an HTTP-only session cookie. Set `SESSION_COOKIE_SECURE=true` for HTTPS deployments. Sessions expire after `SESSION_EXPIRE_MINUTES` and are revoked on sign-out or changes to the account password, role or activation status. Feature routers can inject `CurrentUser` and apply `require_roles(...)` from `app.api.dependencies`.
 
 To run the identity integration tests, point `DATABASE_URL` at a disposable PostgreSQL database, apply migrations and run `FIRSTGEAR_TEST_POSTGRES=1 python -m pytest`.
+
+## Core licensing workflows
+
+The [core and licensing reading guide](docs/core-licensing.md) lists the files in issue order.
+
+From the Account page, a student can create their registration profile, upload proof and track both types of licence application. Administrators, managers and technical staff can search student records and access document and application review. Administrators can link sign-in accounts to operations instructor profiles. Administrators and managers can view audit history.
+
+The application worksheet is a staff preparation record for off-platform submission. Staff record the external reference, appointment, result and verified licence after receiving them. Operations staff reserve a test vehicle and instructor first. The driving application then links that reservation and stores the assigned IDs with the test attempt.
+
+The core licensing branch uses UUIDs for sign-in accounts and numeric IDs for operational student profiles. Scheduling should pass the student profile ID and vehicle category to `practical_eligibility()` for regular bookings and recheck permission at confirmation. Course assignments, completed trials and test reservations read the operations tables. Driving eligibility also consumes the latest assessment readiness decision for the same student and category. Merge the provider migrations and reconcile the account and student schemas before deploying the combined product. Validation fails closed when required provider records are unavailable.
+
+Booking and payment changes made through the shared SQLAlchemy session create audit events with the authenticated actor. Mutations that use direct SQL or a separate session can call `record_change()` in the same transaction. Audit entries contain event metadata rather than files, credentials or payment details.

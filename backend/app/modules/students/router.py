@@ -72,7 +72,7 @@ def list_students(db: DatabaseSession, actor: RegistrationStaff, page: Paged,
 
 @router.get("/{student_id}", response_model=StudentRecord)
 def get_record(student_id: int, db: DatabaseSession, actor: CurrentUser):
-    return service.read_record(db, service.get_student(db, student_id, actor))
+    return service.read_record(db, service.get_student(db, student_id, actor, training_access=True))
 
 
 @router.post("/{student_id}/registrations/{registration_id}/convert", response_model=StudentRecord)

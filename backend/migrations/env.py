@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.db.base import Base
 from app.modules.identity import models as identity_models  # noqa: F401
 
+from app.modules.audit import models as audit_models  # noqa: F401
 from app.modules.documents import models as document_models  # noqa: F401
 from app.modules.licensing import models as licence_models  # noqa: F401
 from app.modules.students import models as student_models  # noqa: F401
