@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiRequest } from '../../api/client.js';
 import { RegistrationSummary } from './EnrolmentPage.jsx';
 
@@ -45,6 +46,7 @@ export function StudentRecordsPage() {
     </>}
     {selected && <section className="mt-8 max-w-xl">
       <h2 className="mb-4 text-xl font-semibold">{selected.display_name}</h2>
+      <Link className="mb-4 inline-block underline" to={`/students/${selected.id}/documents`}>Review documents</Link>
       <RegistrationSummary record={selected} />
       {selected.registrations.filter(row => ['submitted', 'trial_requested'].includes(row.status))
         .map(row => <ReviewForm key={row.id} studentId={selected.id} row={row} onSave={saveRecord} />)}
