@@ -43,6 +43,7 @@ def test_scores_use_equal_weights_targets_and_flag_insufficient_data(fleet_clien
     empty = client.get(f"{FLEET}/scores", params={"vehicle_id": car}).json()[0]
     assert empty["status"] == "insufficient_data" and empty["score"] is None
     assert len(empty["insufficient"]) == 4
+    assert empty["distance_km"] is None
 
     day = lambda n: (NOW - timedelta(days=n)).isoformat()  # noqa: E731
     for n, odo, litres in ((30, 1000, "10"), (20, 1200, "10"), (10, 1400, "10")):
@@ -61,6 +62,7 @@ def test_scores_use_equal_weights_targets_and_flag_insufficient_data(fleet_clien
         db.commit()
     score = client.get(f"{FLEET}/scores", params={"vehicle_id": car}).json()[0]
     parts = score["components"]
+    assert score["distance_km"] == 400
     assert parts["fuel_efficiency"]["value"] == 20.0  # 400 km on the last 20 litres
     assert parts["fuel_efficiency"]["score"] == 100.0  # target 14 km/l
     assert parts["service_adherence"]["value"] == 100.0

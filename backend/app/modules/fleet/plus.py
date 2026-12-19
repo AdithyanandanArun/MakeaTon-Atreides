@@ -272,6 +272,7 @@ def vehicle_score(db, vehicle: Vehicle, start_at: datetime, end_at: datetime) ->
         "vehicle_id": vehicle.id, "plate": vehicle.plate, "category": vehicle.category,
         "start_at": start_at, "end_at": end_at, "weights": "equal (25% each)",
         "status": "insufficient_data" if missing_parts else "scored",
+        "distance_km": km,
         "score": overall, "insufficient": missing_parts, "components": parts,
     }
 
