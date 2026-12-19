@@ -1,5 +1,6 @@
 /* Let authorized staff author YouTube, PDF, theory, traffic-rule and road-sign resources and assign them. */
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
   archiveResource,
@@ -30,6 +31,8 @@ const VEHICLE_CATEGORIES = [
 
 export function ResourceAdminPage() {
   const { token, user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const prefilledStudent = searchParams.get('student_id') || '';
   const [resources, setResources] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [typeFilter, setTypeFilter] = useState('');
@@ -54,8 +57,8 @@ export function ResourceAdminPage() {
 
   const [assignForm, setAssignForm] = useState({
     resource_id: '',
-    target_type: 'course',
-    student_id: '',
+    target_type: prefilledStudent ? 'student' : 'course',
+    student_id: prefilledStudent,
     course_id: '',
     due_at: '',
     notes: '',

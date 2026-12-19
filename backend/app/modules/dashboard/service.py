@@ -3,17 +3,24 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.pagination import Pagination
+from app.core.security import AuthenticatedUser, UserRole
 from app.modules.assessments import service as assessments_service
+from app.modules.assessments.models import LessonAssessment
 from app.modules.assessments.schemas import PracticalVehicleCategory
 from app.modules.dashboard.models import StudentLifecycleSnapshot
 from app.modules.dashboard.schemas import (
     AppointmentSnapshot,
     BookingSnapshot,
     CreditsSnapshot,
+    InstructorActionLinks,
+    InstructorDashboardRead,
+    InstructorHandoverRead,
+    InstructorStudentCard,
     JourneyProgressRead,
     JourneyStageItem,
     LessonCountsSummary,
@@ -26,6 +33,7 @@ from app.modules.dashboard.schemas import (
     StudentDashboardRead,
     StudentProgressReportRead,
     TheoryChartPoint,
+    TimetableSlotItem,
 )
 from app.modules.learning import exam_service, service as learning_service
 from app.modules.learning.models import LearningExamAttempt
@@ -474,4 +482,219 @@ def build_student_dashboard(
         theory_chart=report.theory_chart,
         recent_feedback=report.assessment_history[:5],
         unread_notifications=unread,
+    )
+
+
+def _build_instructor_action_links(
+    student_id: str,
+    vehicle_category: PracticalVehicleCategory,
+    booking_id: str | None = None,
+) -> InstructorActionLinks:
+    base_assess = f"/assessments?student_id={student_id}&vehicle_category={vehicle_category.value}"
+    assess_url = f"{base_assess}&lesson_id={booking_id}" if booking_id else base_assess
+    return InstructorActionLinks(
+        assessment_url=assess_url,
+        assign_resource_url=f"/learning/manage?student_id={student_id}",
+        readiness_url=f"{base_assess}#readiness",
+        progress_report_url=f"/progress-report?student_id={student_id}&vehicle_category={vehicle_category.value}",
+    )
+
+
+def _get_instructor_student_ids(db: Session, instructor_id: str) -> list[str]:
+    """Find students assigned to, scheduled with, or recently assessed by this instructor."""
+    snapshots = db.scalars(select(StudentLifecycleSnapshot)).all()
+    student_ids: set[str] = set()
+    for snap in snapshots:
+        if snap.assigned_instructor_id == instructor_id:
+            student_ids.add(snap.student_id)
+        elif snap.next_booking and snap.next_booking.get("instructor_id") == instructor_id:
+            student_ids.add(snap.student_id)
+    return sorted(student_ids)
+
+
+def is_instructor_authorized_for_student(
+    db: Session, instructor_id: str, student_id: str
+) -> bool:
+    """Allow an instructor to inspect a student if assigned, scheduled with them, or prior assessor."""
+    snap = db.get(StudentLifecycleSnapshot, student_id)
+    if snap is not None:
+        if snap.assigned_instructor_id == instructor_id:
+            return True
+        if snap.next_booking and snap.next_booking.get("instructor_id") == instructor_id:
+            return True
+    prior = db.scalar(
+        select(LessonAssessment.id)
+        .where(
+            LessonAssessment.student_id == student_id,
+            LessonAssessment.instructor_id == instructor_id,
+        )
+        .limit(1)
+    )
+    return prior is not None
+
+
+def build_instructor_dashboard(
+    db: Session,
+    instructor_id: str,
+    *,
+    instructor_name: str | None = None,
+) -> InstructorDashboardRead:
+    """Assemble assigned students, cross-instructor handover stats and operations timetable links."""
+    student_ids = _get_instructor_student_ids(db, instructor_id)
+    cards: list[InstructorStudentCard] = []
+    timetable: list[TimetableSlotItem] = []
+
+    for student_id in student_ids:
+        snap = db.get(StudentLifecycleSnapshot, student_id)
+        raw_cat = snap.vehicle_category if snap else "four_wheeler"
+        practical_cat = _practical_category_for(raw_cat, None)
+
+        journey = build_journey_progress(db, student_id, vehicle_category=practical_cat)
+        mastery = assessments_service.get_student_mastery(db, student_id, practical_cat)
+        readiness = assessments_service.get_student_readiness(db, student_id, practical_cat)
+        theory = exam_service.get_student_theory_progress(db, student_id)
+        history_page = assessments_service.list_student_assessments(
+            db, student_id, Pagination(page=1, page_size=50), vehicle_category=practical_cat
+        )
+        history = history_page.items
+        other_feedback = [a for a in history if a.instructor_id != instructor_id]
+        latest = history[0] if history else None
+
+        next_booking = (
+            BookingSnapshot.model_validate(snap.next_booking)
+            if snap and snap.next_booking
+            else None
+        )
+        links = _build_instructor_action_links(
+            student_id,
+            practical_cat,
+            booking_id=next_booking.booking_id if next_booking else None,
+        )
+
+        recurring = [w.weakness for w in mastery.recurring_weaknesses]
+        weak_topics = [t.topic for t in theory.weak_topics]
+        completed_lessons = max(
+            snap.practical_lessons_completed if snap else 0,
+            mastery.assessed_lessons_count,
+        )
+        required_lessons = snap.practical_lessons_required if snap else 15
+
+        cards.append(
+            InstructorStudentCard(
+                student_id=student_id,
+                student_name=snap.student_name if snap else None,
+                vehicle_category=practical_cat,
+                current_stage=journey.current_stage,
+                overall_journey_pct=journey.overall_journey_pct,
+                completed_lessons=completed_lessons,
+                required_lessons=required_lessons,
+                practical_mastery_pct=mastery.overall_mastery_pct,
+                readiness_status=readiness.readiness_status,
+                recommended_for_driving_test=readiness.is_recommended_for_driving_test,
+                theory_avg_score_pct=theory.average_score_pct,
+                weak_topics=weak_topics,
+                recurring_weaknesses=recurring,
+                prior_lessons_count=len(history),
+                other_instructors_feedback_count=len(other_feedback),
+                latest_feedback_summary=latest.feedback if latest else None,
+                latest_feedback_by=(latest.instructor_name or latest.instructor_id) if latest else None,
+                next_lesson_focus=latest.next_lesson_focus if latest else None,
+                next_booking=next_booking,
+                action_links=links,
+            )
+        )
+
+        if next_booking and (
+            next_booking.instructor_id == instructor_id
+            or (next_booking.instructor_id is None and snap and snap.assigned_instructor_id == instructor_id)
+        ):
+            timetable.append(
+                TimetableSlotItem(
+                    booking_id=next_booking.booking_id,
+                    student_id=student_id,
+                    student_name=snap.student_name if snap else None,
+                    scheduled_at=next_booking.scheduled_at,
+                    vehicle_category=next_booking.vehicle_category,
+                    route_name=next_booking.route_name,
+                    pickup_point=next_booking.pickup_point,
+                    dropoff_point=next_booking.dropoff_point,
+                    status=next_booking.status,
+                    weaknesses=recurring[:5],
+                    readiness_status=readiness.readiness_status,
+                    action_links=links,
+                )
+            )
+
+    timetable.sort(key=lambda slot: slot.scheduled_at)
+    unread = notifications_service.get_unread_count(db, instructor_id)
+
+    return InstructorDashboardRead(
+        generated_at=_utcnow(),
+        instructor_id=instructor_id,
+        instructor_name=instructor_name,
+        assigned_students_count=len(cards),
+        assigned_students=cards,
+        upcoming_timetable=timetable,
+        unread_notifications=unread,
+    )
+
+
+def build_instructor_student_handover(
+    db: Session,
+    student_id: str,
+    actor: AuthenticatedUser,
+    *,
+    vehicle_category: PracticalVehicleCategory | None = None,
+) -> InstructorHandoverRead:
+    """Return prior lesson history, feedback from OTHER instructors, weaknesses and action links."""
+    if actor.role == UserRole.INSTRUCTOR and not is_instructor_authorized_for_student(
+        db, actor.user_id, student_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructors may only access handover records for students assigned to or taught by them.",
+        )
+
+    snap = db.get(StudentLifecycleSnapshot, student_id)
+    raw_cat = snap.vehicle_category if snap else (vehicle_category.value if vehicle_category else "four_wheeler")
+    practical_cat = _practical_category_for(raw_cat, vehicle_category)
+
+    journey = build_journey_progress(db, student_id, vehicle_category=practical_cat)
+    mastery = assessments_service.get_student_mastery(db, student_id, practical_cat)
+    readiness = assessments_service.get_student_readiness(db, student_id, practical_cat)
+    theory = exam_service.get_student_theory_progress(db, student_id)
+    learning_sum = learning_service.get_student_learning_summary(db, student_id)
+    history = assessments_service.list_student_assessments(
+        db, student_id, Pagination(page=1, page_size=50), vehicle_category=practical_cat
+    ).items
+    other_feedback = [a for a in history if a.instructor_id != actor.user_id]
+
+    next_booking = (
+        BookingSnapshot.model_validate(snap.next_booking)
+        if snap and snap.next_booking
+        else None
+    )
+    links = _build_instructor_action_links(
+        student_id,
+        practical_cat,
+        booking_id=next_booking.booking_id if next_booking else None,
+    )
+
+    return InstructorHandoverRead(
+        generated_at=_utcnow(),
+        student_id=student_id,
+        student_name=snap.student_name if snap else None,
+        vehicle_category=practical_cat,
+        journey=journey,
+        prior_lesson_history=history,
+        feedback_from_other_instructors=other_feedback,
+        weak_skills=[s.rubric_name for s in mastery.weak_skills],
+        recurring_weaknesses=[w.weakness for w in mastery.recurring_weaknesses],
+        weak_theory_topics=[t.topic for t in theory.weak_topics],
+        practical_mastery_pct=mastery.overall_mastery_pct,
+        readiness_status=readiness.readiness_status,
+        recommended_for_driving_test=readiness.is_recommended_for_driving_test,
+        learning_summary=learning_sum,
+        next_booking=next_booking,
+        action_links=links,
     )

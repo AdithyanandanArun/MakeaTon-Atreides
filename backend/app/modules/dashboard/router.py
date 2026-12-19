@@ -16,6 +16,8 @@ from app.core.security import (
 from app.modules.assessments.schemas import PracticalVehicleCategory
 from app.modules.dashboard import service
 from app.modules.dashboard.schemas import (
+    InstructorDashboardRead,
+    InstructorHandoverRead,
     JourneyProgressRead,
     LifecycleSnapshotRead,
     LifecycleSnapshotUpsert,
@@ -26,6 +28,10 @@ from app.modules.dashboard.schemas import (
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 StaffUser = Annotated[AuthenticatedUser, Depends(require_roles(*STAFF_ROLES))]
+InstructorOrManagerUser = Annotated[
+    AuthenticatedUser,
+    Depends(require_roles(UserRole.INSTRUCTOR, UserRole.MANAGER, UserRole.ADMIN)),
+]
 
 
 @router.put("/students/{student_id}/lifecycle", response_model=LifecycleSnapshotRead)
@@ -90,3 +96,45 @@ def get_student_dashboard_summary(
     """Return the unified student dashboard for the student themselves or authorized staff."""
     assert_student_self_or_staff(actor, student_id)
     return service.build_student_dashboard(db, student_id, vehicle_category=vehicle_category)
+
+
+@router.get("/instructor", response_model=InstructorDashboardRead)
+def get_my_instructor_dashboard(
+    db: DatabaseSession,
+    actor: InstructorOrManagerUser,
+) -> InstructorDashboardRead:
+    """Return assigned students, handover counts and timetable action links for the signed-in instructor."""
+    return service.build_instructor_dashboard(
+        db, actor.user_id, instructor_name=actor.full_name or actor.user_id
+    )
+
+
+@router.get("/instructors/{instructor_id}", response_model=InstructorDashboardRead)
+def get_instructor_dashboard_by_id(
+    instructor_id: str,
+    db: DatabaseSession,
+    actor: InstructorOrManagerUser,
+) -> InstructorDashboardRead:
+    """Return an instructor's learning dashboard (instructors may only view their own roster)."""
+    if actor.role == UserRole.INSTRUCTOR and actor.user_id != instructor_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructors may only view their own dashboard.",
+        )
+    return service.build_instructor_dashboard(db, instructor_id)
+
+
+@router.get(
+    "/instructor/students/{student_id}/handover",
+    response_model=InstructorHandoverRead,
+)
+def get_instructor_student_handover(
+    student_id: str,
+    db: DatabaseSession,
+    actor: InstructorOrManagerUser,
+    vehicle_category: PracticalVehicleCategory | None = Query(default=None),
+) -> InstructorHandoverRead:
+    """Return cross-instructor handover feedback, weaknesses, history and workflow links for a student."""
+    return service.build_instructor_student_handover(
+        db, student_id, actor, vehicle_category=vehicle_category
+    )

@@ -12,7 +12,7 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 | [#26](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/26) | Implement in-app notifications and reminders | Completed |
 | [#27](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/27) | Visualize journey stages and student progress | Completed |
 | [#24](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/24) | Build the student dashboard and aggregate journey data | Completed |
-| [#25](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/25) | Build the instructor learning dashboard | Pending |
+| [#25](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/25) | Build the instructor learning dashboard | Completed |
 
 ---
 
@@ -200,3 +200,40 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 3. **Verification**
    - Added `backend/tests/test_student_dashboard.py` verifying full cross-domain aggregation and strict student self-isolation (`403`).
    - Verified `pytest` (14/14 passed) and `npm run build`.
+
+---
+
+## Issue #25 — Build the instructor learning dashboard
+
+### What was built
+1. **Instructor Learning Dashboard & Handover API (`backend/app/modules/dashboard/schemas.py`, `service.py`, `router.py`)**
+   - `GET /api/v1/dashboard/instructor` & `GET /api/v1/dashboard/instructors/{instructor_id}`:
+     - Returns the instructor's assigned students with journey stage, mastery %, readiness status, weak topics, recurring weaknesses, prior lesson count, and `other_instructors_feedback_count`.
+     - Includes `upcoming_timetable` slots showing route, pickup, drop-off, student weaknesses, and direct workflow action links (`assessment_url`, `assign_resource_url`, `readiness_url`, `progress_report_url`).
+   - `GET /api/v1/dashboard/instructor/students/{student_id}/handover`:
+     - Exposes full prior lesson history, explicitly separated `feedback_from_other_instructors`, weak practical skills, recurring weaknesses, weak theory topics, compact journey progress, and action links.
+   - **Strict Instructor Permissions**:
+     - Students and `technical_staff` are denied (`403`).
+     - An instructor cannot read another instructor's dashboard (`403`), while managers/admins can.
+     - An instructor can only access handover records for students assigned to them, scheduled with them, or previously assessed by them (`403` for unrelated instructors).
+
+2. **Frontend UI (`frontend/src/features/dashboard/InstructorDashboardPage.jsx`, `frontend/src/features/scheduling/InstructorTimetablePage.jsx`, `frontend/src/features/learning/ResourceAdminPage.jsx`, `frontend/src/app/routes.jsx`)**
+   - Added `/dashboard/instructor` featuring the Upcoming Operations Timetable quick-strip, Assigned Students roster, and interactive Cross-Instructor Handover Dossier panel.
+   - Added `/instructor/timetable` linking each scheduled slot directly to Handover Notes, Lesson Assessments (`/assessments?student_id=...&lesson_id=...`), Resource Assignment (`/learning/manage?student_id=...`), and Readiness Approval (`/assessments?student_id=...#readiness`).
+   - Enhanced `ResourceAdminPage.jsx` to pre-fill the individual student assignment form from `?student_id=...` deep links.
+
+3. **Verification**
+   - Added `backend/tests/test_instructor_dashboard.py` testing role restrictions (`403`), roster isolation, unrelated-instructor denial, and end-to-end handover from Instructor A to Instructor B with timetable deep links.
+   - Verified full test suite (`pytest` — **15/15 passed**), full Alembic chain (`0001_foundation` -> `0006_journey_snapshots`), and production frontend build (`npm run build`).
+
+---
+
+## Cross-Branch Coordination Summary (for `core-licensing` & `operations-scheduling`)
+
+- **Alembic Migration Chain**: `0001_foundation` -> `0002_learning_resources` -> `0003_learning_exams` -> `0004_practical_assessments` -> `0005_notifications` -> `0006_journey_snapshots`.
+- **Shared JWT Contract (`backend/app/core/security.py`)**: Bearer JWT signed with `JWT_SECRET_KEY` containing `sub`, `role` (`student` | `instructor` | `manager` | `technical_staff` | `admin`), `exp`, and optional `student_id`, `full_name`, `email`.
+- **Licensing / Operations Consumption Contracts**:
+  - Theory readiness: `GET /api/v1/learning/students/{student_id}/theory-progress` (`ll_theory_ready`, `mock_test_passed`, `weak_topics`).
+  - Driving-test readiness: `GET /api/v1/assessments/students/{student_id}/readiness` (`readiness_status`, `is_recommended_for_driving_test`, `overall_mastery_pct`).
+  - Transactional notifications: call `app.modules.notifications.service.stage_notification(db, NotificationCreate(...))` inside any SQLAlchemy transaction; alerts fire only after `db.commit()` and never on rollback.
+  - Dashboard lifecycle sync: `PUT /api/v1/dashboard/students/{student_id}/lifecycle` (or call `upsert_lifecycle_snapshot` directly from registration/licensing/scheduling/billing services).

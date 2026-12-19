@@ -52,3 +52,20 @@ export function getStudentDashboardSummary(token, studentId, vehicleCategory) {
     { token },
   );
 }
+
+export function getMyInstructorDashboard(token) {
+  return apiRequest('/api/v1/dashboard/instructor', { token });
+}
+
+export function getInstructorDashboardById(token, instructorId) {
+  return apiRequest(`/api/v1/dashboard/instructors/${encodeURIComponent(instructorId)}`, { token });
+}
+
+export function getInstructorStudentHandover(token, studentId, vehicleCategory) {
+  return apiRequest(
+    `/api/v1/dashboard/instructor/students/${encodeURIComponent(studentId)}/handover${buildQuery({
+      vehicle_category: vehicleCategory,
+    })}`,
+    { token },
+  );
+}

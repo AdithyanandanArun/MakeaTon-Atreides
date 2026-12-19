@@ -222,3 +222,80 @@ class StudentDashboardRead(BaseModel):
     recent_feedback: list[LessonAssessmentRead]
     unread_notifications: int
 
+
+class InstructorActionLinks(BaseModel):
+    assessment_url: str
+    assign_resource_url: str
+    readiness_url: str
+    progress_report_url: str
+
+
+class TimetableSlotItem(BaseModel):
+    booking_id: str
+    student_id: str
+    student_name: str | None = None
+    scheduled_at: datetime
+    vehicle_category: str
+    route_name: str | None = None
+    pickup_point: str | None = None
+    dropoff_point: str | None = None
+    status: str = "confirmed"
+    weaknesses: list[str] = Field(default_factory=list)
+    readiness_status: ReadinessStatus
+    action_links: InstructorActionLinks
+
+
+class InstructorStudentCard(BaseModel):
+    student_id: str
+    student_name: str | None = None
+    vehicle_category: PracticalVehicleCategory
+    current_stage: StageKey
+    overall_journey_pct: float
+    completed_lessons: int
+    required_lessons: int
+    practical_mastery_pct: float
+    readiness_status: ReadinessStatus
+    recommended_for_driving_test: bool
+    theory_avg_score_pct: float
+    weak_topics: list[str] = Field(default_factory=list)
+    recurring_weaknesses: list[str] = Field(default_factory=list)
+    prior_lessons_count: int
+    other_instructors_feedback_count: int
+    latest_feedback_summary: str | None = None
+    latest_feedback_by: str | None = None
+    next_lesson_focus: str | None = None
+    next_booking: BookingSnapshot | None = None
+    action_links: InstructorActionLinks
+
+
+class InstructorDashboardRead(BaseModel):
+    generated_at: datetime
+    instructor_id: str
+    instructor_name: str | None = None
+    assigned_students_count: int
+    assigned_students: list[InstructorStudentCard]
+    upcoming_timetable: list[TimetableSlotItem]
+    unread_notifications: int
+
+
+class InstructorHandoverRead(BaseModel):
+    """Cross-instructor handover dossier for an authorized instructor inspecting a student."""
+
+    generated_at: datetime
+    student_id: str
+    student_name: str | None = None
+    vehicle_category: PracticalVehicleCategory
+    journey: JourneyProgressRead
+    prior_lesson_history: list[LessonAssessmentRead]
+    feedback_from_other_instructors: list[LessonAssessmentRead]
+    weak_skills: list[str]
+    recurring_weaknesses: list[str]
+    weak_theory_topics: list[str]
+    practical_mastery_pct: float
+    readiness_status: ReadinessStatus
+    recommended_for_driving_test: bool
+    learning_summary: LearningCompletionSummary
+    next_booking: BookingSnapshot | None = None
+    action_links: InstructorActionLinks
+
+
