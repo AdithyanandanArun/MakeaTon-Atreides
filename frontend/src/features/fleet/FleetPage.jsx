@@ -171,21 +171,12 @@ export default function FleetPage({ user, request }) {
   }
 
   return (
-    <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6 lg:px-8">
-      <header className="relative overflow-hidden rounded-3xl bg-slate-950 px-6 py-8 text-white shadow-xl sm:px-9 sm:py-10">
-        <div className="absolute -right-10 -top-24 h-72 w-72 rounded-full bg-blue-500/20 blur-3xl" aria-hidden="true" />
-        <div className="relative flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.22em] text-blue-300">Operations · Fleet</p>
-            <h1 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">Vehicles, ready when you are.</h1>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">
-              Keep training vehicles organized and reserve the right vehicle for every test or service window.
-            </p>
-          </div>
-          <button className="relative rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20" onClick={refresh} type="button">
-            Refresh fleet
-          </button>
-        </div>
+    <section className="space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <h2 className="text-xl font-semibold">Fleet management</h2>
+        <button className="rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700" onClick={refresh} type="button">
+          Refresh fleet
+        </button>
       </header>
 
       {(error || notice) && (
@@ -387,6 +378,6 @@ export default function FleetPage({ user, request }) {
           </article>
         </section>
       )}
-    </main>
+    </section>
   );
 }

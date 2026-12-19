@@ -87,11 +87,8 @@ export function InstructorDashboardPage() {
     <section className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Instructor Workspace</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">Instructor Learning &amp; Handover Dashboard</h1>
-          <p className="mt-2 text-slate-600">
-            Review assigned students, feedback from previous instructors, recurring weaknesses, and jump directly to assessments, resource assignments, or readiness approvals.
-          </p>
+          <h1>Instructor dashboard</h1>
+          <p className="subtitle">Review upcoming lessons, assigned students and instructor feedback.</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

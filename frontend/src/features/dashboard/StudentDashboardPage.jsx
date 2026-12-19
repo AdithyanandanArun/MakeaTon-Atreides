@@ -52,11 +52,8 @@ export function StudentDashboardPage() {
     <section className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Student Workspace</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">My Driving Journey Dashboard</h1>
-          <p className="mt-2 text-slate-600">
-            All registration, documents, upcoming lessons, credits, theory practice, skill mastery, and readiness in one view.
-          </p>
+          <h1>My progress</h1>
+          <p className="subtitle">Track lessons, licence milestones and driving readiness.</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -82,7 +79,7 @@ export function StudentDashboardPage() {
               <input
                 aria-label="Student ID"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                placeholder="Student ID (e.g. stu-1)"
+                placeholder="Student ID (e.g. 3)"
                 value={studentIdInput}
                 onChange={(e) => setStudentIdInput(e.target.value)}
               />

@@ -244,11 +244,8 @@ export function AssessmentPage() {
     <section className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Theory Assessments</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">Quizzes, Practice Exams &amp; LL Mock Tests</h1>
-          <p className="mt-2 text-slate-600">
-            Timed assessments graded on the server with instant post-submission explanations and weak-topic diagnostics.
-          </p>
+          <h1>Exams</h1>
+          <p className="subtitle">Explore quizzes, practice exams and learner’s licence mock tests.</p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -291,7 +288,7 @@ export function AssessmentPage() {
               <input
                 aria-label="Inspect student ID"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                placeholder="Student ID (e.g. stu-1)"
+                placeholder="Student ID (e.g. 3)"
                 value={studentIdInput}
                 onChange={(e) => setStudentIdInput(e.target.value)}
               />

@@ -105,7 +105,7 @@ export default function ReportsPage({ user, request }) {
   }
 
   if (!isStaff) return <section aria-labelledby="reports-title">
-    <h1 id="reports-title" className="text-3xl font-bold">Reports</h1>
+    <h2 id="reports-title" className="text-3xl font-bold">Reports</h2>
     <p role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">Reports are available to managers and staff.</p>
   </section>;
 
@@ -126,8 +126,7 @@ export default function ReportsPage({ user, request }) {
 
   return <section aria-labelledby="reports-title" className="space-y-8">
     <header>
-      <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Operations</p>
-      <h1 id="reports-title" className="mt-2 text-3xl font-bold">Reports</h1>
+      <h2 id="reports-title" className="text-xl font-semibold">Reports</h2>
       <p className="mt-2 max-w-3xl text-slate-600">Monthly outcomes, resource utilization and cash-basis financial performance. Revenue follows payment dates; outstanding follows invoice issue dates.</p>
     </header>
 

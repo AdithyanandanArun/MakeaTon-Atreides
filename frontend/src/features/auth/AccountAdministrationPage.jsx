@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 
 import { apiRequest } from '../../api/client.js';
 
@@ -70,13 +69,13 @@ export function AccountAdministrationPage() {
   }
 
   return <section>
-    <Link className="underline" to="/account">Your account</Link>
-    <h1 className="my-5 text-3xl font-bold">Manage accounts</h1>
+    <h1>Manage accounts</h1>
+    <p className="subtitle">Create accounts, assign roles and manage access.</p>
     {error && <p role="alert" className="mb-4">{error}</p>}
     {!result && !error && <p role="status">Loading accounts…</p>}
     {result && <>
-      <form className="auth-form mb-8 max-w-md" onSubmit={event => submit(event)}>
-        <h2 className="text-xl font-semibold">Create account</h2>
+      <form className="auth-form form-columns" onSubmit={event => submit(event)}>
+        <h2 className="text-xl font-semibold col-span-full">Create account</h2>
         <label>Full name<input name="display_name" maxLength={120} required /></label>
         <label>Email<input name="email" type="email" required /></label>
         <label>Initial password<input name="password" type="password" autoComplete="new-password" minLength={15} maxLength={128} required /></label>
@@ -85,7 +84,7 @@ export function AccountAdministrationPage() {
         <button disabled={pending}>Create account</button>
       </form>
       <h2 className="mb-4 text-xl font-semibold">Existing accounts</h2>
-      <ul className="grid gap-4">
+      <ul className="grid gap-4 lg:grid-cols-2">
         {result.items.map(account => <li className="rounded-lg border border-slate-200 bg-white p-4" key={account.id}>
           <p className="font-semibold">{account.display_name}</p>
           <p>{account.email} · Operations ID #{account.operations_id}</p>
@@ -103,7 +102,7 @@ export function AccountAdministrationPage() {
             </form>}
         </li>)}
       </ul>
-      <div className="mt-5 flex gap-4">
+      <div className="pagination">
         <button className="underline disabled:opacity-40" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
         <span>Page {page}</span>
         <button className="underline disabled:opacity-40" disabled={result.page * result.page_size >= result.total} onClick={() => setPage(page + 1)}>Next</button>

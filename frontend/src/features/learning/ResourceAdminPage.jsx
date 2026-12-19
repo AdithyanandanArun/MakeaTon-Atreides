@@ -203,11 +203,8 @@ export function ResourceAdminPage() {
   return (
     <section className="space-y-8">
       <div>
-        <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Staff Learning Management</p>
-        <h1 className="mt-1 text-3xl font-bold text-slate-900">Manage Learning Resources &amp; Assignments</h1>
-        <p className="mt-2 text-slate-600">
-          Author YouTube videos, PDFs, theory lessons, traffic rules, and road signs, then assign them to students or courses without duplicate tracking.
-        </p>
+        <h1>Learning centre</h1>
+        <p className="subtitle">Create resources and assign them to students or courses.</p>
       </div>
 
       {statusMsg && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900">{statusMsg}</p>}
@@ -413,7 +410,7 @@ export function ResourceAdminPage() {
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                     value={assignForm.student_id}
                     onChange={(e) => setAssignForm({ ...assignForm, student_id: e.target.value })}
-                    placeholder="stu-1"
+                    placeholder="Student ID"
                   />
                 </label>
               )}

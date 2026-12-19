@@ -1,224 +1,59 @@
-.workspace {
-
-  display: grid;
-  grid-template-columns: 212px minmax(0, 1fr);
-  min-height: 80vh;
-}
-
-.workspace {
-aside {
-  background: #112f32;
-  color: white;
-  padding: 28px 18px;
-}
-.brand {
-  font-size: 24px;
-  letter-spacing: -1px;
-  font-weight: 850;
-  font-style: italic;
-  margin-bottom: 32px;
-}
-.brand:before {
-  content: "";
-  display: inline-block;
-  width: 19px;
-  height: 17px;
-  background: linear-gradient(
-    90deg,
-    #e0ef68 40%,
-    transparent 40% 60%,
-    #e0ef68 60%
-  );
-  transform: skew(-22deg);
-  margin-right: 10px;
-}
-.operation-body {
-  padding: clamp(16px, 3vw, 48px);
-  overflow: auto;
-}
-.top {
+/* The school tools share the main navigation, with one link per operations view. */
+.operation-tabs {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 24px;
-}
-h1 {
-  font-size: 30px;
-  letter-spacing: -1px;
-  font-weight: 750;
-}
-h2 {
-  font-size: 22px;
-  font-weight: 700;
-  margin: 24px 0 12px;
-}
-h3 {
-  font-size: 18px;
-  font-weight: 650;
-  margin-bottom: 8px;
-}
-button {
-  background: #11695d;
-  color: white;
-  border-radius: 8px;
-  padding: 10px 16px;
-  font-weight: 600;
-  cursor: pointer;
-}
-button:hover {
-  filter: brightness(1.12);
-}
-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-aside button {
-  display: block;
-  background: transparent;
-  width: 100%;
-  text-align: left;
-  margin: 4px 0;
-  color: #d8e5e4;
-}
-aside button[aria-current] {
-  background: #e0ef68;
-  color: #143634;
-}
-.quiet,
-aside button:hover {
-  background: #315254;
-}
-form,
-article,
-table,
-.login section {
-  background: white;
-  border: 1px solid #dae4e4;
-  border-radius: 13px;
-  padding: 20px;
-  margin: 14px 0;
-}
-form {
-  display: flex;
-  align-items: end;
   flex-wrap: wrap;
-  gap: 15px;
+  gap: 4px;
+  margin: 22px 0 26px;
+  padding: 6px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  box-shadow: var(--shadow);
 }
-label,
-legend {
+.operation-tabs a {
+  padding: 9px 13px;
+  color: var(--muted);
   font-size: 14px;
   font-weight: 550;
-}
-input,
-textarea,
-select {
-  display: block;
-  max-width: 100%;
-  padding: 9px;
-  border: 1px solid #b6c9c8;
-  border-radius: 6px;
-  background: white;
-  color: #183336;
-  margin-top: 4px;
-}
-input[type="checkbox"],
-input[type="radio"] {
-  display: inline;
-  margin-right: 6px;
-  accent-color: #11695d;
-}
-fieldset label {
-  margin-right: 10px;
-}
-table {
-  width: 100%;
-  text-align: left;
-}
-th,
-td {
-  padding: 12px;
-  border-bottom: 1px solid #dae4e4;
-}
-th,
-small {
-  color: #51676a;
-  font-size: 14px;
-}
-.cards,
-.metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
-  gap: 14px;
-  margin: 16px 0;
-}
-.metrics {
-  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
-}
-.metrics article,
-.cards article {
-  margin: 0;
-}
-.metrics b {
-  display: block;
-  font-size: 27px;
-}
-.metrics article:first-child {
-  background: #dceee7;
-}
-.login {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  background: #112f32;
-}
-.login section {
-  width: min(420px, 100%);
-  padding: 36px;
-}
-.login form {
-  padding: 0;
-  border: 0;
-  margin-top: 24px;
-}
-.login :is(button, input, label) {
-  width: 100%;
-}
-[role="alert"] {
-  color: #96350b;
-  background: #fff1d9;
-  padding: 12px;
   border-radius: 8px;
 }
-@media (max-width: 760px) {
-  & {
-    display: block;
+.operation-tabs a:hover { background: var(--canvas); }
+.operation-tabs a[aria-current] { background: var(--soft); color: var(--color-blue-700); font-weight: 650; }
+.workspace {
+  h2 { font-size: 21px; font-weight: 650; margin: 26px 0 12px; }
+  h3 { font-size: 17px; font-weight: 650; margin-bottom: 12px; }
+  a { color: var(--color-blue-700); font-weight: 550; }
+  button { background: var(--accent); color: white; border-radius: 9px; padding: 10px 16px; font-size: 14px; font-weight: 600; }
+  button:hover { background: var(--color-blue-700); }
+  button.quiet, article button { background: var(--soft); color: var(--color-blue-700); }
+  article button { margin-top: 16px; }
+  button.quiet:hover, article button:hover { background: #dce8ff; }
+  form, article, table {
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 22px;
+    box-shadow: var(--shadow);
   }
-  aside {
-    padding: 12px;
-  }
-  aside .brand {
-    margin: 0;
-  }
-  nav {
-    display: flex;
-    overflow: auto;
-  }
-  aside button {
-    width: auto;
-    white-space: nowrap;
-  }
-  aside > button {
-    position: absolute;
-    right: 10px;
-    top: 6px;
-  }
-  .top {
-    flex-wrap: wrap;
-  }
-  form > * {
-    max-width: 100%;
-  }
+  form { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; margin: 16px 0; }
+  form > * { max-width: 100%; }
+  label, legend { font-size: 14px; font-weight: 550; }
+  input, textarea, select { display: block; padding: 9px 12px; border: 1px solid #ccd6e4; border-radius: 9px; margin-top: 6px; font-weight: 420; }
+  input[type="checkbox"], input[type="radio"] { display: inline; margin-right: 6px; }
+  fieldset label { margin-right: 12px; }
+  table { display: block; text-align: left; overflow-x: auto; }
+  th, td { padding: 12px; border-bottom: 1px solid var(--line); }
+  th, small { color: var(--muted); font-size: 14px; }
+  .cards, .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px; margin: 16px 0; }
+  .cards article p { margin-top: 7px; font-size: 14px; color: var(--muted); }
+  .cards strong { color: var(--ink); font-weight: 560; margin-right: 5px; }
+  .metrics { grid-template-columns: repeat(auto-fit, minmax(min(174px, 100%), 1fr)); }
+  .metrics b { display: block; font-size: 26px; letter-spacing: -.03em; }
+  .metrics article:first-child { background: var(--soft); color: var(--color-blue-700); }
 }
-
+@media (max-width: 720px) {
+  .operation-tabs { margin: 16px 0 20px; }
+  .operation-tabs a { padding: 8px 10px; font-size: 13px; }
+  .workspace .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+  .workspace .metrics article { padding: 14px; }
 }

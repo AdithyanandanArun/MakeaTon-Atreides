@@ -23,8 +23,9 @@ export function StudentRecordsPage() {
   }
 
   return <section>
-    <h1 className="mb-6 text-3xl font-bold">Student records</h1>
-    <form className="auth-form mb-5 max-w-lg" onSubmit={event => {
+    <h1>Student records</h1>
+    <p className="subtitle">Find a student to review their registration, documents and licence applications.</p>
+    <form className="auth-form search-students" onSubmit={event => {
       event.preventDefault();
       setError('');
       setQuery({ search: new FormData(event.currentTarget).get('search'), page: 1 });
@@ -35,10 +36,13 @@ export function StudentRecordsPage() {
     {error && <p role="alert">{error}</p>}
     {result && <>
       <ul className="grid gap-2">
-        {result.items.map(item => <li key={item.id}><button className="underline" onClick={() => setSelected(item)}>{item.display_name} · {item.phone}</button></li>)}
+        {result.items.map(item => <li key={item.id}><button
+          className="panel student-row" onClick={() => setSelected(item)} aria-pressed={selected?.id === item.id}>
+          <strong>{item.display_name}</strong><span>{item.phone}</span><span>View record →</span>
+        </button></li>)}
       </ul>
       {result.total === 0 && <p>No student records found.</p>}
-      <div className="my-4 flex gap-4">
+      <div className="pagination">
         <button disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Previous</button>
         <span>Page {result.page}</span>
         <button disabled={result.page * result.page_size >= result.total} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Next</button>

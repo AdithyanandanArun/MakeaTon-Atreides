@@ -391,9 +391,7 @@ export default function SchedulingPage({ user, request }) {
   return <div className="scheduling-page">
     <header className="schedule-hero">
       <div>
-        <p className="schedule-eyebrow">FIRSTGEAR · OPERATIONS</p>
-        <h1>{isInstructor ? 'Your timetable' : isStudent ? 'Book a lesson' : 'Scheduling'}</h1>
-        <p className="schedule-hero-copy">Coordinate lessons, instructors and vehicles from one clear calendar.</p>
+        <h2>{isInstructor ? 'Your timetable' : isStudent ? 'Book a lesson' : 'Scheduling'}</h2>
       </div>
       <div className="schedule-hero-meta">
         <span className="schedule-live-dot" aria-hidden="true" />

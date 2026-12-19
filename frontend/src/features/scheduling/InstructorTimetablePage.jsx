@@ -41,11 +41,8 @@ export function InstructorTimetablePage() {
     <section className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Operations Timetable</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">Scheduled Lessons &amp; Quick Actions</h1>
-          <p className="mt-2 text-slate-600">
-            Jump directly from each lesson slot to practical skill assessments, learning resource assignments, or driving-test readiness approval.
-          </p>
+          <h1>Timetable</h1>
+          <p className="subtitle">View upcoming lessons, route details and student records.</p>
         </div>
         <Link
           to="/dashboard/instructor"

@@ -1,7 +1,8 @@
 import Reports from "../features/reports/ReportsPage";
 import Scheduling from "../features/scheduling/SchedulingPage";
 import Logbook from "../features/fleet/Logbook";
-import { useState, useCallback } from "react";
+import { useCallback } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { apiRequest } from "../api/client";
 import Dashboard from "./Dashboard";
 import { useAuth } from "../context/AuthContext";
@@ -38,11 +39,13 @@ const roles = {
   student: ["scheduling", "courses", "routes", "instructors", "billing"],
   instructor: ["scheduling", "routes", "courses"],
 };
-export function Operations() {
+export default function Operations() {
   const { user: account } = useAuth();
   const role = { admin: "manager", technical_staff: "staff" }[account.role] || account.role;
   const user = { role, id: Number(account.userId), name: account.fullName };
-  const [page, open] = useState(roles[role][0]);
+  const [params] = useSearchParams();
+  const requested = params.get("page");
+  const page = roles[role].includes(requested) ? requested : roles[role][0];
   const request = useCallback(async (path, options = {}) => {
     try {
       return await apiRequest("/api/v1" + path, options);
@@ -56,32 +59,19 @@ export function Operations() {
   }, []);
   const Page = pages[page];
   return (
-    <div className="workspace">
-      <aside>
-        <div className="brand">FirstGear</div>
-        <nav>
-          {roles[user.role].map((k) => (
-            <button
-              key={k}
-              aria-current={page === k ? "page" : undefined}
-              onClick={() => open(k)}
-            >
-              {label(k)}
-            </button>
-          ))}
-        </nav>
-
-      </aside>
-      <section className="operation-body">
-        <header className="top">
-          <h1>{label(page)}</h1>
-          <span>
-            {user.name} · {label(user.role)}
-          </span>
-        </header>
+    <section>
+      <h1>Operations</h1>
+      <nav className="operation-tabs" aria-label="Operations">
+        {roles[user.role].map(k => (
+          <Link key={k} aria-current={page === k ? "page" : undefined} to={"?page=" + k}>
+            {label(k)}
+          </Link>
+        ))}
+      </nav>
+      <div className={["dashboard", "courses", "instructors", "routes"].includes(page) ? "workspace" : undefined}>
         <Page key={page} {...{ page, user, request }} />
-        {page === "fleet" && <Logbook request={request} />}
-      </section>
-    </div>
+        {page === "fleet" && <div className="workspace"><Logbook request={request} /></div>}
+      </div>
+    </section>
   );
 }

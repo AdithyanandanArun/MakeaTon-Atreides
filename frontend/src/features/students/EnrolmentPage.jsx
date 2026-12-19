@@ -35,10 +35,11 @@ export function EnrolmentPage() {
   }
 
   return <section className="max-w-xl">
-    <h1 className="mb-6 text-3xl font-bold">Training registration</h1>
+    <h1>Training registration</h1>
+    <p className="subtitle">Update your contact details and choose your training categories.</p>
     {error && <p role="alert" className="mb-4">{error} <Link to="/account" className="underline">Account</Link></p>}
     {!ready && <p role="status">Loading registration…</p>}
-    {ready && <form className="auth-form mb-8" key={record?.phone} onSubmit={event => save(
+    {ready && <form className="auth-form search-students" key={record?.phone} onSubmit={event => save(
       event, profilePath, 'PUT', values => ({ phone: values.get('phone') }),
     )}>
       <label>Phone number<input name="phone" type="tel" defaultValue={record?.phone} required /></label>
@@ -65,7 +66,7 @@ export function EnrolmentPage() {
 export function RegistrationSummary({ record }) {
   return <ul className="grid gap-3">
     {record.registrations.map(row => <li key={row.id} className="rounded border border-slate-200 bg-white p-4">
-      <p className="font-semibold capitalize">{row.category.replaceAll('_', ' ')} · {row.status.replaceAll('_', ' ')}</p>
+      <p className="font-semibold capitalize">{row.category.replaceAll('_', ' ')} <span className="state" data-state={row.status}>{row.status.replaceAll('_', ' ')}</span></p>
       {row.pending_requirements.map(item => <p key={item}>{item}</p>)}
       {row.course_id && <p>Assigned course #{row.course_id}</p>}
       <ul className="mt-3 text-sm text-slate-600">

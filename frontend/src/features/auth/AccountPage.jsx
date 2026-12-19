@@ -1,25 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-
+import { Avatar, Icon, shortcuts } from '../../app/Navigation.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { apiRequest } from '../../api/client.js';
 
 export function AccountPage() {
   const navigate = useNavigate();
-  const [account, setAccount] = useState(null);
+  const { user } = useAuth();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    apiRequest('/api/v1/auth/me', { signal: controller.signal })
-      .then(setAccount)
-      .catch(failure => {
-        if (controller.signal.aborted) return;
-        if (failure.status === 401) navigate('/sign-in', { replace: true });
-        else setError(failure.message);
-      });
-    return () => controller.abort();
-  }, [navigate]);
+  const [editing, setEditing] = useState(false);
+  const toggle = useRef(null);
 
   async function endSession(method, path, body) {
     setPending(true);
@@ -40,29 +31,63 @@ export function AccountPage() {
     endSession('PUT', '/api/v1/auth/password', Object.fromEntries(new FormData(event.currentTarget)));
   }
 
-  return <section className="max-w-md">
-    <h1 className="mb-6 text-3xl font-bold">Your account</h1>
-    {error && <p role="alert" className="mb-4">{error}</p>}
-    {!account && !error && <p role="status">Loading account…</p>}
-    {account && <>
-      <p className="font-semibold">{account.display_name}</p>
-      <p>{account.email} · Operations ID #{account.operations_id}</p>
-      <p className="capitalize">{account.role.replaceAll('_', ' ')}</p>
-      {account.role === 'administrator' && <Link className="my-4 block underline" to="/accounts">Manage accounts</Link>}
-      {['administrator', 'manager'].includes(account.role) &&
-        <Link className="my-4 block underline" to="/audit">Audit history</Link>}
-      {account.role === 'student' && <Link className="my-4 block underline" to="/enrolment">Training registration</Link>}
-      {account.role === 'student' && <Link className="my-4 block underline" to="/documents">Your documents</Link>}
-      {account.role === 'student' && <Link className="my-4 block underline" to="/licensing">Licence applications</Link>}
-      {['administrator', 'manager', 'technical_staff'].includes(account.role) &&
-        <Link className="my-4 block underline" to="/students">Student records</Link>}
-      <button className="my-4 underline" onClick={() => endSession('POST', '/api/v1/auth/logout')} disabled={pending}>Sign out</button>
-      <h2 className="mb-3 text-xl font-semibold">Change password</h2>
-      <form className="auth-form" onSubmit={submitPassword}>
-        <label>Current password<input name="current_password" type="password" autoComplete="current-password" maxLength={128} required /></label>
-        <label>New password<input name="new_password" type="password" autoComplete="new-password" minLength={15} maxLength={128} required /></label>
-        <button disabled={pending}>Save password and sign out</button>
-      </form>
-    </>}
+  function togglePassword() {
+    setError('');
+    setEditing(!editing);
+    if (editing) toggle.current.focus();
+  }
+
+  return <section className="account-page">
+    <h1>My account</h1>
+    <p className="subtitle">Manage your profile, {user.role === 'student' ? 'training' : 'workspace'} and account security.</p>
+    <div className="profile panel">
+      <Avatar name={user.fullName} />
+      <div>
+        <div className="profile-name">
+          <h2>{user.fullName}</h2>
+          <span className="role-label">{user.role === 'admin' ? 'Administrator' : user.role.replaceAll('_', ' ')}</span>
+        </div>
+        <p><Icon name="mail" size={16} />{user.email}</p>
+        <p><Icon name="licence" size={16} />Operations ID #{user.userId}</p>
+      </div>
+    </div>
+    <div className="account-options">
+      <section className="panel">
+        <h2>{user.role === 'student' ? 'My training' : 'Workspace shortcuts'}</h2>
+        {shortcuts(user.role).map(([icon, to, label, description]) =>
+          <Link key={to} to={to} className="action-row">
+            <span className={'action-icon ' + icon}><Icon name={icon} /></span>
+            <span><strong>{label}</strong><small>{description}</small></span>
+            <Icon name="next" size={17} />
+          </Link>)}
+      </section>
+      <section className="panel">
+        <h2>Account security</h2>
+        <button ref={toggle} type="button" className="action-row" aria-expanded={editing}
+          aria-controls="password-form" onClick={togglePassword} disabled={pending}>
+          <span className="action-icon"><Icon name="lock" /></span>
+          <span><strong>Change password</strong><small>Update your sign-in password</small></span>
+          <Icon name="next" size={17} />
+        </button>
+        <div id="password-form">
+          {editing && <form className="auth-form" onSubmit={submitPassword}>
+            <input type="text" className="sr-only" aria-label="Account email" autoComplete="username" value={user.email} readOnly tabIndex={-1} />
+            <label>Current password<input name="current_password" type="password" autoFocus autoComplete="current-password" maxLength={128} required /></label>
+            <label>New password<input name="new_password" type="password" autoComplete="new-password" minLength={15} maxLength={128} required aria-describedby="password-help" /></label>
+            <small id="password-help">Use at least 15 characters. Saving signs you out.</small>
+            <div className="flex flex-wrap gap-2">
+              <button disabled={pending}>Save password and sign out</button>
+              <button type="button" className="secondary" onClick={togglePassword} disabled={pending}>Cancel</button>
+            </div>
+          </form>}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <button type="button" className="action-row logout" onClick={() => endSession('POST', '/api/v1/auth/logout')} disabled={pending}>
+          <span className="action-icon"><Icon name="logout" /></span>
+          <span><strong>Sign out</strong><small>End your session on this device</small></span>
+          <Icon name="next" size={17} />
+        </button>
+      </section>
+    </div>
   </section>;
 }

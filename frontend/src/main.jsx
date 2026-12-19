@@ -1,4 +1,5 @@
 /* Mount the React app and shared styles; app/App owns routing composition. */
+import '@fontsource-variable/inter';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App.jsx';
 import './index.css';

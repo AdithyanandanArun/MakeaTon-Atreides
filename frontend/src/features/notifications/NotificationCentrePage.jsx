@@ -74,6 +74,7 @@ export function NotificationCentrePage() {
     setErrorMsg('');
     try {
       await markNotificationRead(id);
+      window.dispatchEvent(new Event('notifications-read'));
       await loadData();
     } catch (err) {
       setErrorMsg(err.message || 'Could not update notification.');
@@ -84,6 +85,7 @@ export function NotificationCentrePage() {
     setErrorMsg('');
     try {
       const res = await markAllNotificationsRead();
+      window.dispatchEvent(new Event('notifications-read'));
       setStatusMsg(`Marked ${res.marked_read} notification(s) as read.`);
       await loadData();
     } catch (err) {
@@ -130,11 +132,8 @@ export function NotificationCentrePage() {
     <section className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Alerts &amp; Reminders</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">Notification Centre</h1>
-          <p className="mt-2 text-slate-600">
-            Updates for registration, document reviews, assignments, bookings, cancellations, reassignments, tests and payments.
-          </p>
+          <h1>Notifications</h1>
+          <p className="subtitle">Review updates about bookings, documents, assignments and payments.</p>
         </div>
 
         <button

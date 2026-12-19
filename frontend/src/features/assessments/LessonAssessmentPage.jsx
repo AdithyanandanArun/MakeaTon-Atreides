@@ -164,11 +164,8 @@ export function LessonAssessmentPage() {
     <section className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Practical Training Record</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">Skill Assessments &amp; Driving Readiness</h1>
-          <p className="mt-2 text-slate-600">
-            Track 2W and 4W practical mastery separately from formal driving-test readiness approvals across instructors.
-          </p>
+          <h1>Skills and readiness</h1>
+          <p className="subtitle">Review practical skills and driving test readiness for each vehicle category.</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

@@ -15,7 +15,8 @@ export function LicenceApplicationsPage() {
   }, []);
 
   return <section className="max-w-2xl">
-    <h1 className="mb-6 text-3xl font-bold">Licence applications</h1>
+    <h1>Licence applications</h1>
+    <p className="subtitle">Check application status, test appointments and results.</p>
     {error && <p role="alert">{error}</p>}
     {!applications && !error && <p role="status">Loading applications…</p>}
     {applications?.length === 0 && <p>No licence applications yet.</p>}
@@ -31,8 +32,8 @@ export function ApplicationSummary({ application }) {
   return <>
     <h2 className="font-semibold capitalize">
       {application.kind} licence · {application.category.replaceAll('_', ' ')}
+      <span className="state" data-state={application.status}>{application.status}</span>
     </h2>
-    <p className="capitalize">{application.status}</p>
     {application.external_reference && <p>External reference {application.external_reference}</p>}
     {application.pending_requirements.map(item => <p key={item}>{item}</p>)}
     <ul className="my-2 grid gap-1">

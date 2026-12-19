@@ -50,11 +50,8 @@ export function StudentProgressReportPage() {
     <section className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Progress Visualization</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">Student Progress Report</h1>
-          <p className="mt-2 text-slate-600">
-            End-to-end six-stage journey status, skill &amp; theory analytics, lesson counts, and driving-test readiness.
-          </p>
+          <h1>Progress report</h1>
+          <p className="subtitle">Review lesson history, skills, theory scores and test readiness.</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -79,7 +76,7 @@ export function StudentProgressReportPage() {
               <input
                 aria-label="Student ID"
                 className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                placeholder="Student ID (e.g. stu-1)"
+                placeholder="Student ID (e.g. 3)"
                 value={studentIdInput}
                 onChange={(e) => setStudentIdInput(e.target.value)}
               />

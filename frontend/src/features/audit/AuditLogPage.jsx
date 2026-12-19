@@ -22,8 +22,9 @@ export function AuditLogPage() {
   }
 
   return <section>
-    <h1 className="mb-6 text-3xl font-bold">Audit history</h1>
-    <form className="auth-form mb-6 max-w-md" onSubmit={filter}>
+    <h1>Audit history</h1>
+    <p className="subtitle">Filter recorded activity by action, target or account.</p>
+    <form className="auth-form form-columns" onSubmit={filter}>
       <label>Action<input name="action" maxLength={64} /></label>
       <label>Target type<input name="target_type" maxLength={32} /></label>
       <label>Target ID<input name="target_id" maxLength={64} /></label>
@@ -31,8 +32,8 @@ export function AuditLogPage() {
       <button>Apply filters</button>
     </form>
     {error && <p role="alert">{error}</p>}
-    {result && <div className="overflow-auto">
-      {result.total === 0 ? <p>No matching events.</p> : <table className="w-full text-left">
+    {result && <div className="panel overflow-auto p-4">
+      {result.total === 0 ? <p>No matching events.</p> : <table className="audit-events w-full text-left">
         <thead><tr><th>Time</th><th>Action</th><th>Target</th><th>Actor</th></tr></thead>
         <tbody>{result.items.map(event => <tr key={event.id} className="border-t border-slate-200">
           <td className="py-2 pr-3">{new Date(event.occurred_at).toLocaleString()}</td>
@@ -41,7 +42,7 @@ export function AuditLogPage() {
           <td>{event.actor_id || 'System'}</td>
         </tr>)}</tbody>
       </table>}
-      <div className="mt-4 flex gap-4">
+      <div className="pagination">
         <button disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>Previous</button>
         <span>Page {result.page}</span>
         <button disabled={result.page * result.page_size >= result.total} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Next</button>

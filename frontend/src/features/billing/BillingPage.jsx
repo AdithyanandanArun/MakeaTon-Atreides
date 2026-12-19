@@ -132,8 +132,7 @@ export default function BillingPage({ user, request }) {
 
   return <section aria-labelledby="billing-title" className="space-y-8">
     <header>
-      <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Accounts</p>
-      <h1 id="billing-title" className="mt-2 text-3xl font-bold">Billing &amp; lesson credits</h1>
+      <h2 id="billing-title" className="text-xl font-semibold">Billing &amp; lesson credits</h2>
       <p className="mt-2 max-w-3xl text-slate-600">Review invoices, payment receipts and category-specific lesson credit history.</p>
     </header>
 

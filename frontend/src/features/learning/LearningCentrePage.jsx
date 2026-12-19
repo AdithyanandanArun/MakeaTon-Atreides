@@ -82,11 +82,8 @@ export function LearningCentrePage() {
     <section className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Learning Centre</p>
-          <h1 className="mt-1 text-3xl font-bold text-slate-900">Assigned Study Materials</h1>
-          <p className="mt-2 text-slate-600">
-            Direct and course materials are automatically merged so each resource is tracked once.
-          </p>
+          <h1>Learning centre</h1>
+          <p className="subtitle">Find assigned materials and track your study progress.</p>
         </div>
 
         {isStaff && (
@@ -100,7 +97,7 @@ export function LearningCentrePage() {
             <input
               aria-label="Inspect student ID"
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              placeholder="Student ID (e.g. stu-1)"
+              placeholder="Student ID (e.g. 3)"
               value={studentIdInput}
               onChange={(e) => setStudentIdInput(e.target.value)}
             />
@@ -115,7 +112,7 @@ export function LearningCentrePage() {
       </div>
 
       {summary && (
-        <div className="grid gap-4 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <p className="text-xs font-semibold uppercase text-slate-500">Assigned</p>
             <p className="mt-1 text-2xl font-bold">{summary.total_assigned}</p>
@@ -208,7 +205,7 @@ export function LearningCentrePage() {
 
                   <p className="text-xs text-slate-500">
                     Topic: <span className="font-medium text-slate-700">{resource.topic}</span> ·{' '}
-                    {resource.estimated_minutes} min · {resource.vehicle_category}
+                    {resource.estimated_minutes} min · {resource.vehicle_category.replaceAll('_', ' ')}
                     {dueAt ? ` · Due ${new Date(dueAt).toLocaleDateString()}` : ''}
                   </p>
 

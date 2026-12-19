@@ -112,13 +112,12 @@ export default function EnquiriesPage({ user, request }) {
   };
 
   if (!canManage) {
-    return <section aria-labelledby="enquiries-title"><h1 id="enquiries-title" className="text-3xl font-bold">Enquiries</h1><p className="mt-4 text-slate-600">Enquiry management is available to staff and managers.</p></section>;
+    return <section aria-labelledby="enquiries-title"><h2 id="enquiries-title" className="text-3xl font-bold">Enquiries</h2><p className="mt-4 text-slate-600">Enquiry management is available to staff and managers.</p></section>;
   }
 
   return <section aria-labelledby="enquiries-title" className="space-y-8">
     <header>
-      <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Lead management</p>
-      <h1 id="enquiries-title" className="mt-2 text-3xl font-bold">Enquiries</h1>
+      <h2 id="enquiries-title" className="text-xl font-semibold">Enquiries</h2>
       <p className="mt-2 text-slate-600">Record walk-ins and calls, set a callback, and turn a lead into a trial or enrolment.</p>
     </header>
 

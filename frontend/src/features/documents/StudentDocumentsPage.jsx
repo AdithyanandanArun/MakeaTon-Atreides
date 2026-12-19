@@ -16,7 +16,8 @@ export function StudentDocumentsPage() {
   }, []);
 
   return <section className="max-w-2xl">
-    <h1 className="mb-6 text-3xl font-bold">Your documents</h1>
+    <h1>Your documents</h1>
+    <p className="subtitle">Upload your documents and follow their verification status.</p>
     {error && <p role="alert">{error}</p>}
     {studentId && <DocumentWorkspace studentId={studentId} />}
   </section>;
@@ -70,17 +71,19 @@ export function DocumentWorkspace({ studentId, staff = false }) {
 
   return <>
     {error && <p role="alert" className="mb-4">{error}</p>}
-    {checklist && <p className="mb-4">Pending verification · {checklist.missing.length ? checklist.missing.join(', ') : 'none'}</p>}
-    <form className="auth-form mb-6 max-w-md" onSubmit={update}>
+    {checklist && <p className="mb-4 text-sm text-slate-600">{checklist.missing.length
+      ? 'Pending verification · ' + checklist.missing.join(', ').replaceAll('_', ' ')
+      : 'All required documents verified'}</p>}
+    <form className="auth-form form-columns" onSubmit={update}>
       <label>Document type<select name="kind">{documentTypes.map(kind =>
         <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}</select></label>
       <label>File<input type="file" name="file" accept=".pdf,.jpeg,.jpg,.png" required /></label>
-      <p className="text-sm">PDF, JPEG, or PNG. Maximum 8 MiB.</p>
+      <p className="text-sm text-slate-600">PDF, JPEG or PNG up to 8 MiB</p>
       <button disabled={pending}>Upload document</button>
     </form>
-    <ul className="grid gap-4">
+    <ul className="grid gap-4 lg:grid-cols-2">
       {checklist?.documents.map(doc => <li key={doc.id} className="rounded border border-slate-200 bg-white p-4">
-        <p className="font-semibold capitalize">{doc.kind.replaceAll('_', ' ')} · {doc.status}</p>
+        <p className="font-semibold capitalize">{doc.kind.replaceAll('_', ' ')} <span className="state" data-state={doc.status}>{doc.status}</span></p>
         <p>{doc.filename}{doc.expires_on && ` · Expires ${doc.expires_on}`}</p>
         <div className="my-2 flex flex-wrap gap-4">
           <a className="underline" href={`${apiOrigin}${path}/${doc.id}/file?preview=true`} target="_blank" rel="noreferrer">Preview</a>
