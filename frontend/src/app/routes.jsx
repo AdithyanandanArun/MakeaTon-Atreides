@@ -28,6 +28,7 @@ import { StudentProgressReportPage } from '../features/dashboard/StudentProgress
 import { AssessmentPage } from '../features/learning/AssessmentPage.jsx';
 import { LearningCentrePage } from '../features/learning/LearningCentrePage.jsx';
 import { ResourceAdminPage } from '../features/learning/ResourceAdminPage.jsx';
+import { RoadSignReferencePage } from '../features/learning/RoadSignReferencePage.jsx';
 import { NotificationCentrePage } from '../features/notifications/NotificationCentrePage.jsx';
 import { InstructorTimetablePage } from '../features/scheduling/InstructorTimetablePage.jsx';
 
@@ -82,6 +83,7 @@ export function AppRoutes() {
     <Route path="dashboard/instructor" element={<InstructorDashboardPage />} />
     <Route path="instructor/timetable" element={<InstructorTimetablePage />} />
     <Route path="learning" element={<LearningCentrePage />} />
+    <Route path="learning/road-signs" element={<RoadSignReferencePage />} />
     <Route path="learning/exams" element={<AssessmentPage />} />
     <Route path="assessments" element={<LessonAssessmentPage />} />
     <Route path="progress-report" element={<StudentProgressReportPage />} />

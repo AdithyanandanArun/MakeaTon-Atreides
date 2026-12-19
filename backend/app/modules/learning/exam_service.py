@@ -62,6 +62,8 @@ def create_question(db: Session, payload: QuestionCreate, actor: AuthenticatedUs
         difficulty=payload.difficulty.value,
         road_sign_code=payload.road_sign_code.strip() if payload.road_sign_code else None,
         road_sign_image_url=payload.road_sign_image_url.strip() if payload.road_sign_image_url else None,
+        source_publisher=payload.source_publisher.strip() if payload.source_publisher else None,
+        source_url=payload.source_url.strip() if payload.source_url else None,
         created_by=actor.user_id,
     )
     db.add(question)
@@ -138,7 +140,7 @@ def update_question(db: Session, question_id: str, payload: QuestionUpdate) -> Q
             detail="correct_option_index must refer to one of the options.",
         )
 
-    for text_field in ("prompt", "explanation", "road_sign_code", "road_sign_image_url"):
+    for text_field in ("prompt", "explanation", "road_sign_code", "road_sign_image_url", "source_publisher", "source_url"):
         if text_field in updates and updates[text_field] is not None:
             updates[text_field] = updates[text_field].strip()
     if "topic" in updates and updates["topic"] is not None:

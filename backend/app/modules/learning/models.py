@@ -1,12 +1,13 @@
 """Persist learning resources, assignments, completions, question bank, exams and graded attempts."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -54,6 +55,12 @@ class LearningResource(Base):
     road_sign_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     road_sign_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
+    journey_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    language: Mapped[str] = mapped_column(String(16), nullable=False, default="en", server_default="en")
+    source_publisher: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    verified_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+
     estimated_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     is_published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -81,8 +88,13 @@ class LearningResource(Base):
             name="learning_resource_vehicle_category_valid",
         ),
         CheckConstraint("estimated_minutes >= 1", name="learning_resource_minutes_positive"),
+        CheckConstraint(
+            "journey_stage IS NULL OR journey_stage IN ('pre_ll_theory', 'practical_training', 'driving_test_prep')",
+            name="learning_resource_journey_stage_valid",
+        ),
         Index("ix_learning_resources_type_archived", "resource_type", "is_archived"),
         Index("ix_learning_resources_topic", "topic"),
+        Index("ix_learning_resources_stage", "journey_stage"),
     )
 
 
@@ -208,6 +220,8 @@ class LearningQuestion(Base):
     difficulty: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
     road_sign_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     road_sign_image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    source_publisher: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_by: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)

@@ -1,7 +1,7 @@
 """Define validated HTTP request and response shapes for learning centre and exam endpoints."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -13,6 +13,12 @@ class ResourceType(StrEnum):
     THEORY_LESSON = "theory_lesson"
     TRAFFIC_RULE = "traffic_rule"
     ROAD_SIGN = "road_sign"
+
+
+class JourneyStage(StrEnum):
+    PRE_LL_THEORY = "pre_ll_theory"
+    PRACTICAL_TRAINING = "practical_training"
+    DRIVING_TEST_PREP = "driving_test_prep"
 
 
 class VehicleCategory(StrEnum):
@@ -71,6 +77,11 @@ class ResourceCreate(BaseModel):
     content_body: str | None = Field(default=None, max_length=50000)
     road_sign_code: str | None = Field(default=None, max_length=64)
     road_sign_category: str | None = Field(default=None, max_length=64)
+    journey_stage: JourneyStage | None = None
+    language: str = Field(default="en", min_length=2, max_length=16)
+    source_publisher: str | None = Field(default=None, max_length=200)
+    source_url: str | None = Field(default=None, max_length=500)
+    verified_at: date | None = None
     estimated_minutes: int = Field(default=10, ge=1, le=300)
     is_published: bool = True
 
@@ -84,6 +95,8 @@ class ResourceCreate(BaseModel):
             ResourceType.ROAD_SIGN,
         } and not (self.content_body and self.content_body.strip()):
             raise ValueError(f"content_body is required for {self.resource_type.value} resources.")
+        if self.source_url and not self.source_url.strip().startswith(("http://", "https://")):
+            raise ValueError("source_url must start with http:// or https://.")
         return self
 
 
@@ -96,9 +109,20 @@ class ResourceUpdate(BaseModel):
     content_body: str | None = Field(default=None, max_length=50000)
     road_sign_code: str | None = Field(default=None, max_length=64)
     road_sign_category: str | None = Field(default=None, max_length=64)
+    journey_stage: JourneyStage | None = None
+    language: str | None = Field(default=None, min_length=2, max_length=16)
+    source_publisher: str | None = Field(default=None, max_length=200)
+    source_url: str | None = Field(default=None, max_length=500)
+    verified_at: date | None = None
     estimated_minutes: int | None = Field(default=None, ge=1, le=300)
     is_published: bool | None = None
     is_archived: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_source_url(self) -> "ResourceUpdate":
+        if self.source_url and not self.source_url.strip().startswith(("http://", "https://")):
+            raise ValueError("source_url must start with http:// or https://.")
+        return self
 
 
 class ResourceRead(BaseModel):
@@ -119,6 +143,11 @@ class ResourceRead(BaseModel):
     content_body: str | None = None
     road_sign_code: str | None = None
     road_sign_category: str | None = None
+    journey_stage: JourneyStage | None = None
+    language: str = "en"
+    source_publisher: str | None = None
+    source_url: str | None = None
+    verified_at: date | None = None
     estimated_minutes: int
     is_published: bool
     is_archived: bool
@@ -236,6 +265,8 @@ class QuestionCreate(BaseModel):
     difficulty: QuestionDifficulty = QuestionDifficulty.MEDIUM
     road_sign_code: str | None = Field(default=None, max_length=64)
     road_sign_image_url: str | None = Field(default=None, max_length=500)
+    source_publisher: str | None = Field(default=None, max_length=200)
+    source_url: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def validate_options_and_index(self) -> "QuestionCreate":
@@ -244,6 +275,8 @@ class QuestionCreate(BaseModel):
             raise ValueError("All answer options must be non-empty.")
         if self.correct_option_index >= len(self.options):
             raise ValueError("correct_option_index must refer to one of the provided options.")
+        if self.source_url and not self.source_url.strip().startswith(("http://", "https://")):
+            raise ValueError("source_url must start with http:// or https://.")
         return self
 
 
@@ -257,6 +290,8 @@ class QuestionUpdate(BaseModel):
     difficulty: QuestionDifficulty | None = None
     road_sign_code: str | None = Field(default=None, max_length=64)
     road_sign_image_url: str | None = Field(default=None, max_length=500)
+    source_publisher: str | None = Field(default=None, max_length=200)
+    source_url: str | None = Field(default=None, max_length=500)
     is_active: bool | None = None
 
 
@@ -276,6 +311,8 @@ class QuestionStaffRead(BaseModel):
     difficulty: QuestionDifficulty
     road_sign_code: str | None = None
     road_sign_image_url: str | None = None
+    source_publisher: str | None = None
+    source_url: str | None = None
     is_active: bool
     created_by: str
     created_at: datetime
@@ -420,3 +457,22 @@ class TheoryProgressRead(BaseModel):
     weak_topics: list[TopicPerformance]
     topic_performance: list[TopicPerformance]
     recent_attempts: list[AttemptSummaryRead]
+
+
+class RecommendedResourceRead(BaseModel):
+    """Study material matched to a student's weak theory topic (<70% accuracy)."""
+
+    topic: str
+    topic_accuracy_pct: float
+    is_assigned: bool
+    resource: ResourceRead
+
+
+class RoadSignReferenceRead(BaseModel):
+    """Verified road signs grouped by statutory Indian categories for printable study reference."""
+
+    mandatory: list[ResourceRead] = Field(default_factory=list)
+    cautionary: list[ResourceRead] = Field(default_factory=list)
+    informatory: list[ResourceRead] = Field(default_factory=list)
+    other: list[ResourceRead] = Field(default_factory=list)
+    total: int = 0

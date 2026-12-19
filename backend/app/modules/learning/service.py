@@ -34,11 +34,14 @@ from app.modules.learning.schemas import (
     EnrolmentRead,
     EnrolmentStatus,
     EnrolmentSyncRequest,
+    JourneyStage,
     LearningCompletionSummary,
+    RecommendedResourceRead,
     ResourceCreate,
     ResourceRead,
     ResourceType,
     ResourceUpdate,
+    RoadSignReferenceRead,
     StudentAssignedResourceRead,
     VehicleCategory,
 )
@@ -99,6 +102,11 @@ def to_resource_read(resource: LearningResource) -> ResourceRead:
         content_body=resource.content_body,
         road_sign_code=resource.road_sign_code,
         road_sign_category=resource.road_sign_category,
+        journey_stage=JourneyStage(resource.journey_stage) if resource.journey_stage else None,
+        language=resource.language or "en",
+        source_publisher=resource.source_publisher,
+        source_url=resource.source_url,
+        verified_at=resource.verified_at,
         estimated_minutes=resource.estimated_minutes,
         is_published=resource.is_published,
         is_archived=resource.is_archived,
@@ -128,6 +136,11 @@ def create_resource(db: Session, payload: ResourceCreate, actor: AuthenticatedUs
         content_body=payload.content_body.strip() if payload.content_body else None,
         road_sign_code=payload.road_sign_code.strip() if payload.road_sign_code else None,
         road_sign_category=payload.road_sign_category.strip().lower() if payload.road_sign_category else None,
+        journey_stage=payload.journey_stage.value if payload.journey_stage else None,
+        language=payload.language.strip().lower(),
+        source_publisher=payload.source_publisher.strip() if payload.source_publisher else None,
+        source_url=payload.source_url.strip() if payload.source_url else None,
+        verified_at=payload.verified_at,
         estimated_minutes=payload.estimated_minutes,
         is_published=payload.is_published,
         created_by=actor.user_id,
@@ -159,6 +172,8 @@ def list_resources(
     *,
     resource_type: ResourceType | None = None,
     vehicle_category: VehicleCategory | None = None,
+    journey_stage: JourneyStage | None = None,
+    language: str | None = None,
     topic: str | None = None,
     search: str | None = None,
     include_archived: bool = False,
@@ -179,6 +194,10 @@ def list_resources(
             conditions.append(
                 LearningResource.vehicle_category.in_([vehicle_category.value, VehicleCategory.BOTH.value])
             )
+    if journey_stage is not None:
+        conditions.append(LearningResource.journey_stage == journey_stage.value)
+    if language:
+        conditions.append(LearningResource.language == language.strip().lower())
     if topic:
         conditions.append(LearningResource.topic == topic.strip().lower())
     if search:
@@ -230,16 +249,20 @@ def update_resource(
             resource.youtube_video_id = None
         updates.pop("youtube_url")
 
-    for field in ("title", "description", "content_body", "road_sign_code"):
+    for field in ("title", "description", "content_body", "road_sign_code", "source_publisher", "source_url"):
         if field in updates and updates[field] is not None:
             updates[field] = updates[field].strip()
 
     if "topic" in updates and updates["topic"] is not None:
         updates["topic"] = updates["topic"].strip().lower()
+    if "language" in updates and updates["language"] is not None:
+        updates["language"] = updates["language"].strip().lower()
     if "road_sign_category" in updates and updates["road_sign_category"] is not None:
         updates["road_sign_category"] = updates["road_sign_category"].strip().lower()
     if "vehicle_category" in updates and updates["vehicle_category"] is not None:
         updates["vehicle_category"] = updates["vehicle_category"].value
+    if "journey_stage" in updates and updates["journey_stage"] is not None:
+        updates["journey_stage"] = updates["journey_stage"].value
 
     for key, value in updates.items():
         setattr(resource, key, value)
@@ -596,6 +619,9 @@ def list_student_assigned_resources(
     *,
     resource_type: ResourceType | None = None,
     vehicle_category: VehicleCategory | None = None,
+    journey_stage: JourneyStage | None = None,
+    topic: str | None = None,
+    language: str | None = None,
     completion_status: CompletionStatus | None = None,
     extra_course_ids: list[str] | None = None,
 ) -> Page[StudentAssignedResourceRead]:
@@ -611,6 +637,14 @@ def list_student_assigned_resources(
                 for item in items
                 if item.resource.vehicle_category in {vehicle_category, VehicleCategory.BOTH}
             ]
+    if journey_stage is not None:
+        items = [item for item in items if item.resource.journey_stage == journey_stage]
+    if topic:
+        norm_topic = topic.strip().lower()
+        items = [item for item in items if item.resource.topic == norm_topic]
+    if language:
+        norm_lang = language.strip().lower()
+        items = [item for item in items if item.resource.language == norm_lang]
     if completion_status is not None:
         items = [item for item in items if item.completion.status == completion_status]
 
@@ -740,3 +774,139 @@ def upsert_completion(
     db.commit()
     db.refresh(record)
     return CompletionRead.model_validate(record)
+
+
+def list_road_sign_reference(
+    db: Session,
+    *,
+    language: str | None = None,
+    search: str | None = None,
+) -> RoadSignReferenceRead:
+    """Return published, non-archived road signs grouped by Mandatory, Cautionary and Informatory."""
+    conditions = [
+        LearningResource.resource_type == ResourceType.ROAD_SIGN.value,
+        LearningResource.is_archived.is_(False),
+        LearningResource.is_published.is_(True),
+    ]
+    if language:
+        conditions.append(LearningResource.language == language.strip().lower())
+    if search:
+        pattern = f"%{search.strip()}%"
+        conditions.append(
+            or_(
+                LearningResource.title.ilike(pattern),
+                LearningResource.description.ilike(pattern),
+                LearningResource.content_body.ilike(pattern),
+                LearningResource.road_sign_code.ilike(pattern),
+            )
+        )
+    rows = db.scalars(
+        select(LearningResource)
+        .where(and_(*conditions))
+        .order_by(LearningResource.road_sign_category.asc(), LearningResource.title.asc())
+    ).all()
+
+    grouped: dict[str, list[ResourceRead]] = {
+        "mandatory": [],
+        "cautionary": [],
+        "informatory": [],
+        "other": [],
+    }
+    for row in rows:
+        cat = (row.road_sign_category or "other").strip().lower()
+        target = cat if cat in grouped else "other"
+        grouped[target].append(to_resource_read(row))
+
+    return RoadSignReferenceRead(
+        mandatory=grouped["mandatory"],
+        cautionary=grouped["cautionary"],
+        informatory=grouped["informatory"],
+        other=grouped["other"],
+        total=len(rows),
+    )
+
+
+def get_weak_topic_recommendations(
+    db: Session,
+    student_id: str,
+    *,
+    limit: int = 12,
+) -> list[RecommendedResourceRead]:
+    """Recommend published, non-archived study resources matching a student's weak theory topics (<70%).
+
+    Strictly returns only published, non-archived resources the student can access:
+    assigned resources for weak topics are prioritized first, followed by published
+    catalog resources for those weak topics matching the student's enrolled vehicle categories.
+    """
+    from app.modules.learning import exam_service
+
+    progress = exam_service.get_student_theory_progress(db, student_id)
+    if not progress.weak_topics:
+        return []
+
+    weak_accuracy = {wt.topic: wt.accuracy_pct for wt in progress.weak_topics}
+    weak_topics = [wt.topic for wt in progress.weak_topics]
+
+    assigned_items = _resolve_deduplicated_student_items(db, student_id)
+    assigned_ids = {item.resource.id for item in assigned_items}
+
+    recommendations: list[RecommendedResourceRead] = []
+    seen_ids: set[str] = set()
+
+    # 1. Prioritize assigned resources matching weak topics (sorted by weakest topic first)
+    assigned_matching = [
+        item for item in assigned_items if item.resource.topic in weak_accuracy
+    ]
+    assigned_matching.sort(key=lambda item: (weak_accuracy[item.resource.topic], item.resource.title))
+    for item in assigned_matching:
+        if len(recommendations) >= limit:
+            return recommendations
+        seen_ids.add(item.resource.id)
+        recommendations.append(
+            RecommendedResourceRead(
+                topic=item.resource.topic,
+                topic_accuracy_pct=weak_accuracy[item.resource.topic],
+                is_assigned=True,
+                resource=item.resource,
+            )
+        )
+
+    # 2. Fill remaining slots with published, non-archived catalog resources matching weak topics
+    enrol_cats = set(
+        db.scalars(
+            select(LearningCourseEnrolment.vehicle_category).where(
+                LearningCourseEnrolment.student_id == student_id,
+                LearningCourseEnrolment.status == EnrolmentStatus.ACTIVE.value,
+            )
+        ).all()
+    )
+    allowed_cats: set[str] | None = None
+    if enrol_cats and VehicleCategory.BOTH.value not in enrol_cats:
+        allowed_cats = set(enrol_cats) | {VehicleCategory.BOTH.value}
+
+    stmt = select(LearningResource).where(
+        LearningResource.is_archived.is_(False),
+        LearningResource.is_published.is_(True),
+        LearningResource.topic.in_(weak_topics),
+    )
+    if allowed_cats is not None:
+        stmt = stmt.where(LearningResource.vehicle_category.in_(sorted(allowed_cats)))
+    catalog_rows = db.scalars(stmt.order_by(LearningResource.created_at.desc(), LearningResource.title.asc())).all()
+    catalog_rows.sort(key=lambda r: (weak_accuracy.get(r.topic, 100.0), r.title))
+
+    for row in catalog_rows:
+        if len(recommendations) >= limit:
+            break
+        if row.id in seen_ids:
+            continue
+        seen_ids.add(row.id)
+        recommendations.append(
+            RecommendedResourceRead(
+                topic=row.topic,
+                topic_accuracy_pct=weak_accuracy[row.topic],
+                is_assigned=row.id in assigned_ids,
+                resource=to_resource_read(row),
+            )
+        )
+
+    return recommendations

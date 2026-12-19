@@ -1,10 +1,12 @@
 /* Present road-sign quizzes, timed practice exams, LL mock tests, server-graded explanations and weak topics. */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
   createExam,
   createQuestion,
   getExamAttempt,
+  getStudentRecommendedResources,
   getStudentTheoryProgress,
   listExams,
   listQuestions,
@@ -13,7 +15,7 @@ import {
   submitExamAttempt,
 } from './learningApi.js';
 
-const AUTHOR_ROLES = new Set(['instructor', 'manager', 'technical_staff', 'admin']);
+const AUTHOR_ROLES = new Set(['instructor', 'manager', 'technical_staff', 'admin', 'administrator']);
 
 const EXAM_TYPE_LABELS = {
   road_sign_quiz: 'Road-Sign Quiz',
@@ -40,6 +42,7 @@ export function AssessmentPage() {
   const [exams, setExams] = useState([]);
   const [attempts, setAttempts] = useState([]);
   const [theoryProgress, setTheoryProgress] = useState(null);
+  const [recommendedResources, setRecommendedResources] = useState([]);
   const [activeAttempt, setActiveAttempt] = useState(null);
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [secondsLeft, setSecondsLeft] = useState(null);
@@ -88,12 +91,14 @@ export function AssessmentPage() {
       const examPage = await listExams({ exam_type: examTypeFilter, page_size: 50 });
       setExams(examPage.items);
       if (activeStudentId) {
-        const [attemptPage, progress] = await Promise.all([
+        const [attemptPage, progress, recs] = await Promise.all([
           listStudentAttempts(activeStudentId, { page_size: 20 }),
           getStudentTheoryProgress(activeStudentId),
+          getStudentRecommendedResources(activeStudentId, 8),
         ]);
         setAttempts(attemptPage.items);
         setTheoryProgress(progress);
+        setRecommendedResources(recs);
       }
     } catch (err) {
       setErrorMsg(err.message || 'Could not load quizzes and exams.');
@@ -340,18 +345,64 @@ export function AssessmentPage() {
               </div>
 
               {theoryProgress.weak_topics.length > 0 && (
-                <div>
-                  <p className="text-sm font-medium text-slate-700">Focus Topics (&lt; 70% accuracy)</p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {theoryProgress.weak_topics.map((wt) => (
-                      <span
-                        key={wt.topic}
-                        className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-medium text-rose-800"
-                      >
-                        {wt.topic.replace('_', ' ')}: {wt.accuracy_pct}% ({wt.correct_count}/{wt.total_answered})
-                      </span>
-                    ))}
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-700">Focus Topics (&lt; 70% accuracy)</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {theoryProgress.weak_topics.map((wt) => (
+                        <Link
+                          key={wt.topic}
+                          to={`/learning?topic=${encodeURIComponent(wt.topic)}`}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-medium text-rose-800 hover:bg-rose-100"
+                        >
+                          {wt.topic.replaceAll('_', ' ')}: {wt.accuracy_pct}% ({wt.correct_count}/{wt.total_answered}) → Study
+                        </Link>
+                      ))}
+                    </div>
                   </div>
+
+                  {recommendedResources.length > 0 && (
+                    <div className="rounded-lg border border-blue-100 bg-blue-50/40 p-4">
+                      <p className="text-sm font-semibold text-slate-900">
+                        Recommended Study Materials for Your Weak Topics
+                      </p>
+                      <ul className="mt-2 space-y-2 text-sm">
+                        {recommendedResources.map((rec) => (
+                          <li
+                            key={rec.resource.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                          >
+                            <div>
+                              <span className="font-medium text-slate-900">{rec.resource.title}</span>
+                              <span className="ml-2 text-xs text-slate-500">
+                                {rec.topic.replaceAll('_', ' ')} ({rec.topic_accuracy_pct}%) ·{' '}
+                                {rec.resource.resource_type.replaceAll('_', ' ')}
+                                {rec.resource.source_publisher ? ` · ${rec.resource.source_publisher}` : ''}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+                              <Link
+                                to={`/learning?topic=${encodeURIComponent(rec.topic)}&resource_id=${encodeURIComponent(rec.resource.id)}`}
+                                className="rounded-lg bg-blue-700 px-2.5 py-1 text-white hover:bg-blue-800"
+                              >
+                                Open in Learning Centre
+                              </Link>
+                              {rec.resource.youtube_url && (
+                                <a
+                                  href={rec.resource.youtube_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="rounded-lg border border-slate-300 px-2.5 py-1 text-slate-700 hover:bg-slate-50"
+                                >
+                                  Watch on YouTube
+                                </a>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

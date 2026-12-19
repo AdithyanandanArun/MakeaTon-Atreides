@@ -35,16 +35,19 @@ from app.modules.learning.schemas import (
     ExamCreate,
     ExamRead,
     ExamType,
+    JourneyStage,
     LearningCompletionSummary,
     QuestionCreate,
     QuestionDifficulty,
     QuestionStaffRead,
     QuestionType,
     QuestionUpdate,
+    RecommendedResourceRead,
     ResourceCreate,
     ResourceRead,
     ResourceType,
     ResourceUpdate,
+    RoadSignReferenceRead,
     StudentAssignedResourceRead,
     TheoryProgressRead,
     VehicleCategory,
@@ -73,6 +76,8 @@ def list_learning_resources(
     pagination: Annotated[Pagination, Depends()],
     resource_type: ResourceType | None = Query(default=None),
     vehicle_category: VehicleCategory | None = Query(default=None),
+    journey_stage: JourneyStage | None = Query(default=None),
+    language: str | None = Query(default=None),
     topic: str | None = Query(default=None),
     search: str | None = Query(default=None),
     include_archived: bool = Query(default=False),
@@ -84,10 +89,23 @@ def list_learning_resources(
         pagination,
         resource_type=resource_type,
         vehicle_category=vehicle_category,
+        journey_stage=journey_stage,
+        language=language,
         topic=topic,
         search=search,
         include_archived=include_archived,
     )
+
+
+@router.get("/road-signs", response_model=RoadSignReferenceRead)
+def get_road_sign_reference(
+    db: DatabaseSession,
+    _actor: CurrentUser,
+    language: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+) -> RoadSignReferenceRead:
+    """Return published, verified road-sign reference entries grouped by statutory category."""
+    return service.list_road_sign_reference(db, language=language, search=search)
 
 
 @router.get("/resources/{resource_id}", response_model=ResourceRead)
@@ -229,6 +247,9 @@ def list_student_assigned_resources(
     pagination: Annotated[Pagination, Depends()],
     resource_type: ResourceType | None = Query(default=None),
     vehicle_category: VehicleCategory | None = Query(default=None),
+    journey_stage: JourneyStage | None = Query(default=None),
+    topic: str | None = Query(default=None),
+    language: str | None = Query(default=None),
     completion_status: CompletionStatus | None = Query(default=None),
     course_ids: list[str] | None = Query(default=None),
 ) -> Page[StudentAssignedResourceRead]:
@@ -240,9 +261,27 @@ def list_student_assigned_resources(
         pagination,
         resource_type=resource_type,
         vehicle_category=vehicle_category,
+        journey_stage=journey_stage,
+        topic=topic,
+        language=language,
         completion_status=completion_status,
         extra_course_ids=course_ids,
     )
+
+
+@router.get(
+    "/students/{student_id}/recommended-resources",
+    response_model=list[RecommendedResourceRead],
+)
+def get_student_recommended_resources(
+    student_id: str,
+    db: DatabaseSession,
+    actor: CurrentUser,
+    limit: int = Query(default=12, ge=1, le=50),
+) -> list[RecommendedResourceRead]:
+    """Return published, non-archived study resources matching a student's weak theory topics (<70%)."""
+    assert_student_self_or_staff(actor, student_id)
+    return service.get_weak_topic_recommendations(db, student_id, limit=limit)
 
 
 @router.get("/students/{student_id}/summary", response_model=LearningCompletionSummary)

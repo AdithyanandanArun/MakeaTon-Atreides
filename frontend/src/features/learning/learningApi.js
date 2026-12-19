@@ -142,3 +142,14 @@ export function getStudentTheoryProgress(studentId) {
     {},
   );
 }
+
+export function getStudentRecommendedResources(studentId, limit = 12) {
+  return apiRequest(
+    `/api/v1/learning/students/${encodeURIComponent(studentId)}/recommended-resources${buildQuery({ limit })}`,
+    {},
+  );
+}
+
+export function getRoadSignReference(filters = {}) {
+  return apiRequest(`/api/v1/learning/road-signs${buildQuery(filters)}`, {});
+}
