@@ -1,3 +1,5 @@
+import useFleetRefresh from './useFleetRefresh';
+import { VehicleProfile, profilePayload } from './VehicleProfile';
 import { Link } from 'react-router-dom';
 import VehicleCard from './VehicleCard';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -38,6 +40,9 @@ export default function FleetPage({ user, request }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editingVehicle, setEditingVehicle] = useState(null);
+  const [editorRevision, resetEditor] = useState(0);
+  const [editorError, setEditorError] = useState('');
+  const editing = vehicles.find(v => v.id === editingVehicle);
   const [plate, setPlate] = useState('');
   const [newCategory, setNewCategory] = useState('two_wheeler');
   const [reserveCategory, setReserveCategory] = useState('two_wheeler');
@@ -52,6 +57,12 @@ export default function FleetPage({ user, request }) {
   const [routeId, setRouteId] = useState('');
   const [pickup, setPickup] = useState('');
   const [dropoff, setDropoff] = useState('');
+
+  useFleetRefresh(async () => {
+    if (!canReserveTest || loading) return;
+    const rows = await request('/fleet/scores').catch(() => null);
+    setScores(rows && Object.fromEntries(rows.map(row => [row.vehicle_id, row])));
+  });
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -101,21 +112,25 @@ export default function FleetPage({ user, request }) {
   async function addVehicle(event) {
     event.preventDefault();
     setSaving(true);
+    setEditorError('');
     setError('');
     setNotice('');
     try {
+      const profile = user.role === 'manager' ? await profilePayload(new FormData(event.currentTarget), editing) : {};
       const path = editingVehicle ? '/fleet/vehicles/' + editingVehicle : '/fleet/vehicles';
       await request(path, {
         method: editingVehicle ? 'PATCH' : 'POST',
-        body: { plate, category: newCategory, model: model.trim() },
+        body: { plate, ...(editing?.category === newCategory ? {} : { category: newCategory }), model: model.trim(), ...profile },
       });
+      resetEditor(n => n + 1);
       setModel('');
       setPlate('');
       setNotice(editingVehicle ? 'Vehicle updated.' : 'Vehicle added to the active fleet.');
       setEditingVehicle(null);
       await refresh();
     } catch (requestError) {
-      setError(requestError.message || 'Could not add this vehicle.');
+      setEditorError(requestError.status === 422 ? 'Check the vehicle fields and choose a valid still photo up to 8 MB and 25 MP.'
+        : requestError.status === 409 ? 'Check for a duplicate plate or conflicting reservations.' : requestError.message);
     } finally {
       setSaving(false);
     }
@@ -224,7 +239,7 @@ export default function FleetPage({ user, request }) {
           <div className="flex flex-col gap-2 border-b border-slate-100 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div>
               <h2 className="text-lg font-bold text-slate-950">Vehicle register</h2>
-              <p className="mt-1 text-sm text-slate-500">Vehicle illustrations · 90-day performance · Dashes indicate missing logs</p>
+              <p className="mt-1 text-sm text-slate-500">Last 90 days · Cost per session divides logged vehicle expenses (excluding fines) by completed sessions. Shared sessions count once. Dashes indicate missing data.</p>
             </div>
             <span className="w-fit rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">{activeVehicles.length} active</span>
           </div>
@@ -254,6 +269,7 @@ export default function FleetPage({ user, request }) {
                     <Link to={`/garage?vehicle=${vehicle.id}`}>Fleet desk →</Link>
                     {canReserveTest && <>
                       <a href="#vehicle-editor" onClick={() => {
+                        setEditorError('');
                         setEditingVehicle(vehicle.id);
                         setModel(vehicle.model || '');
                         setPlate(vehicle.plate);
@@ -271,13 +287,13 @@ export default function FleetPage({ user, request }) {
           )}
         </article>
 
-        {canManage && (
+        {canReserveTest && (
           <article id="vehicle-editor" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-5">
               <h2 className="text-lg font-bold text-slate-950">{editingVehicle ? 'Edit vehicle' : 'Add a vehicle'}</h2>
               <p className="mt-1 text-sm text-slate-500">Register a vehicle and its training category.</p>
             </div>
-            <form className="grid items-end gap-4 md:grid-cols-4" onSubmit={addVehicle}>
+            <form key={editingVehicle || 'new-' + editorRevision} className="grid items-end gap-4 md:grid-cols-3" onSubmit={addVehicle}>
               <label className={labelClass}>Model
                 <input className={fieldClass} maxLength={100} value={model} onChange={e => setModel(e.target.value)} />
               </label>
@@ -292,6 +308,11 @@ export default function FleetPage({ user, request }) {
                   <option value="four_wheeler">Four-wheeler</option>
                 </select>
               </label>
+              {user.role === 'manager' && <VehicleProfile vehicle={editing} fieldClass={fieldClass} labelClass={labelClass} />}
+              {editorError && <p role="alert" className="col-span-full">{editorError}</p>}
+              {editingVehicle && <button type="button" className={secondaryButtonClass} disabled={saving} onClick={() => {
+                setEditingVehicle(null); setModel(''); setPlate(''); setEditorError('');
+              }}>Cancel edit</button>}
               <button className={`${primaryButtonClass} w-full`} disabled={saving} type="submit">
                 {saving ? 'Saving…' : editingVehicle ? 'Save vehicle' : 'Add to fleet'}
               </button>

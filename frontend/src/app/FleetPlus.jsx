@@ -1,3 +1,4 @@
+import useFleetRefresh from '../features/fleet/useFleetRefresh';
 import VehicleCard from '../features/fleet/VehicleCard';
 import { useState } from "react";
 import { Action, Field, Panel, api, money, title, today, useData, when } from "./Desk";
@@ -13,6 +14,7 @@ const PARTS = {
 function Scores({ id, manager, vehicle }) {
   const [rows, reload, status] = useData("/fleet/scores?vehicle_id=" + id);
   const [targets, reloadTargets] = useData(manager ? "/fleet/score-targets" : null);
+  useFleetRefresh(reload);
   const row = rows?.[0];
   const cat = row?.category;
   const t = targets?.[cat] || {};
@@ -25,7 +27,7 @@ function Scores({ id, manager, vehicle }) {
         <>
           <p>
             <strong>
-              {row.status === "scored" ? row.score + " / 100" : "Insufficient data"}
+              {row.status === "scored" ? Number(row.rating).toFixed(1) + " / 5" : "Insufficient data"}
             </strong>{" "}
             · four parts, 25% each
           </p>
@@ -33,7 +35,7 @@ function Scores({ id, manager, vehicle }) {
             <p key={key}>
               {PARTS[key]}:{" "}
               {c.status === "scored"
-                ? `${c.value} ${c.unit} (target ${c.target}) → ${c.score}`
+                ? `${c.value} ${c.unit} (target ${c.target}) → ${(c.score / 20).toFixed(1)} / 5`
                 : `Insufficient data. ${c.reason}`}
             </p>
           ))}
