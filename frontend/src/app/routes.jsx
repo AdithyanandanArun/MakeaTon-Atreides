@@ -4,6 +4,7 @@ import { NavLink, Outlet, Route, Routes } from 'react-router-dom';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { LessonAssessmentPage } from '../features/assessments/LessonAssessmentPage.jsx';
+import { StudentDashboardPage } from '../features/dashboard/StudentDashboardPage.jsx';
 import { StudentProgressReportPage } from '../features/dashboard/StudentProgressReportPage.jsx';
 import { AssessmentPage } from '../features/learning/AssessmentPage.jsx';
 import { LearningCentrePage } from '../features/learning/LearningCentrePage.jsx';
@@ -102,6 +103,7 @@ function Layout() {
         <nav aria-label="Main navigation" className="mx-auto flex max-w-6xl flex-wrap items-center gap-5">
           <span className="mr-auto text-xl font-bold text-slate-900">FirstGear</span>
           <NavLink to="/" end className={navClass}>Overview</NavLink>
+          <NavLink to="/dashboard/student" className={navClass}>Student Dashboard</NavLink>
           <NavLink to="/learning" className={navClass}>Learning Centre</NavLink>
           <NavLink to="/learning/exams" className={navClass}>Quizzes &amp; Exams</NavLink>
           <NavLink to="/assessments" className={navClass}>Skill Assessments</NavLink>
@@ -167,6 +169,7 @@ export function AppRoutes() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Overview />} />
+        <Route path="dashboard/student" element={<StudentDashboardPage />} />
         <Route path="learning" element={<LearningCentrePage />} />
         <Route path="learning/exams" element={<AssessmentPage />} />
         <Route path="assessments" element={<LessonAssessmentPage />} />

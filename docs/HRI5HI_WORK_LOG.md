@@ -11,7 +11,7 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 | [#23](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/23) | Record practical skills, instructor feedback and driving readiness | Completed |
 | [#26](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/26) | Implement in-app notifications and reminders | Completed |
 | [#27](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/27) | Visualize journey stages and student progress | Completed |
-| [#24](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/24) | Build the student dashboard and aggregate journey data | Pending |
+| [#24](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/24) | Build the student dashboard and aggregate journey data | Completed |
 | [#25](https://github.com/AdithyanandanArun/MakeaTon-Atreides/issues/25) | Build the instructor learning dashboard | Pending |
 
 ---
@@ -177,3 +177,26 @@ This document tracks every GitHub issue allotted to **Hri5hi** on the `feature/l
 4. **Verification**
    - Added `backend/tests/test_journey_progress.py` covering brand-new enrolments with missing data, repeat LL & driving-test attempts, chart series population, full 6/6 completion, and student self-isolation (`403`).
    - Verified `pytest` (13/13 passed), `alembic upgrade head --sql` (`0005_notifications` -> `0006_journey_snapshots`), and `npm run build`.
+
+---
+
+## Issue #24 — Build the student dashboard and aggregate journey data
+
+### What was built
+1. **Student Dashboard Aggregation API (`backend/app/modules/dashboard/schemas.py`, `service.py`, `router.py`)**
+   - Added `StudentDashboardRead` and `build_student_dashboard(...)` combining:
+     - Six-stage journey tracker & pending actions (#27).
+     - Registration status, pending documents, learner's licence status/number, driving test status/result, and upcoming appointments.
+     - Next practical lesson booking card (`scheduled_at`, instructor, vehicle category, training route, pickup point, drop-off point).
+     - Lesson credits & payment summary (`total_credits`, `used_credits`, `remaining_credits`, `amount_paid`, `amount_due`).
+     - Completed lessons, theory progress, practical skill mastery, separate driving readiness, skill & theory charts, recent instructor feedback, and unread notification count.
+   - Endpoints:
+     - `GET /api/v1/dashboard/student` — strictly self-scoped to the authenticated student's JWT (`403` for non-students).
+     - `GET /api/v1/dashboard/students/{student_id}/summary` — enforces `assert_student_self_or_staff` so students can never view another student's data.
+
+2. **Frontend Student Dashboard (`frontend/src/features/dashboard/StudentDashboardPage.jsx`, `routes.jsx`)**
+   - Added `/dashboard/student` embedding `<JourneyProgress />`, Next Scheduled Lesson card (route/pickup/drop-off/instructor), Credits & Payments card, Documents/Licence/Appointments card, KPI strip, `<SkillMasteryChart />`, `<TheoryScoreChart />`, and Recent Instructor Feedback with quick links.
+
+3. **Verification**
+   - Added `backend/tests/test_student_dashboard.py` verifying full cross-domain aggregation and strict student self-isolation (`403`).
+   - Verified `pytest` (14/14 passed) and `npm run build`.

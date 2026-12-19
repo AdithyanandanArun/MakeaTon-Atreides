@@ -186,3 +186,39 @@ class StudentProgressReportRead(BaseModel):
     theory_chart: list[TheoryChartPoint]
     assessment_history: list[LessonAssessmentRead]
     data_completeness_notes: list[str]
+
+
+class StudentDashboardRead(BaseModel):
+    """Unified student dashboard aggregating lifecycle, booking, billing, theory, mastery, readiness and feedback."""
+
+    generated_at: datetime
+    student_id: str
+    student_name: str | None = None
+    vehicle_category: PracticalVehicleCategory
+
+    registration_status: str
+    documents_status: str
+    pending_documents: list[str]
+    learners_licence_status: str
+    learners_licence_number: str | None = None
+    learners_licence_attempts: int
+    driving_test_status: str
+    driving_test_attempts: int
+    driving_test_last_result: str | None = None
+    licence_issued: bool
+    licence_number: str | None = None
+
+    next_lesson: BookingSnapshot | None = None
+    upcoming_appointments: list[AppointmentSnapshot] = Field(default_factory=list)
+    credits: CreditsSnapshot
+
+    journey: JourneyProgressRead
+    lesson_counts: LessonCountsSummary
+    learning_summary: LearningCompletionSummary
+    theory_progress: TheoryProgressRead
+    readiness: ReadinessIndicators
+    skill_chart: list[SkillChartPoint]
+    theory_chart: list[TheoryChartPoint]
+    recent_feedback: list[LessonAssessmentRead]
+    unread_notifications: int
+

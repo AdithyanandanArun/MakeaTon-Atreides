@@ -37,3 +37,18 @@ export function syncStudentLifecycle(token, studentId, payload) {
     body: payload,
   });
 }
+
+export function getMyStudentDashboard(token, vehicleCategory) {
+  return apiRequest(`/api/v1/dashboard/student${buildQuery({ vehicle_category: vehicleCategory })}`, {
+    token,
+  });
+}
+
+export function getStudentDashboardSummary(token, studentId, vehicleCategory) {
+  return apiRequest(
+    `/api/v1/dashboard/students/${encodeURIComponent(studentId)}/summary${buildQuery({
+      vehicle_category: vehicleCategory,
+    })}`,
+    { token },
+  );
+}

@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.dependencies import CurrentUser, DatabaseSession
 from app.core.security import (
     AuthenticatedUser,
     STAFF_ROLES,
+    UserRole,
     assert_student_self_or_staff,
     require_roles,
 )
@@ -18,6 +19,7 @@ from app.modules.dashboard.schemas import (
     JourneyProgressRead,
     LifecycleSnapshotRead,
     LifecycleSnapshotUpsert,
+    StudentDashboardRead,
     StudentProgressReportRead,
 )
 
@@ -59,3 +61,32 @@ def get_student_progress_report(
     """Return a full progress report with 6-stage journey, charts, lesson counts, history and readiness."""
     assert_student_self_or_staff(actor, student_id)
     return service.build_student_progress_report(db, student_id, vehicle_category=vehicle_category)
+
+
+@router.get("/student", response_model=StudentDashboardRead)
+def get_my_student_dashboard(
+    db: DatabaseSession,
+    actor: CurrentUser,
+    vehicle_category: PracticalVehicleCategory | None = Query(default=None),
+) -> StudentDashboardRead:
+    """Return the authenticated student's own unified dashboard (strictly self-scoped)."""
+    if actor.role != UserRole.STUDENT or not actor.effective_student_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only student accounts may access /dashboard/student; staff should use /students/{id}/summary.",
+        )
+    return service.build_student_dashboard(
+        db, actor.effective_student_id, vehicle_category=vehicle_category
+    )
+
+
+@router.get("/students/{student_id}/summary", response_model=StudentDashboardRead)
+def get_student_dashboard_summary(
+    student_id: str,
+    db: DatabaseSession,
+    actor: CurrentUser,
+    vehicle_category: PracticalVehicleCategory | None = Query(default=None),
+) -> StudentDashboardRead:
+    """Return the unified student dashboard for the student themselves or authorized staff."""
+    assert_student_self_or_staff(actor, student_id)
+    return service.build_student_dashboard(db, student_id, vehicle_category=vehicle_category)

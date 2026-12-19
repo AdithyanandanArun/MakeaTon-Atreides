@@ -11,6 +11,9 @@ from app.modules.assessments import service as assessments_service
 from app.modules.assessments.schemas import PracticalVehicleCategory
 from app.modules.dashboard.models import StudentLifecycleSnapshot
 from app.modules.dashboard.schemas import (
+    AppointmentSnapshot,
+    BookingSnapshot,
+    CreditsSnapshot,
     JourneyProgressRead,
     JourneyStageItem,
     LessonCountsSummary,
@@ -20,12 +23,14 @@ from app.modules.dashboard.schemas import (
     SkillChartPoint,
     StageKey,
     StageStatus,
+    StudentDashboardRead,
     StudentProgressReportRead,
     TheoryChartPoint,
 )
 from app.modules.learning import exam_service, service as learning_service
 from app.modules.learning.models import LearningExamAttempt
 from app.modules.learning.schemas import AttemptStatus, VehicleCategory
+from app.modules.notifications import service as notifications_service
 
 
 def _utcnow() -> datetime:
@@ -411,4 +416,62 @@ def build_student_progress_report(
         theory_chart=theory_chart,
         assessment_history=assessments_page.items,
         data_completeness_notes=notes,
+    )
+
+
+def build_student_dashboard(
+    db: Session,
+    student_id: str,
+    *,
+    vehicle_category: PracticalVehicleCategory | None = None,
+) -> StudentDashboardRead:
+    """Aggregate registration, documents, licence, next booking, credits, progress, mastery, readiness and feedback."""
+    report = build_student_progress_report(db, student_id, vehicle_category=vehicle_category)
+    snapshot = db.get(StudentLifecycleSnapshot, student_id)
+
+    next_lesson = None
+    if snapshot and snapshot.next_booking:
+        next_lesson = BookingSnapshot.model_validate(snapshot.next_booking)
+
+    credits = (
+        CreditsSnapshot.model_validate(snapshot.credits_summary)
+        if snapshot and snapshot.credits_summary
+        else CreditsSnapshot()
+    )
+
+    appointments = [
+        AppointmentSnapshot.model_validate(item)
+        for item in (snapshot.upcoming_appointments or [])
+    ] if snapshot else []
+
+    unread = notifications_service.get_unread_count(db, student_id)
+
+    return StudentDashboardRead(
+        generated_at=_utcnow(),
+        student_id=student_id,
+        student_name=snapshot.student_name if snapshot else None,
+        vehicle_category=report.vehicle_category,
+        registration_status=snapshot.registration_status if snapshot else "new",
+        documents_status=snapshot.documents_status if snapshot else "missing",
+        pending_documents=list(snapshot.pending_documents or []) if snapshot else [],
+        learners_licence_status=snapshot.learners_licence_status if snapshot else "not_started",
+        learners_licence_number=snapshot.learners_licence_number if snapshot else None,
+        learners_licence_attempts=snapshot.learners_licence_attempts if snapshot else 0,
+        driving_test_status=snapshot.driving_test_status if snapshot else "not_started",
+        driving_test_attempts=snapshot.driving_test_attempts if snapshot else 0,
+        driving_test_last_result=snapshot.driving_test_last_result if snapshot else None,
+        licence_issued=snapshot.licence_issued if snapshot else False,
+        licence_number=snapshot.licence_number if snapshot else None,
+        next_lesson=next_lesson,
+        upcoming_appointments=appointments,
+        credits=credits,
+        journey=report.journey,
+        lesson_counts=report.lesson_counts,
+        learning_summary=report.learning_summary,
+        theory_progress=report.theory_progress,
+        readiness=report.readiness,
+        skill_chart=report.skill_chart,
+        theory_chart=report.theory_chart,
+        recent_feedback=report.assessment_history[:5],
+        unread_notifications=unread,
     )
