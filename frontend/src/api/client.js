@@ -20,7 +20,7 @@ export async function apiRequest(path, { token, body, headers, ...options } = {}
   const isForm = body instanceof FormData;
   if (body !== undefined && !isForm) requestHeaders.set('Content-Type', 'application/json');
   const response = await fetch(`${baseUrl}/${path.replace(/^\//, '')}`, {
-    ...options, headers: requestHeaders,
+    credentials: 'include', ...options, headers: requestHeaders,
     body: body === undefined || isForm ? body : JSON.stringify(body),
   });
   if (response.status === 204) return null;

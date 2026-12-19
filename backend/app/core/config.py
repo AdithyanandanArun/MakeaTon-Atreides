@@ -23,9 +23,8 @@ class Settings(BaseSettings):
     app_env: str = "development"
     debug: bool = False
     database_url: str = "postgresql+psycopg://firstgear:firstgear_local@127.0.0.1:5432/firstgear"
-    jwt_secret_key: str = ""
-    jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = Field(default=30, ge=1)
+    session_expire_minutes: int = Field(default=30, ge=1)
+    session_cookie_secure: bool = False
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     upload_dir: Path = BACKEND_DIR / "private_uploads"
     api_prefix: str = "/api/v1"

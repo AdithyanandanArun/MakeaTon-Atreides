@@ -63,3 +63,11 @@ Keep feature screens under frontend/src/features. Register screens within the sh
 ## Migration coordination
 
 The baseline 0001_foundation establishes an empty schema. Each owner imports their models into backend/migrations/env.py and creates a reviewed revision from the current head. Merge identity and student tables before dependent enrolment, scheduling and assessment foreign keys. Coordinate course references with the operations owner. Rebase unpublished revisions on the latest merged head. For already shared parallel heads, review dependencies and create an Alembic merge revision. Verify a single head, upgrade an empty database and run alembic check before merging.
+
+## Local sign-in and staff accounts
+
+After applying migrations, run `python -m app.modules.identity.bootstrap` from `backend` to create an administrator. The prompt accepts the initial password without echoing it. Open `/account` in the frontend to sign in. Administrators can create, activate, deactivate and change the roles of accounts under `/accounts`. Students can sign up directly and change their password from `/account`.
+
+Use the same hostname for the frontend and API, such as `localhost` for both. The browser sends an HTTP-only session cookie. Set `SESSION_COOKIE_SECURE=true` for HTTPS deployments. Sessions expire after `SESSION_EXPIRE_MINUTES` and are revoked on sign-out or changes to the account password, role or activation status. Feature routers can inject `CurrentUser` and apply `require_roles(...)` from `app.api.dependencies`.
+
+To run the identity integration tests, point `DATABASE_URL` at a disposable PostgreSQL database, apply migrations and run `FIRSTGEAR_TEST_POSTGRES=1 python -m pytest`.

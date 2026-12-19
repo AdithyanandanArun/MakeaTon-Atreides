@@ -1,6 +1,10 @@
 /* Define honest scaffold routes; authenticated feature routes follow agreed contracts. */
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api/client.js';
+import { SignInPage } from '../features/auth/SignInPage.jsx';
+import { StudentSignupPage } from '../features/auth/StudentSignupPage.jsx';
+import { AccountPage } from '../features/auth/AccountPage.jsx';
+import { AccountAdministrationPage } from '../features/auth/AccountAdministrationPage.jsx';
 import { NavLink, Outlet, Route, Routes } from 'react-router-dom';
 
 function Layout() {
@@ -9,6 +13,7 @@ function Layout() {
       <nav aria-label="Main navigation" className="mx-auto flex max-w-5xl flex-wrap items-center gap-6">
         <span className="mr-auto text-xl font-bold">FirstGear</span>
         <NavLink to="/" end>Overview</NavLink><NavLink to="/project">Project status</NavLink>
+        <NavLink to="/account">Account</NavLink>
       </nav>
     </header>
     <main className="mx-auto max-w-5xl px-6 py-12"><Outlet /></main>
@@ -51,6 +56,10 @@ function ProjectStatus() {
 export function AppRoutes() {
   return <Routes><Route element={<Layout />}>
     <Route index element={<Overview />} /><Route path="project" element={<ProjectStatus />} />
+    <Route path="sign-in" element={<SignInPage />} />
+    <Route path="sign-up" element={<StudentSignupPage />} />
+    <Route path="account" element={<AccountPage />} />
+    <Route path="accounts" element={<AccountAdministrationPage />} />
     <Route path="*" element={<section><h1 className="text-3xl font-bold">Page not found</h1><p className="mt-4">Use the navigation to return to the overview.</p></section>} />
   </Route></Routes>;
 }
