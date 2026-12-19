@@ -184,3 +184,80 @@ class ConversionFunnel(BaseModel):
     enquiry_to_enrolment: RateMetric
     trial_to_enrolment: RateMetric
     definitions: dict[str, str]
+
+
+ContactChannel = Literal["call", "whatsapp", "sms", "email", "walk_in", "other"]
+ContactDirection = Literal["inbound", "outbound"]
+ContactOutcome = Literal["spoke", "no_answer", "left_message", "callback_requested", "sent", "received", "other"]
+EventKind = Literal["created", "contact", "import", "updated", "closed", "reopened", "converted"]
+ImportProvider = Literal["website_form", "whatsapp", "meta_lead_ads", "generic"]
+
+
+class ContactLog(BaseModel):
+    """A conversation staff had with a lead outside the system (call, WhatsApp, SMS, e-mail, in person)."""
+
+    channel: ContactChannel
+    direction: ContactDirection
+    outcome: ContactOutcome | None = None
+    summary: str = Field(min_length=1, max_length=2000)
+    occurred_at: datetime | None = None
+    follow_up_at: datetime | None = None
+
+    @field_validator("summary")
+    @classmethod
+    def summary_is_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Describe what was discussed.")
+        return value
+
+    @field_validator("occurred_at", "follow_up_at")
+    @classmethod
+    def timezone_aware(cls, value: datetime | None) -> datetime | None:
+        return require_aware_datetime(value)
+
+
+class EnquiryEventRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    enquiry_id: int
+    kind: EventKind
+    channel: ContactChannel | None
+    direction: ContactDirection | None
+    outcome: str | None
+    summary: str | None
+    provider: str | None
+    external_id: str | None
+    actor_id: int | None
+    actor_name: str | None = None
+    details: dict | None
+    occurred_at: datetime
+    created_at: datetime
+
+
+class ImportRequest(BaseModel):
+    provider: ImportProvider
+    records: list[dict] = Field(min_length=1, max_length=200)
+
+
+class ImportRowResult(BaseModel):
+    index: int
+    status: Literal["created", "duplicate_reference", "duplicate_contact", "rejected"]
+    enquiry_id: int | None = None
+    message: str | None = None
+    warnings: list[str] = []
+
+
+class ImportResult(BaseModel):
+    provider: ImportProvider
+    created: int
+    duplicates: int
+    rejected: int
+    rows: list[ImportRowResult]
+
+
+class ProviderRead(BaseModel):
+    key: ImportProvider
+    label: str
+    source: EnquirySource

@@ -12,14 +12,20 @@ from app.api.contracts import Page
 from app.api.dependencies import OperationsUser, DatabaseSession
 from app.core.pagination import Pagination
 from app.modules.enquiries import service
+from app.modules.enquiries.providers import ADAPTERS
 from app.modules.enquiries.schemas import (
+    ContactLog,
     ConversionFunnel,
     ConversionReport,
     EnquiryConvert,
     EnquiryCreate,
+    EnquiryEventRead,
     EnquiryRead,
     EnquirySource,
     EnquiryUpdate,
+    ImportRequest,
+    ImportResult,
+    ProviderRead,
 )
 
 router = APIRouter(prefix="/enquiries", tags=["enquiries"])
@@ -76,6 +82,32 @@ def conversion_funnel(
     return service.conversion_funnel(db, since, until)
 
 
+@router.get("/matches", response_model=list[EnquiryRead])
+def matching_enquiries(
+    db: DatabaseSession,
+    user: OperationsUser,
+    phone: Annotated[str | None, Query(max_length=32)] = None,
+    email: Annotated[str | None, Query(max_length=320)] = None,
+    exclude_id: Annotated[int | None, Query(gt=0)] = None,
+) -> list[EnquiryRead]:
+    """Existing enquiries for the same phone number or email, so a desk can log a contact instead of a duplicate."""
+    authorize_staff(user)
+    return service.find_matches(db, phone=phone, email=email, exclude_id=exclude_id)
+
+
+@router.get("/imports/providers", response_model=list[ProviderRead])
+def import_providers(user: OperationsUser) -> list[ProviderRead]:
+    authorize_staff(user)
+    return [ProviderRead(key=a.key, label=a.label, source=a.source) for a in ADAPTERS.values()]
+
+
+@router.post("/imports", response_model=ImportResult)
+def import_enquiries(payload: ImportRequest, db: DatabaseSession, user: OperationsUser) -> ImportResult:
+    """Import provider records; already-imported records and known contacts are reported, never duplicated."""
+    authorize_staff(user)
+    return service.import_leads(db, payload.provider, payload.records, user.id)
+
+
 @router.get("", response_model=Page[EnquiryRead])
 def list_enquiries(
     db: DatabaseSession,
@@ -118,7 +150,7 @@ def update_enquiry(
 ) -> EnquiryRead:
     authorize_staff(user)
     try:
-        return service.update_enquiry(db, enquiry_id, payload)
+        return service.update_enquiry(db, enquiry_id, payload, user.id)
     except (service.EnquiryNotFound, service.EnquiryConflict) as error:
         raise translate_service_error(error) from error
 
@@ -134,3 +166,26 @@ def convert_enquiry(
         )
     except (service.EnquiryNotFound, service.EnquiryConflict) as error:
         raise translate_service_error(error) from error
+
+
+@router.get("/{enquiry_id}/history", response_model=Page[EnquiryEventRead])
+def enquiry_history(
+    enquiry_id: int, db: DatabaseSession, user: OperationsUser, pagination: Pagination = Depends()
+) -> Page[EnquiryEventRead]:
+    authorize_staff(user)
+    try:
+        rows, total = service.history(db, enquiry_id, offset=pagination.offset, limit=pagination.page_size)
+    except service.EnquiryNotFound as error:
+        raise translate_service_error(error) from error
+    return Page(items=rows, page=pagination.page, page_size=pagination.page_size, total=total)
+
+
+@router.post("/{enquiry_id}/contacts", response_model=EnquiryEventRead, status_code=201)
+def log_contact(enquiry_id: int, payload: ContactLog, db: DatabaseSession, user: OperationsUser) -> EnquiryEventRead:
+    """Record a call, message, e-mail or visit the desk handled outside the system."""
+    authorize_staff(user)
+    try:
+        event = service.log_contact(db, enquiry_id, payload, user.id)
+    except (service.EnquiryNotFound, service.EnquiryConflict) as error:
+        raise translate_service_error(error) from error
+    return EnquiryEventRead.model_validate(event).model_copy(update={"actor_name": user.name})
