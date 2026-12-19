@@ -10,6 +10,8 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
+    LargeBinary,
     Numeric,
     String,
     UniqueConstraint,
@@ -26,6 +28,9 @@ class Vehicle(Base):
     """A registered training vehicle and its operational availability."""
 
     __tablename__ = "vehicles"
+    photo: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    photo_version: Mapped[str | None] = mapped_column(String(32))
+    reported_stats: Mapped[dict | None] = mapped_column(JSON)
     __table_args__ = (
         CheckConstraint(
             "category IN ('two_wheeler', 'four_wheeler')",

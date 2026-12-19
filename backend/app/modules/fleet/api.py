@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -24,6 +24,7 @@ from app.modules.scheduling.models import Booking
 from .models import Incident, Vehicle
 from .operations import router as operations_router
 from .plus import router as plus_router
+from .profile import ReportedStats, VehicleProfile, profile_fields
 from .service import eligible_vehicle
 
 router = APIRouter(prefix="/fleet", tags=["fleet"])
@@ -40,7 +41,7 @@ Plate = Annotated[
 ActiveReservation = Booking.status.not_in(("cancelled", "no_show"))
 
 
-class VehicleCreate(BaseModel):
+class VehicleCreate(VehicleProfile):
     """Fields required to add a vehicle to the operational fleet."""
 
     model_config = ConfigDict(extra="forbid")
@@ -51,7 +52,7 @@ class VehicleCreate(BaseModel):
     dual_control: bool | None = None
 
 
-class VehicleUpdate(BaseModel):
+class VehicleUpdate(VehicleProfile):
     """Fields that staff can update without replacing the vehicle record."""
 
     model_config = ConfigDict(extra="forbid")
@@ -65,6 +66,9 @@ class VehicleUpdate(BaseModel):
 
 class VehicleRead(BaseModel):
     """Public representation of a vehicle."""
+
+    photo_version: str | None = None
+    reported_stats: ReportedStats | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -210,7 +214,7 @@ def create_vehicle(
 ) -> Vehicle:
     """Register a vehicle; staff and managers own fleet administration."""
     staff(user)
-    vehicle = Vehicle(**payload.model_dump())
+    vehicle = Vehicle(**profile_fields(payload, user))
     db.add(vehicle)
     try:
         db.commit()
@@ -219,6 +223,15 @@ def create_vehicle(
         raise HTTPException(409, "A vehicle with this plate already exists.") from exc
     db.refresh(vehicle)
     return vehicle
+
+
+@router.get("/vehicles/{vehicle_id}/photo", response_class=Response)
+def vehicle_photo(vehicle_id: int, db: DatabaseSession, user: OperationsUser):
+    require_fleet_access(user)
+    photo = db.scalar(select(Vehicle.photo).where(Vehicle.id == vehicle_id))
+    if not photo:
+        raise HTTPException(404, "Vehicle photo unavailable.")
+    return Response(photo, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
 @router.patch("/vehicles/{vehicle_id}", response_model=VehicleRead)
@@ -245,8 +258,8 @@ def update_vehicle(
             raise HTTPException(
                 409, "Reallocate upcoming reservations or report a breakdown first."
             )
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        if value is not None:
+    for field, value in profile_fields(payload, user).items():
+        if value is not None or field in {"photo", "photo_version", "reported_stats"}:
             setattr(vehicle, field, value)
     try:
         db.commit()

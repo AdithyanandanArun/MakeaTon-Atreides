@@ -416,3 +416,39 @@ def test_audited_correction_changes_one_expense_and_keeps_prior_values(fleet_cli
     assert result["corrections"][0]["original_amount"] == 1300
     with sessions() as db:
         assert db.scalars(select(Expense.amount)).all() == [Decimal(1000)]
+
+
+def test_vehicle_profile_is_atomic_and_manager_controlled(fleet_client):
+    import base64
+    from io import BytesIO
+
+    from PIL import Image
+
+    client, user, _ = fleet_client
+    path = "/api/v1/fleet/vehicles"
+    buf = BytesIO()
+    Image.new("RGB", (30, 20), "red").save(buf, "PNG")
+    photo = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    stats = {"rating": 0, "mileage": 17.4, "odometer": 41000}
+    result = client.post(path, json={"plate": "CAR-99", "category": "four_wheeler",
+                                     "photo_data": photo, "reported_stats": stats})
+    assert result.status_code == 201
+    record = result.json()
+    url = f"{path}/{record['id']}"
+    assert record["reported_stats"] == stats and "photo_data" not in record
+    assert Image.open(BytesIO(client.get(url + "/photo").content)).format == "JPEG"
+    user.role = "student"
+    assert client.get(url + "/photo").status_code == 403
+    user.role = "staff"
+    assert client.patch(url, json={"photo_data": None}).status_code == 403
+    assert client.patch(url, json={"reported_stats": stats}).status_code == 403
+    user.role = "manager"
+    for bad in ({"rating": 5.1}, {"mileage": 0}, {"odometer": -1}):
+        assert client.patch(url, json={"reported_stats": bad}).status_code == 422
+    assert client.patch(url, json={"model": "bad", "photo_data": "invalid"}).status_code == 422
+    saved = client.patch(url, json={"active": False}).json()
+    assert saved["photo_version"] == record["photo_version"] and saved["reported_stats"] == stats
+    assert saved["model"] is None
+    assert client.patch(url, json={"photo_data": photo}).json()["photo_version"] != record["photo_version"]
+    assert client.patch(url, json={"photo_data": None, "reported_stats": None}).json()["reported_stats"] is None
+    assert client.get(url + "/photo").status_code == 404
