@@ -28,12 +28,14 @@ export function DocumentWorkspace({ studentId, staff = false }) {
   const [kind, setKind] = useState('identity');
   const [checklist, setChecklist] = useState(null);
   const [history, setHistory] = useState({});
+  const [versions, setVersions] = useState([]);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest(path, { signal: controller.signal }).then(setChecklist)
+    Promise.all([apiRequest(path, { signal: controller.signal }), apiRequest(`${path}/history`, { signal: controller.signal })])
+      .then(([checklist, versions]) => { setChecklist(checklist); setVersions(versions); })
       .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
   }, [path]);
@@ -51,7 +53,9 @@ export function DocumentWorkspace({ studentId, staff = false }) {
     try {
       await apiRequest(documentId ? `${path}/${documentId}/review` : path,
         { method: documentId ? 'PUT' : 'POST', body });
-      setChecklist(await apiRequest(path));
+      const [nextChecklist, nextVersions] = await Promise.all([apiRequest(path), apiRequest(`${path}/history`)]);
+      setChecklist(nextChecklist);
+      setVersions(nextVersions);
       setHistory({});
       form.reset();
       if (!documentId) setKind("identity");
@@ -73,9 +77,17 @@ export function DocumentWorkspace({ studentId, staff = false }) {
 
   return <>
     {error && <p role="alert" className="mb-4">{error}</p>}
-    {checklist && <p className="mb-4 text-sm text-slate-600">{checklist.missing.length
-      ? 'Pending verification · ' + checklist.missing.join(', ').replaceAll('_', ' ')
-      : 'All required documents verified'}</p>}
+    {checklist && <div className="mb-4">
+      <p className="text-sm text-slate-600">{checklist.missing.length
+        ? 'Needs attention · ' + checklist.missing.join(', ').replaceAll('_', ' ')
+        : 'Required documents verified; uploaded proofs are up to date'}</p>
+      <ul aria-label="Document checklist" className="mt-2 grid gap-2 sm:grid-cols-2">
+        {documentTypes.map(type => {
+          const doc = checklist.documents.find(item => item.kind === type);
+          return <li key={type} className="rounded border p-2 capitalize">{type.replaceAll('_', ' ')}: {doc ? doc.status : checklist.required.includes(type) ? 'missing' : 'not uploaded'}</li>;
+        })}
+      </ul>
+    </div>}
     <form className="auth-form form-columns" onSubmit={update}>
       <label>Document type<select name="kind" value={kind} onChange={e=>setKind(e.target.value)}>{documentTypes.map(kind =>
         <option key={kind} value={kind}>{kind.replaceAll('_', ' ')}</option>)}</select></label>
@@ -84,8 +96,8 @@ export function DocumentWorkspace({ studentId, staff = false }) {
       <button disabled={pending}>Upload document</button>
     </form>
     <ul className="grid gap-4 lg:grid-cols-2">
-      {checklist?.documents.map(doc => <li key={doc.id} className="rounded border border-slate-200 bg-white p-4">
-        <p className="font-semibold capitalize">{doc.kind.replaceAll('_', ' ')} <span className="state" data-state={doc.status}>{doc.status}</span></p>
+      {versions.map(doc => <li key={doc.id} className="rounded border border-slate-200 bg-white p-4">
+        <p className="font-semibold capitalize">{doc.kind.replaceAll('_', ' ')} {checklist?.documents.some(current => current.id === doc.id) ? '· Current' : '· Previous version'} <span className="state" data-state={doc.status}>{doc.status}</span></p>
         <p>{doc.filename}{doc.expires_on && ` · Expires ${doc.expires_on}`}</p>
         <div className="my-2 flex flex-wrap gap-4">
           <a className="underline" href={`${apiOrigin}${path}/${doc.id}/file?preview=true`} target="_blank" rel="noreferrer">Preview</a>
@@ -95,7 +107,7 @@ export function DocumentWorkspace({ studentId, staff = false }) {
         {history[doc.id]?.map((entry, index) => <p key={index}>
           {new Date(entry.reviewed_at).toLocaleString()} · {entry.status} {entry.reason && `· ${entry.reason}`}
         </p>)}
-        {staff && <form className="auth-form mt-4 max-w-md" onSubmit={event => update(event, doc.id)}>
+        {staff && checklist?.documents.some(current => current.id === doc.id) && <form className="auth-form mt-4 max-w-md" onSubmit={event => update(event, doc.id)}>
           <label>Expiry date<input type="date" name="expires_on" /></label>
           <label>Review reason<input name="reason" maxLength={500} /></label>
           <button name="status" value="verified" disabled={pending}>Verify</button>

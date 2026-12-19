@@ -133,6 +133,22 @@ function Signature({ sid, office }) {
   );
 }
 
+function TemporaryAccess({ sid }) {
+  const [issued, setIssued] = useState(null);
+  const { user } = useAuth();
+  if (!["admin", "manager"].includes(user.role)) return null;
+  return <Panel label="Temporary learner sign-in">
+    {issued ? <>
+      <p>Give this password privately to {issued.email}. It expires {when(issued.expires_at)} and must be changed on first sign-in.</p>
+      <p><code style={{overflowWrap: "anywhere"}}>{issued.password}</code></p>
+      <button type="button" onClick={() => setIssued(null)}>Hide permanently</button>
+    </> : <Action path={"/auth/students/" + sid + "/temporary-password"} label="Issue temporary password" onDone={setIssued}>
+      <p>For a walk-in without a login. This replaces any outstanding activation link.</p>
+      <Field name="email" label="Email if missing from profile" type="email" optional />
+    </Action>}
+  </Panel>;
+}
+
 function Access({ sid, office }) {
   const root = "/students/" + sid;
   const path = (office ? root : "/students/me") + "/guardians";
@@ -228,6 +244,22 @@ function Access({ sid, office }) {
   );
 }
 
+function PracticalProgress({ id }) {
+  const [category, setCategory] = useState("four_wheeler");
+  const [progress, , status] = useData(`/assessments/parent/children/${id}/progress?vehicle_category=${category}`);
+  return <article className="desk-card">
+    <h2>Practical progress</h2>
+    <label>Vehicle category <select value={category} onChange={e => setCategory(e.target.value)}>
+      <option value="four_wheeler">Four-wheeler</option><option value="two_wheeler">Two-wheeler</option>
+    </select></label>
+    {status}
+    {progress && <><p>{progress.assessed_lessons_count} assessed lessons · {progress.overall_mastery_pct}% mastery</p>
+      <p>Test readiness: {title(progress.readiness_status)}</p>
+      {progress.skills.map(skill => <p className="desk-item" key={skill.name}>{skill.name} · {skill.latest_score == null ? "Unrated" : `${skill.latest_score}/5 · ${skill.trend}`}</p>)}
+    </>}
+  </article>;
+}
+
 function Children() {
   const [children, , status] = useData("/students/parent/children");
   const [choice, select] = useState();
@@ -263,6 +295,7 @@ function Children() {
               </article>
             ))}
           </div>
+          <PracticalProgress key={id} id={id} />
           <article className="desk-card">
             <h2>Upcoming sessions</h2>
             {!data.upcoming_sessions.length && <p>No upcoming sessions</p>}
@@ -368,12 +401,14 @@ function Admissions() {
           </label>
         </div>
         {status}
+        {person.enquiry_id && <p>Enquiry #{person.enquiry_id} selected. Choose a matching learner below to reuse their records.</p>}
         {matches?.learners.map((s) => (
           <button
             className="desk-link"
             key={s.id}
             onClick={() => {
-              pick({ ...s, name: s.display_name, student_id: s.id });
+              pick({ ...s, name: s.display_name, student_id: s.id,
+                enquiry_id: person.enquiry_id, email: s.email || person.email });
               focus(s.id);
             }}
           >
@@ -409,7 +444,7 @@ function Admissions() {
       <Panel
         label={
           person.student_id
-            ? "Add registration for " + person.name
+            ? "Add registration for " + person.name + (person.enquiry_id ? " · enquiry #" + person.enquiry_id : "")
             : person.enquiry_id
               ? "Convert " + person.name
               : "Register a walk-in"
@@ -422,7 +457,7 @@ function Admissions() {
           label="Save admission"
           onDone={(r) => {
             focus(r.student.id);
-            pick({ ...person, student_id: r.student.id });
+            pick({ ...person, student_id: r.student.id, enquiry_id: undefined });
           }}
           prepare={(v) => {
             const categories = v.category === "both" ? cats : [v.category];
@@ -497,7 +532,8 @@ function Admissions() {
           >
             Invoice
           </Link>
-          <Access sid={sid} office />
+          <TemporaryAccess key={sid} sid={sid} />
+          <Access key={"access-" + sid} sid={sid} office />
         </div>
       )}
       <Directory />
