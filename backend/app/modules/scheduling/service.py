@@ -498,6 +498,45 @@ def reschedule_booking(
     return booking
 
 
+def update_status(
+    db: Session, booking: Booking, actor: Account, request: BookingStatusUpdate
+) -> Booking:
+    """Record attendance/no-show/completion and settle lesson credits once."""
+    _assert_booking_access(booking, actor)
+    target = request.status
+    if target == booking.status:
+        return booking
+    transitions = {
+        "confirmed": {"attended", "no_show"},
+        "attended": {"completed"},
+    }
+    if target not in transitions.get(booking.status, set()):
+        raise HTTPException(409, "That booking status transition is not allowed.")
+    if actor.role == "student":
+        raise HTTPException(403, "Students cannot update attendance or completion.")
+    if actor.role == "instructor" and booking.instructor_id != actor.id:
+        raise HTTPException(403, "Instructors can only update their assigned sessions.")
+    booking.status = target
+    if request.note is not None:
+        booking.note = request.note
+    db.flush()
+    if (
+        booking.kind in ("practical", "test")
+        and booking.student_id is not None
+        and target in ("completed", "no_show")
+    ):
+        _reserve_credit, settle_credit = _credit_service()
+        settle_credit(db, booking)
+    event_type = {
+        "attended": "lesson.attended",
+        "completed": "lesson.completed",
+        "no_show": "lesson.no_show",
+    }[target]
+    _event(db, event_type, booking, status=target)
+    db.flush()
+    return booking
+
+
 def _assert_booking_access(booking: Booking, actor: Account) -> None:
     if actor.role in ("manager", "staff"):
         return

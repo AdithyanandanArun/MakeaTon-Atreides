@@ -1,3 +1,4 @@
+import LessonRecord from '../../app/LessonRecord'
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import './SchedulingPage.css';
 
@@ -268,6 +269,20 @@ export default function SchedulingPage({ user, request }) {
     }
   }
 
+  async function updateStatus(booking, nextStatus) {
+    setProblem('');
+    setMessage('');
+    try {
+      await request(`/scheduling/bookings/${booking.id}/status`, {
+        method: 'PATCH', body: { status: nextStatus },
+      });
+      setMessage(nextStatus === 'completed' ? 'Lesson completed and recorded.' : `Attendance marked ${nextStatus.replace('_', ' ')}.`);
+      setRefreshKey(key => key + 1);
+    } catch (error) {
+      setProblem(errorText(error));
+    }
+  }
+
   async function joinWaitlist(event) {
     event.preventDefault();
     setProblem('');
@@ -435,6 +450,7 @@ export default function SchedulingPage({ user, request }) {
                 </div>
                 <h3>{booking.kind === 'practical' ? 'Practical lesson' : booking.kind === 'trial' ? 'Trial lesson' : booking.kind === 'test' ? 'Driving test' : 'Vehicle maintenance'}</h3>
                 <dl>
+                  <div><dt>Learning</dt><dd><LessonRecord id={booking.id} request={request}/></dd></div>
                   {booking.student_id && <div><dt>Student</dt><dd>{booking.student_name || `#${booking.student_id}`}</dd></div>}
                   {booking.instructor_id && <div><dt>Instructor</dt><dd>{booking.instructor_name || instructorLabel(booking.instructor_id)}</dd></div>}
                   <div><dt>Vehicle</dt><dd>{booking.vehicle_plate || vehicleLabel(booking.vehicle_id)} · {booking.category.replace('_', ' ')}</dd></div>
@@ -445,6 +461,13 @@ export default function SchedulingPage({ user, request }) {
                 {booking.status === 'confirmed' && <div className="schedule-booking-actions">
                   {(isStaff || (isStudent && booking.student_id === user.id)) && <button type="button" className="schedule-button-quiet" onClick={() => bookingAction(booking, 'cancel')}>Cancel</button>}
                   {(isStaff || (isStudent && booking.student_id === user.id)) && !isInstructor && <button type="button" className="schedule-button-quiet" onClick={() => startReschedule(booking)}>Reschedule</button>}
+                  {(isStaff || (isInstructor && booking.instructor_id === user.id)) && <>
+                    <button type="button" className="schedule-button-quiet" onClick={() => updateStatus(booking, 'attended')}>Mark attended</button>
+                    <button type="button" className="schedule-button-quiet is-warning" onClick={() => updateStatus(booking, 'no_show')}>No-show</button>
+                  </>}
+                </div>}
+                {booking.status === 'attended' && (isStaff || (isInstructor && booking.instructor_id === user.id)) && <div className="schedule-booking-actions">
+                  <button type="button" className="schedule-button-primary" onClick={() => updateStatus(booking, 'completed')}>Complete lesson</button>
                 </div>}
               </article>)}
             </div>

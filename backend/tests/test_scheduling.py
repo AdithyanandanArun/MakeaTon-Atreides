@@ -54,12 +54,82 @@ def test_booking_input_requires_aware_times_and_a_positive_range():
         BookingCreate(**common, start_at=now, end_at=now)
 
 
+def test_status_settlement_is_after_transition_and_exactly_once(monkeypatch):
+    booking = SimpleNamespace(
+        id=91,
+        status="confirmed",
+        kind="practical",
+        student_id=14,
+        instructor_id=22,
+        category="two_wheeler",
+        start_at=datetime.now(UTC),
+        end_at=datetime.now(UTC) + timedelta(hours=1),
+        note=None,
+    )
+    actor = SimpleNamespace(id=22, role="instructor")
+    flush_count = []
+    settlement_statuses = []
+    event_types = []
+
+    class FakeSession:
+        def flush(self):
+            flush_count.append(True)
+
+    def settle_credit(_db, current_booking):
+        settlement_statuses.append(current_booking.status)
+
+    monkeypatch.setattr(service, "_credit_service", lambda: (lambda *_: None, settle_credit))
+    monkeypatch.setattr(
+        service,
+        "_event",
+        lambda _db, event_type, *_args, **_kwargs: event_types.append(event_type),
+    )
+    db = FakeSession()
+
+    service.update_status(db, booking, actor, BookingStatusUpdate(status="attended"))
+    service.update_status(db, booking, actor, BookingStatusUpdate(status="completed"))
+    service.update_status(db, booking, actor, BookingStatusUpdate(status="completed"))
+
+    assert settlement_statuses == ["completed"]
+    assert event_types == ["lesson.attended", "lesson.completed"]
+    assert len(flush_count) == 4
+
+
+def test_no_show_settles_after_status_change(monkeypatch):
+    booking = SimpleNamespace(
+        id=92,
+        status="confirmed",
+        kind="practical",
+        student_id=14,
+        instructor_id=22,
+        category="two_wheeler",
+        start_at=datetime.now(UTC),
+        end_at=datetime.now(UTC) + timedelta(hours=1),
+        note=None,
+    )
+    actor = SimpleNamespace(id=22, role="instructor")
+    settled = []
+    monkeypatch.setattr(
+        service,
+        "_credit_service",
+        lambda: (lambda *_: None, lambda _db, row: settled.append(row.status)),
+    )
+    monkeypatch.setattr(service, "_event", lambda *_args, **_kwargs: None)
+
+    service.update_status(SimpleNamespace(flush=lambda: None), booking, actor,
+                          BookingStatusUpdate(status="no_show"))
+
+    assert settled == ["no_show"]
+
+
 def test_scheduling_router_exposes_booking_availability_and_timetable_contracts():
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
     paths = app.openapi()["paths"]
     assert "/api/v1/scheduling/availability" in paths
     assert "/api/v1/scheduling/bookings" in paths
+    assert "/api/v1/scheduling/bookings/{booking_id}/status" in paths
+    assert "/api/v1/scheduling/timetable" in paths
     assert "/api/v1/scheduling/waitlist" in paths
 
 

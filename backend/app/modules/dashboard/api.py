@@ -126,3 +126,21 @@ def dashboard(db: DatabaseSession, user: CurrentUser):
     )
 
 
+@router.get("/lessons/{booking_id}/record")
+def lesson_record(booking_id: int, db: DatabaseSession, user: CurrentUser):
+    """A scoped handoff from a timetable entry to its learning record."""
+    from app.modules.scheduling.service import get_visible_booking
+    from app.modules.scheduling.models import SchedulingEvent
+    from app.modules.routes.models import Route
+
+    b = get_visible_booking(db, booking_id, user)
+    history = db.scalars(
+        select(SchedulingEvent).filter_by(booking_id=b.id).order_by(SchedulingEvent.id)
+    ).all()
+    return dict(
+        booking=b,
+        student=db.get(Account, b.student_id).name if b.student_id else None,
+        vehicle=db.get(Vehicle, b.vehicle_id).plate,
+        route=db.get(Route, b.route_id) if b.route_id else None,
+        history=history,
+    )

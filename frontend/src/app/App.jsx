@@ -36,7 +36,7 @@ const roles = {
     "reports",
   ],
   student: ["scheduling", "courses", "routes", "instructors", "billing"],
-  instructor: ["routes", "courses"],
+  instructor: ["scheduling", "routes", "courses"],
 };
 export function App() {
   const [session, signIn] = useState(null),

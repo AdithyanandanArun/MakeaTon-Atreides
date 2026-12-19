@@ -174,3 +174,153 @@ def test_last_credit_and_rollback(sessions):
         )
 
 
+def test_manager_to_student_handoff(sessions, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.db.session import get_db
+    from app.modules.identity.api import passwords
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "jwt_secret_key", uuid4().hex)
+    credentials = dict(email="manager@example.test", password=uuid4().hex)
+    with sessions.begin() as db:
+        db.add(
+            Account(
+                name="Manager",
+                role="manager",
+                email=credentials["email"],
+                password_hash=passwords.hash(credentials["password"]),
+            )
+        )
+
+    def database():
+        with sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, database)
+    with TestClient(app) as client:
+
+        def call(method, path, body=None):
+            response = client.request(method, "/api/v1" + path, json=body)
+            assert response.is_success, response.text
+            return response.json()
+
+        def login(data):
+            client.headers["Authorization"] = (
+                "Bearer " + call("POST", "/login", data)["token"]
+            )
+
+        login(credentials)
+        lead = call(
+            "POST",
+            "/enquiries",
+            dict(name="Student", phone="9876543210", source="phone"),
+        )
+        profile = call(
+            "POST", f"/enquiries/{lead['id']}/convert", dict(kind="enrolment")
+        )
+        student = profile["converted_student_id"]
+        account = dict(email="learner@example.test", password=uuid4().hex)
+        call(
+            "POST",
+            "/accounts",
+            dict(**account, role="student", student_id=student, name="Student"),
+        )
+        course = call(
+            "POST",
+            "/courses",
+            dict(
+                name="City",
+                category="combined",
+                price=2000,
+                lesson_count=10,
+                duration_days=20,
+                curriculum="Road",
+                requirements="",
+            ),
+        )
+        invoice = call(
+            "POST",
+            "/billing/invoices",
+            dict(course_id=course["id"], student_id=student, category=category),
+        )
+        payment = dict(amount=2000, method="cash", idempotency_key=uuid4().hex)
+        path = f"/billing/invoices/{invoice['id']}/payments"
+        assert call("POST", path, payment) == call("POST", path, payment)
+        assert float(call("GET", "/dashboard")["stats"]["today_revenue"]) == 2000
+        coach_login = dict(email="coach@example.test", password=uuid4().hex)
+        coach = call(
+            "POST", "/accounts", dict(**coach_login, name="Coach", role="instructor")
+        )
+        call(
+            "POST",
+            "/instructors",
+            dict(
+                id=coach["id"],
+                qualifications="A",
+                categories=[category],
+                weekdays=list(range(7)),
+                opens="07:00",
+                closes="19:00",
+            ),
+        )
+        call("PUT", f"/instructors/allocation/{student}?instructor_id={coach['id']}")
+        assert call("GET", "/instructors")[0]["students"] == 1
+        route = call(
+            "POST",
+            "/routes",
+            dict(
+                name="Loop",
+                categories=[category],
+                pickups=["North"],
+                dropoffs=["South"],
+                distance_km=6,
+                duration_minutes=60,
+                difficulty="beginner",
+            ),
+        )
+        car = call("POST", "/fleet/vehicles", dict(category=category, plate="TEST-01"))
+        call(
+            "PUT",
+            f"/students/{student}/review",
+            dict(
+                practical_eligible=True, review_pending=False, application_pending=False
+            ),
+        )
+        login(account)
+        assert client.get("/api/v1/accounts").status_code == 403
+        assert client.get("/api/v1/dashboard").status_code == 403
+        data = call("GET", "/billing/overview")
+        assert len(data["payments"]) == 1 and data["balances"][0]["available"] == 10
+
+        lesson = dict(
+            kind="practical",
+            category=category,
+            instructor_id=coach["id"],
+            route_id=route["id"],
+            vehicle_id=car["id"],
+            pickup="North",
+            dropoff="South",
+            start_at=start.isoformat(),
+            end_at=(start + hour).isoformat(),
+        )
+        assert (
+            client.post(
+                "/api/v1/scheduling/bookings", json=dict(lesson, pickup="Wrong")
+            ).status_code
+            == 422
+        )
+        booking = call("POST", "/scheduling/bookings", lesson)
+        login(coach_login)
+        assert call("GET", "/scheduling/bookings")[0]["student_name"] == "Student"
+        for state in ["attended", "completed", "completed"]:
+            call(
+                "PATCH",
+                f"/scheduling/bookings/{booking['id']}/status",
+                dict(status=state),
+            )
+        record = call("GET", f"/lessons/{booking['id']}/record")
+        assert [e["event_type"] for e in record["history"]].count(
+            "lesson.completed"
+        ) == 1
+        login(account)
+        assert call("GET", "/billing/overview")["balances"][0]["used"] == 1

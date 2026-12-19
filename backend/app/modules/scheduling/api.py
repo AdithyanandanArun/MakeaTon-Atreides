@@ -207,6 +207,51 @@ def reschedule_booking(
     return service.booking_views(db, [result])[0]
 
 
+@router.patch("/scheduling/bookings/{booking_id}/status", response_model=BookingRead)
+def update_booking_status(
+    booking_id: int,
+    request: BookingStatusUpdate,
+    db: DatabaseSession,
+    user: CurrentUser,
+):
+    row = service.get_visible_booking(db, booking_id, user, for_update=True)
+    result = service.update_status(db, row, user, request)
+    _commit(db)
+    return service.booking_views(db, [result])[0]
+
+
+@router.get("/scheduling/timetable", response_model=list[BookingRead])
+def timetable(
+    db: DatabaseSession,
+    user: CurrentUser,
+    date_on: date = Query(alias="date"),
+    view: Literal["day", "week"] = "week",
+    instructor_id: int | None = None,
+):
+    if user.role == "instructor":
+        if instructor_id is not None and instructor_id != user.id:
+            raise HTTPException(403, "Instructors can only view their own timetable.")
+        instructor_id = user.id
+    elif user.role not in ("manager", "staff"):
+        raise HTTPException(403, "Only instructors and staff can view the timetable.")
+    if instructor_id is None:
+        raise HTTPException(422, "Choose an instructor to view the timetable.")
+    zone = service._timezone(service.settings_for(db)["timezone_name"])
+    first_day = date_on if view == "day" else date_on - timedelta(days=date_on.weekday())
+    start_at = datetime.combine(first_day, time.min, tzinfo=zone)
+    end_at = start_at + timedelta(days=1 if view == "day" else 7)
+    rows = db.scalars(
+        select(Booking)
+        .where(
+            Booking.instructor_id == instructor_id,
+            Booking.start_at < end_at,
+            Booking.end_at > start_at,
+        )
+        .order_by(Booking.start_at)
+    ).all()
+    return service.booking_views(db, rows)
+
+
 @router.post(
     "/scheduling/waitlist", response_model=WaitlistRead, status_code=status.HTTP_201_CREATED
 )
