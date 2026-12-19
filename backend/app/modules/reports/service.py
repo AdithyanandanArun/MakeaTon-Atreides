@@ -9,6 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.billing import service as billing_service
+from app.modules.billing.models import InvoiceLine
+from app.modules.reports import staffpay
 from app.modules.billing.models import (
     InstructorRate, Invoice, Payment, PayrollAdjustment, PayrollLine, PayrollPayment, PayrollRun,
     TeachingRecord,
@@ -251,10 +253,16 @@ def record_teaching(db: Session, *, booking_id: int, actual_minutes: int, idempo
         if already_recorded.actual_minutes == actual_minutes:
             return already_recorded
         raise HTTPException(status_code=409, detail="Actual duration is already recorded for this lesson.")
+    session_key, payable = billing_service.teaching_session(db, booking)
+    manager = db.get(Account, actor_id)
+    approving = manager is not None and manager.role in ("manager", "owner")
     record = TeachingRecord(
         booking_id=booking.id, instructor_id=booking.instructor_id,
         actual_minutes=actual_minutes, taught_at=booking.start_at,
         recorded_by_id=actor_id, idempotency_key=idempotency_key,
+        session_key=session_key, payable=payable,
+        approved_by_id=actor_id if approving else None,
+        approved_at=datetime.now(timezone.utc) if approving else None,
     )
     db.add(record)
     try:
@@ -271,6 +279,17 @@ def record_teaching(db: Session, *, booking_id: int, actual_minutes: int, idempo
     return record
 
 
+def approve_teaching(db: Session, record_id: int, actor_id: int) -> TeachingRecord:
+    """Manager sign-off on instructor hours; unapproved hours are never paid."""
+    record = db.scalar(select(TeachingRecord).where(TeachingRecord.id == record_id).with_for_update())
+    if record is None:
+        raise HTTPException(status_code=404, detail="Teaching record not found.")
+    if record.approved_at is None:
+        record.approved_by_id, record.approved_at = actor_id, datetime.now(timezone.utc)
+        db.flush()
+    return record
+
+
 def create_payroll_run(db: Session, *, start_at: datetime, end_at: datetime, idempotency_key: str, actor_id: int):
     validate_range(start_at, end_at)
     if start_at.utcoffset() is None or end_at.utcoffset() is None:
@@ -282,7 +301,8 @@ def create_payroll_run(db: Session, *, start_at: datetime, end_at: datetime, ide
             raise HTTPException(status_code=409, detail="Idempotency key was already used for another payroll period.")
         return existing
     records = db.scalars(select(TeachingRecord).where(
-        TeachingRecord.taught_at >= start_at, TeachingRecord.taught_at < end_at
+        TeachingRecord.taught_at >= start_at, TeachingRecord.taught_at < end_at,
+        TeachingRecord.payable.is_(True), TeachingRecord.approved_at.is_not(None),
     ).order_by(TeachingRecord.taught_at, TeachingRecord.id)).all()
     existing_lines = db.scalars(select(PayrollLine).where(
         PayrollLine.teaching_record_id.in_([record.id for record in records])
@@ -447,7 +467,8 @@ def payroll_accrual_summary(db: Session, start_at: datetime, end_at: datetime) -
     rows = db.execute(
         select(TeachingRecord.actual_minutes, PayrollLine.amount, applicable_rate)
         .outerjoin(PayrollLine, PayrollLine.teaching_record_id == TeachingRecord.id)
-        .where(TeachingRecord.taught_at >= start_at, TeachingRecord.taught_at < end_at)
+        .where(TeachingRecord.taught_at >= start_at, TeachingRecord.taught_at < end_at,
+               TeachingRecord.payable.is_(True), TeachingRecord.approved_at.is_not(None))
     )
     payable = Decimal("0.00")
     missing_rate_count = 0
@@ -601,6 +622,11 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
         )
     ) or Decimal("0.00")
     payroll = payroll_accrual_summary(db, start_at, end_at)
+    staff_pay = staffpay.staff_accrual(db, start_at, end_at)
+    instructor_due, instructor_paid = payroll["payroll_due"], payroll["payroll_paid"]
+    payroll["payroll_due"] += staff_pay["due"]
+    payroll["payroll_paid"] += staff_pay["paid"]
+    payroll["payroll_missing_rate_count"] += staff_pay["missing_rate_count"]
     revenue = Decimal(billing["revenue"]).quantize(CENT)
     expenses = Decimal(expenses).quantize(CENT)
     payroll_due = Decimal(payroll["payroll_due"]).quantize(CENT)
@@ -665,9 +691,38 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             item["downtime_hours"] += (downtime_end - downtime_start).total_seconds() / 3600
     reliability_rows = [{**item, "downtime_hours": round(item["downtime_hours"], 2)} for item in reliability.values()]
 
+    money = lambda v: Decimal(v or 0).quantize(CENT)
+    net = case((Payment.kind == "refund", -Payment.amount), else_=Payment.amount)
+    paid_in_range = (Payment.paid_at >= start_at, Payment.paid_at < end_at)
+    issued = (Invoice.created_at >= start_at, Invoice.created_at < end_at)
+    line_sums = (func.sum(InvoiceLine.base_amount), func.sum(InvoiceLine.tax_amount), func.sum(InvoiceLine.total_amount))
+    breakdowns = {
+        "by_service": [{"service": r[0], "category": r[1], "collections": money(r[2])} for r in db.execute(
+            select(Invoice.course_name, Invoice.category, func.sum(net)).join(Payment, Payment.invoice_id == Invoice.id)
+            .where(*paid_in_range).group_by(Invoice.course_name, Invoice.category).order_by(Invoice.course_name, Invoice.category))],
+        "by_method": [{"method": r[0], "collections": money(r[1])} for r in db.execute(
+            select(Payment.method, func.sum(net)).where(*paid_in_range).group_by(Payment.method).order_by(Payment.method))],
+        "by_learner": [{"student_id": r[0], "student_name": r[1], "collections": money(r[2])} for r in db.execute(
+            select(Payment.student_id, Account.name, func.sum(net)).join(Account, Account.id == Payment.student_id)
+            .where(*paid_in_range).group_by(Payment.student_id, Account.name).order_by(Account.name, Payment.student_id))],
+        # Invoice-line views are by issue date (accrual), unlike the cash-basis collections above.
+        "tax": [{"treatment": r[0], "rate": str(r[1]), "taxable": money(r[2]), "tax": money(r[3])} for r in db.execute(
+            select(InvoiceLine.tax_treatment, InvoiceLine.tax_rate, func.sum(InvoiceLine.base_amount), func.sum(InvoiceLine.tax_amount))
+            .join(Invoice, Invoice.id == InvoiceLine.invoice_id).where(*issued)
+            .group_by(InvoiceLine.tax_treatment, InvoiceLine.tax_rate).order_by(InvoiceLine.tax_treatment, InvoiceLine.tax_rate))],
+        "fees": [{"kind": r[0], "base": money(r[1]), "tax": money(r[2]), "total": money(r[3])} for r in db.execute(
+            select(InvoiceLine.kind, *line_sums).join(Invoice, Invoice.id == InvoiceLine.invoice_id).where(*issued)
+            .group_by(InvoiceLine.kind).order_by(InvoiceLine.kind))],
+        "payroll": {
+            "instructor": {"due": instructor_due, "paid": instructor_paid},
+            "staff": {"due": staff_pay["due"], "paid": staff_pay["paid"]},
+        },
+    }
+
     return {
         "start_at": start_at,
         "end_at": end_at,
+        "breakdowns": breakdowns,
         "totals": totals,
         "financials": financials,
         "revenue_by_course": revenue_by_course,

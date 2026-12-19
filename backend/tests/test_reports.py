@@ -14,6 +14,7 @@ from app.api.dependencies import operations_user as current_user
 from app.db.base import Base
 from app.db.session import get_db
 from app.modules.billing.models import (
+    InvoiceLine,
     InstructorRate, Invoice, InvoiceAdjustment, Payment, PaymentAllocation,
     PayrollAdjustment, PayrollLine, PayrollPayment, PayrollRun, TeachingRecord,
 )
@@ -23,7 +24,7 @@ from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
 from app.modules.licensing.models import Application as LicenceApplication, TestAttempt as LicenceTestAttempt
 from app.modules.reports.api import router
-from app.modules.reports.models import Expense
+from app.modules.reports.models import Expense, StaffPayout, StaffRate, StaffTimeEntry
 from app.modules.routes.models import Route
 from app.modules.scheduling.models import Booking
 from app.modules.students.models import Student
@@ -47,7 +48,7 @@ def reports_client():
         Instructor.__table__,
         Route.__table__,
         Vehicle.__table__,
-        Invoice.__table__,
+        Invoice.__table__, InvoiceLine.__table__,
         Payment.__table__,
         PaymentAllocation.__table__,
         InvoiceAdjustment.__table__,
@@ -58,7 +59,7 @@ def reports_client():
         PayrollAdjustment.__table__,
         PayrollPayment.__table__,
         Booking.__table__,
-        Expense.__table__,
+        Expense.__table__, StaffRate.__table__, StaffPayout.__table__, StaffTimeEntry.__table__,
         LicenceApplication.__table__,
         LicenceTestAttempt.__table__,
         Incident.__table__,
@@ -175,6 +176,11 @@ def test_report_summary_reconciles_source_records_and_operating_metrics(reports_
 
     assert response.status_code == 200, response.text
     report = response.json()
+    breakdowns = report["breakdowns"]
+    revenue = Decimal(str(report["financials"]["revenue"]))
+    assert sum(Decimal(str(r["collections"])) for r in breakdowns["by_method"]) == revenue
+    assert sum(Decimal(str(r["collections"])) for r in breakdowns["by_learner"]) == revenue
+    assert set(breakdowns) == {"by_service", "by_method", "by_learner", "tax", "fees", "payroll"}
     assert report["totals"] == {
         "enrollments": 2,
         "attendance": 1,

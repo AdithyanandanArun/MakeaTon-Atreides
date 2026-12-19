@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app.api.dependencies import OperationsUser, DatabaseSession
 from app.modules.instructors.service import SCHOOL
-from app.modules.reports import service
+from app.modules.reports import service, staffpay
 from app.modules.billing.models import InstructorRate, PayrollRun
 from app.modules.reports.schemas import (
     ExpenseCreate, ExpenseRead, InstructorRateCreate, InstructorRateRead,
@@ -23,6 +23,7 @@ from app.modules.reports.schemas import (
 )
 
 router = APIRouter()
+router.include_router(staffpay.router)
 
 
 def _require_staff(user) -> None:
@@ -59,6 +60,14 @@ def _export_csv(report: dict, expenses: list) -> str:
     for name, value in report["data_quality"].items():
         writer.writerow([name.replace("_", " ").title(), value])
     writer.writerow([])
+    for title, rows in report["breakdowns"].items():
+        if title == "payroll":
+            rows = [{"pool": pool, **values} for pool, values in rows.items()]
+        if rows:
+            writer.writerow([f"Breakdown: {title}", *[key for key in rows[0]]])
+            for row in rows:
+                writer.writerow(["", *row.values()])
+            writer.writerow([])
     writer.writerow(["Revenue by course", "Source", "Collections (INR)"])
     for row in report["revenue_by_course"]:
         writer.writerow([row["course_name"], row["source"], row["collections"]])
@@ -314,6 +323,25 @@ def record_teaching(payload: TeachingRecordCreate, db: DatabaseSession, user: Op
         "actual_minutes": record.actual_minutes, "taught_at": record.taught_at,
         "idempotency_key": record.idempotency_key,
     }
+
+
+@router.post("/reports/payroll/teaching/{record_id}/approve")
+def approve_teaching(record_id: int, db: DatabaseSession, user: OperationsUser):
+    _require_finance_manager(user)
+    record = service.approve_teaching(db, record_id, user.id)
+    db.commit()
+    return {"id": record.id, "approved_at": record.approved_at, "payable": record.payable}
+
+
+@router.get("/reports/payroll/teaching")
+def teaching_records(db: DatabaseSession, user: OperationsUser, approved: bool | None = None):
+    _require_finance_manager(user)
+    from app.modules.billing.models import TeachingRecord
+    query = select(TeachingRecord).order_by(TeachingRecord.taught_at.desc()).limit(200)
+    if approved is not None:
+        query = query.where(TeachingRecord.approved_at.is_not(None) if approved else TeachingRecord.approved_at.is_(None))
+    return [{"id": r.id, "booking_id": r.booking_id, "instructor_id": r.instructor_id, "actual_minutes": r.actual_minutes,
+             "taught_at": r.taught_at, "approved_at": r.approved_at, "payable": r.payable} for r in db.scalars(query)]
 
 
 @router.get("/reports/payroll/runs")
