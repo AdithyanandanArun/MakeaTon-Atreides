@@ -19,6 +19,7 @@ from app.modules.fleet.models import Vehicle
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
 from app.modules.reports.api import router
+from app.modules.reports.attendance import AttendanceBreak, AttendanceSchedule
 from app.modules.reports.models import StaffPayout, StaffRate, StaffTimeEntry
 from app.modules.scheduling.models import Booking
 from app.modules.routes.models import Route
@@ -34,7 +35,7 @@ def env():
     engine = create_engine("sqlite+pysqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine, tables=[t.__table__ for t in (
         Account, Course, Student, Instructor, Route, Vehicle, Booking, InstructorRate, TeachingRecord, PayrollRun,
-        PayrollLine, PayrollAdjustment, PayrollPayment, StaffRate, StaffPayout, StaffTimeEntry)])
+        PayrollLine, PayrollAdjustment, PayrollPayment, StaffRate, StaffPayout, StaffTimeEntry, AttendanceBreak, AttendanceSchedule)])
     db = sessionmaker(engine, expire_on_commit=False)()
     db.add_all([Account(id=1, name="Mgr", email="m@x.t", role="manager", active=True),
                 Account(id=2, name="Staff", email="s@x.t", role="staff", active=True),

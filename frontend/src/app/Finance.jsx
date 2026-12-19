@@ -9,6 +9,7 @@ const adjust = (
   </>
 );
 export default function Finance() {
+  const [attendance, refreshAttendance, attendanceState] = useData(payroll + "staff/entries");
   const [settings, reload, info] = useData("/billing/settings");
   const [rates, refresh, progress] = useData(payroll + "rates");
   const [runs, load, state] = useData(payroll + "runs");
@@ -19,6 +20,29 @@ export default function Finance() {
           Business reports
         </Link>
       </Heading>
+      <Panel label="Staff attendance">
+        {attendanceState}
+        <Action path={payroll + "staff/punch-in"} label="Punch in" onDone={refreshAttendance} />
+        <Action path={payroll + "staff/punch-out"} label="Punch out" onDone={refreshAttendance} />
+        {attendance?.map((entry) => <details className="desk-item" key={entry.id}>
+          <summary>#{entry.id} · Staff #{entry.staff_id} · {when(entry.punch_in_at)} – {entry.punch_out_at ? when(entry.punch_out_at) : "open"} · {entry.status} · {entry.minutes ?? "—"} worked minutes</summary>
+          <p>{entry.flags.join(", ") || "No flags"}</p>
+          {entry.breaks.map((b) => <div key={b.id}>Break: {when(b.start_at)} – {when(b.end_at)}
+            {!entry.payout_id && <Action path={payroll + `staff/entries/${entry.id}/breaks/${b.id}`} method="DELETE" label="Remove break" onDone={refreshAttendance} />}
+          </div>)}
+          {!entry.payout_id && <><Action path={payroll + `staff/entries/${entry.id}/breaks`} label="Add unpaid break" onDone={refreshAttendance} reset>
+            <Field name="start_at" type="datetime-local" /><Field name="end_at" type="datetime-local" />
+          </Action>
+          <Action path={payroll + `staff/entries/${entry.id}/correction`} label="Correct punch" onDone={refreshAttendance}>
+            <Field name="punch_in_at" type="datetime-local" /><Field name="punch_out_at" type="datetime-local" /><Field name="reason" minLength={3} />
+          </Action>
+          <Action path={payroll + `staff/entries/${entry.id}/schedule`} method="PUT" label="Set expected shift" onDone={refreshAttendance}>
+            <Field name="start_at" type="datetime-local" /><Field name="end_at" type="datetime-local" />
+          </Action></>}
+          {entry.status === "pending" && <><Action path={payroll + `staff/entries/${entry.id}/approve`} label="Approve" onDone={refreshAttendance} />
+            <Action path={payroll + `staff/entries/${entry.id}/reject`} label="Reject" onDone={refreshAttendance}><Field name="note" /></Action></>}
+        </details>)}
+      </Panel>
       <Panel label="Invoice settings">
         {info}
         {settings && (

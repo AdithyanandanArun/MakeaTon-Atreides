@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import DatabaseSession, OperationsUser
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.reports.models import StaffPayout, StaffRate, StaffTimeEntry
+from app.modules.reports.attendance import AttendanceBreak, AttendanceSchedule
 
 CENT = Decimal("0.01")
 MISSED_AFTER = timedelta(hours=16)
@@ -78,7 +79,22 @@ def _views(db: Session, rows: list[StaffTimeEntry]) -> list[dict]:
     flags = {}
     for staff_id in {r.staff_id for r in rows}:
         flags.update(flags_for(list(db.scalars(select(StaffTimeEntry).where(StaffTimeEntry.staff_id == staff_id)))))
-    return [entry_view(r, flags.get(r.id, [])) for r in rows]
+    result = []
+    for row in rows:
+        view = entry_view(row, flags.get(row.id, []))
+        schedule = db.scalar(select(AttendanceSchedule).where(AttendanceSchedule.entry_id == row.id))
+        breaks = list(db.scalars(select(AttendanceBreak).where(AttendanceBreak.entry_id == row.id).order_by(AttendanceBreak.start_at)))
+        view["breaks"] = [{"id": b.id, "start_at": b.start_at, "end_at": b.end_at} for b in breaks]
+        view["schedule"] = {"expected_in_at": schedule.expected_in_at, "expected_out_at": schedule.expected_out_at} if schedule else None
+        if schedule:
+            if _utc(row.punch_in_at) > _utc(schedule.expected_in_at):
+                view["flags"].append("late")
+            if row.punch_out_at and _utc(row.punch_out_at) < _utc(schedule.expected_out_at):
+                view["flags"].append("early")
+        if view["minutes"] is not None:
+            view["minutes"] = int(((_utc(row.punch_out_at) - _utc(row.punch_in_at)).total_seconds() - sum((_utc(b.end_at) - _utc(b.start_at)).total_seconds() for b in breaks)) // 60)
+        result.append(view)
+    return result
 
 
 def _staff_member(db: Session, staff_id: int) -> Account:
@@ -97,8 +113,10 @@ def rate_at(db: Session, staff_id: int, at: datetime) -> StaffRate | None:
     return None
 
 
-def entry_amount(rate: Decimal, entry: StaffTimeEntry) -> tuple[int, Decimal]:
-    minutes = int((_utc(entry.punch_out_at) - _utc(entry.punch_in_at)).total_seconds() // 60)
+def entry_amount(rate: Decimal, entry: StaffTimeEntry, db: Session) -> tuple[int, Decimal]:
+    seconds = (_utc(entry.punch_out_at) - _utc(entry.punch_in_at)).total_seconds()
+    seconds -= sum((_utc(b.end_at) - _utc(b.start_at)).total_seconds() for b in db.scalars(select(AttendanceBreak).where(AttendanceBreak.entry_id == entry.id)))
+    minutes = int(seconds // 60)
     return minutes, (Decimal(minutes) * rate / Decimal(60)).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
@@ -198,6 +216,11 @@ def correct(entry_id: int, payload: CorrectionIn, db: DatabaseSession, user: Ope
         raise HTTPException(409, "Paid time cannot be corrected.")
     if payload.punch_out_at <= payload.punch_in_at or payload.punch_out_at > _now():
         raise HTTPException(422, "Corrected times must be ordered and not in the future.")
+    breaks = list(db.scalars(select(AttendanceBreak).where(AttendanceBreak.entry_id == entry.id)))
+    if any(_utc(b.start_at) < payload.punch_in_at or _utc(b.end_at) > payload.punch_out_at for b in breaks):
+        raise HTTPException(409, "Corrected times must contain all recorded breaks.")
+    if not payload.reason.strip():
+        raise HTTPException(422, "A correction needs a reason.")
     if entry.original_in_at is None:
         entry.original_in_at, entry.original_out_at = entry.punch_in_at, entry.punch_out_at
     entry.punch_in_at, entry.punch_out_at = payload.punch_in_at, payload.punch_out_at
@@ -211,6 +234,65 @@ def correct(entry_id: int, payload: CorrectionIn, db: DatabaseSession, user: Ope
         raise HTTPException(409, "Correction conflicts with your open punch.")
     return _views(db, [entry])[0]
 
+
+
+class AttendanceRange(BaseModel):
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+
+
+def _editable(db, entry_id, user):
+    entry = _lock(db, entry_id)
+    if user.role not in CLOCK_ROLES or (entry.staff_id != user.id and not _is_manager(user)):
+        raise HTTPException(403, "Insufficient permissions.")
+    if entry.payout_id is not None:
+        raise HTTPException(409, "Paid time is final.")
+    return entry
+
+
+@router.put("/entries/{entry_id}/schedule")
+def set_schedule(entry_id: int, payload: AttendanceRange, db: DatabaseSession, user: OperationsUser):
+    _manager_only(user)
+    entry = _editable(db, entry_id, user)
+    if payload.start_at >= payload.end_at:
+        raise HTTPException(422, "Expected times must be ordered.")
+    schedule = db.scalar(select(AttendanceSchedule).where(AttendanceSchedule.entry_id == entry.id))
+    if schedule is None:
+        schedule = AttendanceSchedule(entry_id=entry.id, expected_in_at=payload.start_at, expected_out_at=payload.end_at)
+        db.add(schedule)
+    else:
+        schedule.expected_in_at, schedule.expected_out_at = payload.start_at, payload.end_at
+    db.commit()
+    return _views(db, [entry])[0]
+
+
+@router.post("/entries/{entry_id}/breaks", status_code=201)
+def add_break(entry_id: int, payload: AttendanceRange, db: DatabaseSession, user: OperationsUser):
+    entry = _editable(db, entry_id, user)
+    start, end = payload.start_at, payload.end_at
+    if start >= end or start < _utc(entry.punch_in_at) or end > _now() or (entry.punch_out_at and end > _utc(entry.punch_out_at)):
+        raise HTTPException(422, "Break must be ordered and within the recorded shift.")
+    breaks = db.scalars(select(AttendanceBreak).where(AttendanceBreak.entry_id == entry.id))
+    if any(start < _utc(b.end_at) and _utc(b.start_at) < end for b in breaks):
+        raise HTTPException(409, "Break overlaps an existing break.")
+    db.add(AttendanceBreak(entry_id=entry.id, start_at=start, end_at=end))
+    if entry.status == "approved":
+        entry.status, entry.decided_by_id, entry.decided_at = "pending", None, None
+    db.commit()
+    return _views(db, [entry])[0]
+
+
+@router.delete("/entries/{entry_id}/breaks/{break_id}")
+def delete_break(entry_id: int, break_id: int, db: DatabaseSession, user: OperationsUser):
+    entry = _editable(db, entry_id, user)
+    item = db.get(AttendanceBreak, break_id)
+    if item is None or item.entry_id != entry.id:
+        raise HTTPException(404, "Break not found.")
+    db.delete(item)
+    if entry.status == "approved":
+        entry.status, entry.decided_by_id, entry.decided_at = "pending", None, None
+    db.commit()
+    return _views(db, [entry])[0]
 
 def _decide(db, entry_id, user, new_status, note):
     _manager_only(user)
@@ -305,12 +387,16 @@ def pay_out(payload: PayoutIn, db: DatabaseSession, user: OperationsUser):
     ).order_by(StaffTimeEntry.punch_in_at).with_for_update()))
     if not rows:
         raise HTTPException(409, "No approved, unpaid time in this period.")
+    all_entries = list(db.scalars(select(StaffTimeEntry).where(StaffTimeEntry.staff_id == payload.staff_id)))
+    flags = flags_for(all_entries)
+    if any(flags[row.id] for row in rows):
+        raise HTTPException(409, "Resolve attendance overlaps before paying.")
     priced = []
     for row in rows:
         rate = rate_at(db, row.staff_id, row.punch_in_at)
         if rate is None:
             raise HTTPException(409, f"No pay rate in force at {_utc(row.punch_in_at).isoformat()}.")
-        priced.append((row, rate.hourly_rate, *entry_amount(rate.hourly_rate, row)))
+        priced.append((row, rate.hourly_rate, *entry_amount(rate.hourly_rate, row, db)))
     total = sum((p[3] for p in priced), Decimal("0.00"))
     if total <= 0:
         raise HTTPException(409, "Approved time does not produce a payable amount.")
@@ -345,7 +431,7 @@ def staff_accrual(db: Session, start_at: datetime, end_at: datetime) -> dict:
         if rate is None:
             missing += 1
         else:
-            due += entry_amount(rate.hourly_rate, row)[1]
+            due += entry_amount(rate.hourly_rate, row, db)[1]
     paid_total = sum((p.amount for p in db.scalars(select(StaffPayout).where(
         StaffPayout.paid_at >= start_at, StaffPayout.paid_at < end_at))), Decimal("0.00"))
     return {"due": due.quantize(CENT), "paid": paid_total.quantize(CENT), "missing_rate_count": missing}

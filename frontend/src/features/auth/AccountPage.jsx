@@ -42,7 +42,7 @@ export function AccountPage() {
 
   return <section className="account-page">
     <h1>My account</h1>
-    {["admin", "manager", "technical_staff", "instructor"].includes(user.role) && <PunchPanel />}
+    {["admin", "manager", "technical_staff", "instructor"].includes(user.role) && <PunchPanel staffId={user.userId} />}
     <p className="subtitle">Manage your profile, {user.role === 'student' ? 'training' : 'workspace'} and account security.</p>
     <div className="profile panel">
       <Avatar name={user.fullName} />

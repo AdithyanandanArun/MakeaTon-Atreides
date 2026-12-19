@@ -22,6 +22,7 @@ from app.modules.enquiries import models as enquiries_models  # noqa: F401
 from app.modules.fleet import models as fleet_models  # noqa: F401
 from app.modules.instructors import models as instructors_models  # noqa: F401
 from app.modules.reports import models as reports_models  # noqa: F401
+from app.modules.reports import attendance  # noqa: F401
 from app.modules.routes import models as routes_models  # noqa: F401
 from app.modules.scheduling import models as scheduling_models  # noqa: F401
 from app.modules.scheduling import special as scheduling_special_models  # noqa: F401

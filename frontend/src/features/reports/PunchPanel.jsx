@@ -7,19 +7,20 @@ const fmt = (value) => (value ? new Date(value).toLocaleString() : "—");
 const FLAGS = { missed_punch_out: "Missed punch-out", overlap: "Overlaps another entry" };
 
 /** Standalone staff punch clock. Mount anywhere; pass `request` to reuse the app's API wrapper. */
-export default function PunchPanel({ request = fallback }) {
+export default function PunchPanel({ staffId, request = fallback }) {
   const [entries, setEntries] = useState([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [breakId, setBreakId] = useState(null);
   const [fix, setFix] = useState(null);
 
   const load = useCallback(async () => {
     try {
-      setEntries(await request(`${BASE}/entries?limit=20`));
+      setEntries(await request(`${BASE}/entries?limit=20&staff_id=${staffId}`));
     } catch (cause) {
       setMessage(cause.message || "Time entries could not be loaded.");
     }
-  }, [request]);
+  }, [request, staffId]);
   useEffect(() => { load(); }, [load]);
 
   const open = entries.find((entry) => !entry.punch_out_at);
@@ -29,6 +30,7 @@ export default function PunchPanel({ request = fallback }) {
     try {
       await request(`${BASE}${path}`, { method: "POST", ...options });
       setFix(null);
+      setBreakId(null);
       setMessage(done);
     } catch (cause) {
       setMessage(cause.message || "That could not be completed.");
@@ -66,10 +68,11 @@ export default function PunchPanel({ request = fallback }) {
                 <td className="p-2 capitalize">{entry.status}{entry.payout_id ? " · paid" : ""}</td>
                 <td className="p-2 text-amber-800">{entry.flags.map((flag) => FLAGS[flag] || flag).join(", ")}</td>
                 <td className="p-2">
+                  {!entry.payout_id && <button type="button" className="block underline py-2" onClick={() => { setFix(null); setBreakId(entry.id); }}>Record break</button>}
                   {!entry.payout_id && (
-                    <button type="button" className="underline" onClick={() => setFix({
+                    <button type="button" className="underline" onClick={() => { setBreakId(null); setFix({
                       id: entry.id, punch_in_at: local(entry.punch_in_at),
-                      punch_out_at: local(entry.punch_out_at || new Date()), reason: "" })}>
+                      punch_out_at: local(entry.punch_out_at || new Date()), reason: "" }); }}>
                       Request correction
                     </button>
                   )}
@@ -79,6 +82,19 @@ export default function PunchPanel({ request = fallback }) {
           </tbody>
         </table>
       </div>
+      {breakId && <form className="grid gap-2 sm:grid-cols-3" onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        act(`/entries/${breakId}/breaks`, { body: {
+          start_at: new Date(fields.get("start")).toISOString(),
+          end_at: new Date(fields.get("end")).toISOString(),
+        } }, "Break recorded.");
+      }}>
+        <label>Break start<input required type="datetime-local" name="start" /></label>
+        <label>Break end<input required type="datetime-local" name="end" /></label>
+        <div><button disabled={busy} className="p-2 underline">Save break</button>
+          <button type="button" onClick={() => setBreakId(null)}>Cancel</button></div>
+      </form>}
       {fix && (
         <form className="grid gap-2 sm:grid-cols-4" onSubmit={(event) => {
           event.preventDefault();
