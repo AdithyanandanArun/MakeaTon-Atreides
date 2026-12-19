@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import FleetPlus from "./FleetPlus";
 import {
   Action,
   Field,
@@ -19,6 +20,7 @@ const details = <Field name="details" label="Description" />;
 function Investigation({ fine, load }) {
   const path = "/fleet/fines/" + fine.id;
   const [list, , status] = useData(fine.paid_at ? null : path + "/candidates");
+  const [guess] = useData(fine.paid_at ? null : path + "/attribution");
   return (
     <div className="desk-item">
       <b>
@@ -35,6 +37,11 @@ function Investigation({ fine, load }) {
             Possible drivers from usage and bookings. Verify before assigning
             responsibility.
           </p>
+          {guess && (
+            <p className="desk-note" role="note">
+              Attribution: {guess.status.replace("_", " ")}. {guess.note}
+            </p>
+          )}
           {list?.map((c, i) => (
             <p key={i}>
               {c.driver ||
@@ -140,6 +147,7 @@ export default function Garage() {
               </Action>
             </Panel>
             {info}
+            <FleetPlus id={id} manager={manager} instructor={instructor} />
             {data && (
               <>
                 {data.incidents
