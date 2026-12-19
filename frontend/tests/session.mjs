@@ -24,9 +24,11 @@ try {
       ),
     ),
   );
-  assert.deepEqual(urls.flat(), ["/offline.html"]);
+  const cached = urls.flat();
+  for (const asset of ["/offline.html", "/manifest.webmanifest", "/mark.svg", "/icon-180.png", "/icon-192.png", "/icon-512.png"]) assert.ok(cached.includes(asset), `Missing ${asset}`);
+  assert.ok(cached.every(path => ["/offline.html", "/manifest.webmanifest", "/mark.svg", "/icon-180.png", "/icon-192.png", "/icon-512.png"].includes(path) || /^\/assets\/[\w.-]+\.(js|css|woff2?|png|svg)$/.test(path)), `Unexpected cached URLs: ${cached}`);
   await ctx.setOffline(true);
-  await page.getByText(/Changes cannot be saved/).waitFor();
+  await page.getByText(/Changes cannot be sent/).waitFor();
   await page.reload();
   await page.getByText("You’re offline").waitFor();
   await ctx.setOffline(false);

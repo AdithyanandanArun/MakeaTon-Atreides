@@ -6,12 +6,8 @@ export function Connection() {
   useEffect(() => {
     const offline = () => setState("offline");
     const online = () => setState("reconnected");
-    const restored = (e) => {
-      if (e.persisted) location.reload();
-    };
     addEventListener("offline", offline);
     addEventListener("online", online);
-    addEventListener("pageshow", restored);
     if ("serviceWorker" in navigator && import.meta.env.PROD) {
       navigator.serviceWorker
         .register("/sw.js")
@@ -30,14 +26,13 @@ export function Connection() {
     return () => {
       removeEventListener("offline", offline);
       removeEventListener("online", online);
-      removeEventListener("pageshow", restored);
     };
   }, []);
   if (!state && !update) return null;
   return (
     <div className="connection" role="status">
       {state === "offline" ? (
-        "Offline · Changes cannot be saved."
+        "Offline · Changes cannot be sent. Assessment drafts stay in this tab."
       ) : state === "unavailable" ? (
         "Offline support unavailable."
       ) : (
