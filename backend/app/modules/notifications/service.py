@@ -1,7 +1,7 @@
 """Stage rollback-safe notifications, prevent duplicates and dispatch optional adapters after commit."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy import and_, event, func, select, update
@@ -15,10 +15,13 @@ from app.integrations.notifications import (
     NotificationAdapterRegistry,
     adapter_registry,
 )
-from app.modules.notifications.models import Notification, NotificationDelivery
+from app.modules.notifications.models import (
+    Notification,
+    NotificationDelivery,
+    Preference,
+)
 from app.modules.notifications.schemas import (
     AdapterStatusRead,
-    ExternalChannel,
     NotificationCreate,
     NotificationEmitResponse,
     NotificationEventType,
@@ -33,53 +36,61 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def _consented(db, recipient):
+    if not recipient.isdecimal() or int(recipient) > 2147483647:
+        return False
+    pref = db.get(Preference, int(recipient))
+    return bool(pref and pref.whatsapp)
+
+
+def dispatch_pending(db: Session, registry=adapter_registry, *, now=None, ids=None, limit=25):
+    """Claim a bounded batch. Real gateways must dedupe by notification ID and channel."""
+    now = now or _utcnow()
+    query = select(NotificationDelivery).where(NotificationDelivery.next_attempt_at <= now)
+    if ids is not None:
+        query = query.where(NotificationDelivery.id.in_(ids))
+    deliveries = db.scalars(query.order_by(NotificationDelivery.next_attempt_at)
+                            .limit(limit).with_for_update(skip_locked=True)).all()
+    for row in deliveries:
+        note = row.notification
+        row.attempts += 1
+        row.attempted_at = now
+        row.next_attempt_at = None
+        if row.channel == "whatsapp" and not _consented(db, note.recipient_user_id):
+            row.status, row.detail = "skipped", "WhatsApp consent not granted."
+        else:
+            result, = registry.dispatch([row.channel], lambda channel, note=note: DeliveryMessage(
+                notification_id=note.id, recipient_user_id=note.recipient_user_id,
+                channel=channel, event_type=note.event_type, title=note.title,
+                body=note.body, payload=note.payload,
+            ))
+            row.provider, row.status = result.provider, result.status
+            row.detail = "Delivery failed." if result.status == "failed" else result.detail
+            if row.status == "failed" and row.attempts < 5:
+                row.next_attempt_at = now + timedelta(minutes=2 ** (row.attempts - 1))
+        row.history = [*row.history, {"at": now.isoformat(), "status": row.status, "provider": row.provider}]
+    return len(deliveries)
+
+
 def _attach_session_hooks(db: Session) -> None:
-    """Attach post-commit dispatch and post-rollback discard hooks once per SQLAlchemy Session."""
+    """Explicitly supplied in-process registries can run after commit; production uses the worker."""
     if db.info.get(_HOOKS_ATTACHED_KEY):
         return
     db.info[_HOOKS_ATTACHED_KEY] = True
 
     @event.listens_for(db, "after_commit")
     def _on_after_commit(session: Session) -> None:
-        pending: list[dict[str, object]] = session.info.pop(_PENDING_DISPATCH_KEY, [])
-        if not pending:
+        if session.in_nested_transaction():
             return
-        bind = session.get_bind()
-        for item in pending:
-            channels: list[str] = item["channels"]  # type: ignore[assignment]
-            registry: NotificationAdapterRegistry = item["registry"]  # type: ignore[assignment]
-            if not channels:
-                continue
-            results = registry.dispatch(
-                channels,
-                lambda ch, it=item: DeliveryMessage(
-                    notification_id=str(it["notification_id"]),
-                    recipient_user_id=str(it["recipient_user_id"]),
-                    channel=ch,
-                    event_type=str(it["event_type"]),
-                    title=str(it["title"]),
-                    body=str(it["body"]),
-                    payload=dict(it["payload"]),  # type: ignore[arg-type]
-                ),
-            )
-            if bind is not None and results:
-                with Session(bind=bind, expire_on_commit=False) as log_session:
-                    for res in results:
-                        log_session.add(
-                            NotificationDelivery(
-                                notification_id=str(item["notification_id"]),
-                                channel=res.channel,
-                                provider=res.provider,
-                                status=res.status,
-                                detail=res.detail,
-                            )
-                        )
-                    log_session.commit()
+        for registry, ids in session.info.pop(_PENDING_DISPATCH_KEY, []):
+            with Session(bind=session.get_bind()) as delivery_session:
+                dispatch_pending(delivery_session, registry, ids=ids)
+                delivery_session.commit()
 
     @event.listens_for(db, "after_rollback")
     def _on_after_rollback(session: Session) -> None:
-        # Discard all staged external dispatches when the business transaction rolls back.
-        session.info.pop(_PENDING_DISPATCH_KEY, None)
+        if not session.in_nested_transaction():
+            session.info.pop(_PENDING_DISPATCH_KEY, None)
 
 
 def stage_notification(
@@ -97,7 +108,6 @@ def stage_notification(
     - If the caller rolls back the transaction, both the DB row and any queued external
       adapter calls are discarded cleanly.
     """
-    _attach_session_hooks(db)
     dedupe_key = payload.dedupe_key.strip() if payload.dedupe_key else None
 
     if dedupe_key:
@@ -107,6 +117,8 @@ def stage_notification(
             .where(Notification.dedupe_key == dedupe_key)
         )
         if existing is not None:
+            if existing.recipient_user_id != payload.recipient_user_id.strip():
+                raise HTTPException(409, "This event key is already in use.")
             return existing, True
 
     notification = Notification(
@@ -138,24 +150,31 @@ def stage_notification(
                 .where(Notification.dedupe_key == dedupe_key)
             )
             if existing is not None:
+                if existing.recipient_user_id != payload.recipient_user_id.strip():
+                    raise HTTPException(409, "This event key is already in use.")
                 return existing, True
         raise
 
-    unique_channels = list(dict.fromkeys(ch.value for ch in payload.channels))
-    if unique_channels:
-        queue = db.info.setdefault(_PENDING_DISPATCH_KEY, [])
-        queue.append(
-            {
-                "notification_id": notification.id,
-                "recipient_user_id": notification.recipient_user_id,
-                "event_type": notification.event_type,
-                "title": notification.title,
-                "body": notification.body,
-                "payload": dict(notification.payload),
-                "channels": unique_channels,
-                "registry": registry or adapter_registry,
-            }
+    deliveries = []
+    for channel in dict.fromkeys(ch.value for ch in payload.channels):
+        adapter = (registry or adapter_registry).get(channel)
+        enabled = adapter and adapter.is_enabled
+        reason = None if enabled else "Adapter disabled."
+        if channel == "whatsapp" and not _consented(db, notification.recipient_user_id):
+            reason = "WhatsApp consent not granted."
+        row = NotificationDelivery(
+            notification_id=notification.id, channel=channel,
+            provider=adapter.provider_name if adapter else "unknown",
+            status="skipped" if reason else "pending", detail=reason,
+            next_attempt_at=None if reason else _utcnow(),
         )
+        db.add(row)
+        deliveries.append(row)
+    if deliveries:
+        db.flush()
+        if registry is not None:
+            _attach_session_hooks(db)
+            db.info.setdefault(_PENDING_DISPATCH_KEY, []).append((registry, [d.id for d in deliveries]))
 
     return notification, False
 

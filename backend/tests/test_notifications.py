@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from learning_auth import (
+    create_access_token,
+    learning_session,  # noqa: F401 - pytest fixture
+)
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-import app.modules.notifications.models  # noqa: F401
+import app.modules.notifications.models
 from app.api.learning import UserRole
-from learning_auth import create_access_token, learning_session
 from app.db.base import Base
 from app.db.session import get_db
 from app.integrations.notifications import (
@@ -20,7 +23,11 @@ from app.integrations.notifications import (
 )
 from app.main import app
 from app.modules.notifications.models import Notification
-from app.modules.notifications.schemas import ExternalChannel, NotificationCreate, NotificationEventType
+from app.modules.notifications.schemas import (
+    ExternalChannel,
+    NotificationCreate,
+    NotificationEventType,
+)
 from app.modules.notifications.service import stage_notification
 
 
@@ -41,7 +48,8 @@ def db_session_factory():
 
 
 @pytest.fixture()
-def client(learning_session, db_session_factory):
+def client(db_session_factory, request):
+    request.getfixturevalue("learning_session")
     def override_get_db():
         with db_session_factory() as session:
             yield session
@@ -203,3 +211,114 @@ def test_rollback_prevents_in_app_and_external_notifications_and_adapters_replac
         assert persisted is not None
         statuses = {d.channel: d.status for d in persisted.deliveries}
         assert statuses == {"sms": "sent", "whatsapp": "skipped"}
+
+
+def test_callback_privacy_consent_and_repeat_outcomes(client, db_session_factory):
+    from datetime import UTC, datetime
+
+    from app.modules.identity.models import OperationsAccount
+    from app.modules.notifications.worker import process_calls
+    from app.modules.students.models import Student
+
+    with db_session_factory.begin() as db:
+        db.add_all([OperationsAccount(id=1, name="Learner", role="student"),
+                    OperationsAccount(id=2, name="Staff", role="manager")])
+        db.add(Student(id=1, phone="9876543210"))
+    student = _auth("1", UserRole.STUDENT)
+    staff = _auth("2", UserRole.MANAGER)
+    other = _auth("3", UserRole.STUDENT)
+    parent = _auth("5", UserRole.PARENT)
+    coach = {"Authorization": "Bearer " + create_access_token(
+        user_id="4", role=UserRole.INSTRUCTOR, assigned_students=frozenset({"3"}))}
+    path = "/api/v1/notifications/calls"
+    assert client.post(path, headers=other, json={"purpose": "callback", "student_id": 1}).status_code == 403
+    response = client.post(path, headers=student, json={"purpose": "callback"})
+    assert response.status_code == 201, response.text
+    assert response.json()["phone"] is None
+    call_path = path + "/" + response.json()["id"]
+    assert client.get(path, headers=other).json() == []
+    assert client.get(path, headers=parent).status_code == 403
+    assert client.post(path, headers=parent, json={"purpose": "callback", "student_id": 1}).status_code == 403
+    assert client.get("/api/v1/notifications", headers=parent).json()["items"] == []
+    assert client.get(path, headers=coach).json() == []
+    row = client.get(path, headers=staff).json()[0]
+    assert row["phone"] == "+919876543210"
+    assert row["whatsapp_url"] is None
+    for _ in range(2):
+        with db_session_factory.begin() as db:
+            process_calls(db, datetime.now(UTC))
+    assert client.get("/api/v1/notifications/unread-count", headers=staff).json() == {"unread_count": 1}
+    prefs = "/api/v1/notifications/preferences"
+    assert client.get(prefs, headers=student).json() == {"whatsapp": False, "lesson_reminders": True}
+    assert client.put(prefs, headers=student, json={"whatsapp": True}).status_code == 200
+    assert client.get(path, headers=staff).json()[0]["whatsapp_url"].startswith("https://wa.me/919876543210?")
+    data = {"status": "failed", "outcome": "Busy tone"}
+    assert client.patch(call_path, headers=coach, json=data).status_code == 404
+    assert client.patch(call_path, headers=student, json=data).status_code == 403
+    for _ in range(2):
+        assert client.patch(call_path, headers=staff, json=data).json()["outcome"] == "Busy tone"
+    assert client.get(path, headers=student).json()[0]["outcome"] is None
+    data["status"] = "completed"
+    assert client.patch(call_path, headers=staff, json=data).status_code == 409
+
+
+def test_delivery_worker_retry_and_consent_withdrawal(client, db_session_factory):
+    from datetime import UTC, datetime, timedelta
+
+    from app.modules.notifications.models import NotificationDelivery, Preference
+    from app.modules.notifications.service import dispatch_pending
+
+    class Gateway:
+        provider_name = "test"
+        channel = "whatsapp"
+        is_enabled = True
+        sends = 0
+
+        def send(self, message):
+            self.sends += 1
+            raise RuntimeError("sensitive vendor response")
+
+    adapter = Gateway()
+    adapter_registry.register(adapter)
+    with db_session_factory.begin() as db:
+        db.add(Preference(user_id=7, whatsapp=True))
+    with db_session_factory.begin() as db:
+        stage_notification(db, NotificationCreate(
+            recipient_user_id="7", event_type="lesson_booking", title="Booking", body="Review",
+            dedupe_key="lesson-7", channels=["whatsapp"]))
+    assert not adapter.sends
+    now = datetime.now(UTC)
+    with db_session_factory.begin() as db:
+        assert dispatch_pending(db, now=now) == 1
+    with db_session_factory.begin() as db:
+        assert dispatch_pending(db, now=now) == 0
+        db.get(Preference, 7).whatsapp = False
+    with db_session_factory.begin() as db:
+        assert dispatch_pending(db, now=now + timedelta(minutes=2)) == 1
+    with db_session_factory.begin() as db:
+        row = db.scalar(select(NotificationDelivery))
+        assert row.next_attempt_at is None
+        assert [r["status"] for r in row.history] == ["failed", "skipped"]
+        assert adapter.sends == 1
+
+
+def test_lesson_reminders_and_scheduling_receipts(db_session_factory, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.modules.notifications import worker
+    from app.modules.notifications.models import Preference
+    from app.modules.scheduling.models import Booking, SchedulingEvent
+
+    now = datetime.now(UTC)
+    with db_session_factory.begin() as db:
+        db.add(Preference(user_id=8, lesson_reminders=False))
+        db.add(Booking(id=6, student_id=7, instructor_id=8, category="four_wheeler", vehicle_id=1,
+                       kind="practical", start_at=now+timedelta(days=1), end_at=now+timedelta(hours=25)))
+        db.add(SchedulingEvent(booking_id=6, student_id=7, event_type="booking.confirmed"))
+    monkeypatch.setattr(worker, "SessionLocal", db_session_factory)
+    for _ in range(2):
+        worker.run(once=True)
+    with db_session_factory() as db:
+        rows = db.scalars(select(Notification)).all()
+        assert sorted((n.recipient_user_id, n.event_type) for n in rows) == [
+            ("7", "lesson_reminder"), ("8", "lesson_booking")]

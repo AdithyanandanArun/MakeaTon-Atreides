@@ -7,10 +7,15 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.api.contracts import Page
 from app.api.dependencies import DatabaseSession
-from app.api.learning import CurrentUser
+from app.api.learning import (
+    STAFF_ROLES,
+    AuthenticatedUser,
+    CurrentUser,
+    assert_student_self_or_staff,
+    require_roles,
+)
 from app.core.pagination import Pagination
-from app.api.learning import AuthenticatedUser, STAFF_ROLES, require_roles
-from app.modules.notifications import service
+from app.modules.notifications import calls, service
 from app.modules.notifications.schemas import (
     AdapterStatusRead,
     NotificationCreate,
@@ -21,6 +26,7 @@ from app.modules.notifications.schemas import (
 )
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
+router.include_router(calls.router)
 
 StaffUser = Annotated[AuthenticatedUser, Depends(require_roles(*STAFF_ROLES))]
 
@@ -31,7 +37,7 @@ def list_my_notifications(
     actor: CurrentUser,
     pagination: Annotated[Pagination, Depends()],
     unread_only: bool = Query(default=False),
-    event_type: NotificationEventType | None = Query(default=None),
+    event_type: NotificationEventType | None = None,
 ) -> Page[NotificationRead]:
     """Return paginated in-app notifications for the authenticated user."""
     return service.list_user_notifications(
@@ -79,6 +85,7 @@ def emit_notification_event(
     actor: StaffUser,
 ) -> NotificationEmitResponse:
     """Emit an idempotent domain notification or reminder with optional external channel dispatch."""
+    assert_student_self_or_staff(actor, payload.recipient_user_id)
     return service.emit_notification(db, payload, created_by=actor.user_id)
 
 

@@ -16,6 +16,10 @@ class NotificationEventType(StrEnum):
     INSTRUCTOR_REASSIGNMENT = "instructor_reassignment"
     TEST_APPOINTMENT = "test_appointment"
     PAYMENT_REMINDER = "payment_reminder"
+    FLEET_ALERT = "fleet_alert"
+    CALLBACK = "callback"
+    LESSON_REMINDER = "lesson_reminder"
+    LESSON_RESCHEDULED = "lesson_rescheduled"
 
 
 class ExternalChannel(StrEnum):
