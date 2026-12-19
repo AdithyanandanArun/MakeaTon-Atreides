@@ -93,7 +93,7 @@ export default function Matching({ user, request }) {
 
   return <section className="workspace" aria-labelledby="matching-title">
     <h2 id="matching-title">Matching preferences</h2>
-    <p>Tell us what works for lessons. Scheduling uses these preferences when suggesting matches.</p>
+    <p>Tell us what works for lessons. Suggestions and automatic shared-turn allocations check your time, instructor, and transmission preferences; if no compatible match is available, choose another time or ask staff for help.</p>
     {office && <>
       <form onSubmit={search}>
         <label>Find a learner by name<input value={query} onChange={e => setQuery(e.target.value)} required maxLength={120} /></label>

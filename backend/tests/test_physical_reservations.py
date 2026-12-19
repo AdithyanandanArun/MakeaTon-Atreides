@@ -26,6 +26,7 @@ def db(monkeypatch):
     policy = SimpleNamespace(car_minutes=45, scooter_minutes=30, refresher_minutes=60,
                              car_capacity=3, scooter_capacity=1, turnaround_minutes=5, cancellation_minutes=180)
     monkeypatch.setattr(service, "_physical_policy", lambda db: policy)
+    monkeypatch.setattr(service, "_matching_preferences", lambda *args: (SimpleNamespace(active=False, mismatches=lambda *args: []), True))
     monkeypatch.setattr(service, "_validate_window", lambda *a, **k: None)
     monkeypatch.setattr(service, "_check_physical_window", lambda *a, **k: None)
     monkeypatch.setattr(service, "_validate_student", lambda *a, **k: None)

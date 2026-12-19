@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from app.modules.notifications.service import notify_student
 from sqlalchemy.orm import Session
@@ -91,6 +91,10 @@ def _physical_policy(db):
         from types import SimpleNamespace
         return SimpleNamespace(car_minutes=45, scooter_minutes=30, refresher_minutes=60, car_capacity=3, scooter_capacity=1, turnaround_minutes=0)
     return get_policy(db)
+
+
+def _travel_minutes(policy, direction: str) -> int:
+    return int(getattr(policy, f"travel_{direction}_minutes", 0))
 
 
 def _aware(value):
@@ -369,9 +373,11 @@ def _validate_resources(
     start_at: datetime,
     end_at: datetime,
     omit_booking_id: int | None = None,
+    physical_start_at: datetime | None = None,
     physical_end_at: datetime | None = None,
     omit_session_id: int | None = None,
 ) -> tuple[int, int | None]:
+    resource_start = physical_start_at or start_at
     resource_end = physical_end_at or end_at
     Vehicle, _Instructor = _external_models()
     if student_id is not None:
@@ -390,23 +396,27 @@ def _validate_resources(
             )
 
     if kind in ("trial", "practical") and instructor_id is None:
-        raise HTTPException(422, "Choose an instructor for a lesson.")
+        raise HTTPException(409, "No eligible instructor is available for this lesson.")
     if instructor_id is not None:
         from app.modules.instructors.service import eligible
 
-        # Serialize contenders for this instructor before choosing an automatic vehicle.
-        db.scalar(select(_Instructor.id).where(_Instructor.id == instructor_id).with_for_update())
-        if not eligible(db, instructor_id, category, start_at, resource_end):
+        # The no-op update is a row lock on PostgreSQL and a write reservation on
+        # SQLite, where SELECT FOR UPDATE is ignored. Hold it until the caller's
+        # booking transaction commits so a concurrent allocator sees this session.
+        db.execute(update(_Instructor).where(_Instructor.id == instructor_id).values(
+            active=_Instructor.active
+        ))
+        if not eligible(db, instructor_id, category, resource_start, resource_end):
             raise HTTPException(
                 409, "The instructor is unavailable for this category and time."
             )
         if _booking_conflict(
             db,
             instructor_id=instructor_id,
-            start_at=start_at,
+            start_at=resource_start,
             end_at=resource_end,
             omit_booking_id=omit_booking_id,
-        ) or _physical_conflict(db, start_at, resource_end, instructor_id=instructor_id, omit_session_id=omit_session_id):
+        ) or _physical_conflict(db, resource_start, resource_end, instructor_id=instructor_id, omit_session_id=omit_session_id):
             raise HTTPException(
                 409, "The instructor already has a booking during this time."
             )
@@ -429,16 +439,20 @@ def _validate_resources(
         selected_vehicle = db.scalar(vehicle_query)
         if selected_vehicle is None:
             raise HTTPException(404, "An active vehicle in the selected category was not found.")
-        if _booking_conflict(db, vehicle_id=vehicle_id, start_at=start_at, end_at=resource_end,
-                             omit_booking_id=omit_booking_id) or _physical_conflict(db, start_at, resource_end, vehicle_id=vehicle_id, omit_session_id=omit_session_id):
+        if _booking_conflict(db, vehicle_id=vehicle_id, start_at=resource_start, end_at=resource_end,
+                             omit_booking_id=omit_booking_id) or _physical_conflict(db, resource_start, resource_end, vehicle_id=vehicle_id, omit_session_id=omit_session_id):
             raise HTTPException(409, "That vehicle is already booked during this time.")
     else:
+        if student_id is not None and kind in ("trial", "practical"):
+            preferences, _ = _matching_preferences(db, student_id, start_at, end_at)
+            if preferences.vehicles is not None:
+                vehicle_query = vehicle_query.where(Vehicle.id.in_(preferences.vehicles))
         # Concurrent automatic allocations should choose different unlocked vehicles.
         overlap = select(Booking.id).where(
             Booking.vehicle_id == Vehicle.id, Booking.status.in_(ACTIVE_STATUSES),
-            Booking.start_at < resource_end, Booking.end_at > start_at,
+            Booking.start_at < resource_end, Booking.end_at > resource_start,
         )
-        physical_overlap = select(PhysicalReservation.session_id).where(PhysicalReservation.vehicle_id == Vehicle.id, PhysicalReservation.active.is_(True), PhysicalReservation.start_at < resource_end, PhysicalReservation.end_at > start_at)
+        physical_overlap = select(PhysicalReservation.session_id).where(PhysicalReservation.vehicle_id == Vehicle.id, PhysicalReservation.active.is_(True), PhysicalReservation.start_at < resource_end, PhysicalReservation.end_at > resource_start)
         if omit_session_id is not None:
             physical_overlap = physical_overlap.where(PhysicalReservation.session_id != omit_session_id)
         if omit_booking_id is not None:
@@ -449,14 +463,132 @@ def _validate_resources(
         raise HTTPException(409, "No vehicle is available for this category and time.")
     # Serialize allocation with breakdowns and document renewals, then recheck
     # on a fresh statement after any lock wait.
-    db.scalar(select(Vehicle.id).where(Vehicle.id == selected_vehicle.id).with_for_update())
+    db.execute(update(Vehicle).where(Vehicle.id == selected_vehicle.id).values(
+        active=Vehicle.active
+    ))
     if not db.scalar(select(Vehicle.id).where(
         Vehicle.id == selected_vehicle.id, Vehicle.category == category, eligible_vehicle(resource_end)
     )):
         raise HTTPException(409, "Vehicle eligibility changed. Choose a different slot.")
-    if _physical_conflict(db, start_at, resource_end, vehicle_id=selected_vehicle.id, omit_session_id=omit_session_id):
+    if _physical_conflict(db, resource_start, resource_end, vehicle_id=selected_vehicle.id, omit_session_id=omit_session_id):
         raise HTTPException(409, "That vehicle is already booked during this time.")
     return selected_vehicle.id, instructor_id
+
+
+def _matching_preferences(db: Session, student_id: int, start_at: datetime, end_at: datetime):
+    account = db.get(Account, student_id)
+    windows = (account.preferred_windows or []) if account else []
+    preferences = SlotPreferences(db, student_id, windows)
+    zone = _timezone(settings_for(db)["timezone_name"])
+    preferred_time = matches_preferred_time(preferences.windows, start_at, end_at, zone)
+    return preferences, preferred_time
+
+
+def _automatic_resource_pairs(
+    db: Session,
+    *,
+    student_id: int,
+    category: str,
+    start_at: datetime,
+    end_at: datetime,
+    physical_start_at: datetime,
+    physical_end_at: datetime,
+    instructor_id: int | None,
+    vehicle_id: int | None,
+) -> list[tuple[int, int | None]]:
+    """Return deterministic, preference-compatible resource pairs for a lesson."""
+    if instructor_id is not None and vehicle_id is not None:
+        # An explicit staff/student choice is intentional; preferences guide
+        # suggestions and automatic assignment rather than blocking overrides.
+        return [(instructor_id, vehicle_id)]
+    policy = _physical_policy(db)
+    if instructor_id is None:
+        calendar = InstructorCalendar(db, physical_start_at, physical_end_at)
+        instructors = [
+            ident for ident in sorted(calendar.instructors)
+            if ident not in policy.emergency_instructor_ids
+            and calendar.eligible(ident, category, physical_start_at, physical_end_at)
+        ]
+    else:
+        instructors = [instructor_id]
+
+    preferences, preferred_time = _matching_preferences(
+        db, student_id, start_at, end_at
+    )
+    # Keep automatic selection inside the SKIP LOCKED query. Expanding every
+    # car into an explicit vehicle ID would make all requests wait on car one.
+    pairs = [
+        (coach, vehicle_id)
+        for coach in instructors
+        if (not preferences.windows or preferred_time)
+        and (preferences.coaches is None or coach in preferences.coaches)
+        and (vehicle_id is None or preferences.vehicles is None or vehicle_id in preferences.vehicles)
+    ]
+    if not pairs and preferences.active:
+        raise HTTPException(
+            409, "No available resources satisfy the learner's matching preferences."
+        )
+    return sorted(pairs, key=lambda pair: (pair[0], pair[1]))
+
+
+def _matching_shared_session(
+    db: Session,
+    user: Account,
+    request: BookingCreate,
+    student_id: int,
+) -> Booking | None:
+    """Join a compatible session at the requested anchor before allocating new resources."""
+    if request.kind not in ("trial", "practical"):
+        return None
+    session_key = func.coalesce(Booking.session_id, Booking.id)
+    candidate_ids = db.scalars(
+        select(session_key)
+        .join(PhysicalReservation, PhysicalReservation.session_id == session_key)
+        .where(
+            PhysicalReservation.active.is_(True),
+            PhysicalReservation.capacity > 1,
+            PhysicalReservation.turn_minutes == int((request.end_at - request.start_at).total_seconds() // 60),
+            PhysicalReservation.start_at <= request.start_at,
+            PhysicalReservation.end_at > request.start_at,
+            Booking.category == request.category,
+            Booking.kind == request.kind,
+        )
+        .group_by(session_key, PhysicalReservation.start_at, PhysicalReservation.end_at,
+                  PhysicalReservation.capacity, PhysicalReservation.turn_minutes)
+        .having(func.min(Booking.start_at) == request.start_at)
+        .order_by(session_key)
+    ).all()
+    for session_id in candidate_ids:
+        seats = db.scalars(select(Booking).where(
+            session_key == session_id, Booking.status.in_(ACTIVE_STATUSES)
+        ).order_by(Booking.start_at, Booking.id)).all()
+        if not seats or any(
+            (seat.category, seat.kind, seat.route_id)
+            != (request.category, request.kind, request.route_id)
+            for seat in seats
+        ):
+            continue
+        if request.instructor_id is not None and seats[0].instructor_id != request.instructor_id:
+            continue
+        if request.vehicle_id is not None and seats[0].vehicle_id != request.vehicle_id:
+            continue
+        try:
+            with db.begin_nested():
+                return join_session(
+                    db,
+                    user,
+                    session_id,
+                    SessionJoin(
+                        student_id=student_id if user.role in ("manager", "staff") else None,
+                        pickup=request.pickup,
+                        dropoff=request.dropoff,
+                        note=request.note,
+                    ),
+                )
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+    return None
 
 
 def _guard_provisional(db, student_id, category):
@@ -488,25 +620,84 @@ def create_booking(db: Session, user: Account, request: BookingCreate) -> Bookin
         request.refresher,
     )
     policy = _physical_policy(db)
-    capacity = (policy.car_capacity if request.category == "four_wheeler" else policy.scooter_capacity) if request.kind == "practical" and not request.refresher else 1
+    capacity = seat_capacity(
+        request.category, request.kind, request.start_at, request.end_at
+    )
     turn_minutes = int((request.end_at - request.start_at).total_seconds() // 60)
     buffer = policy.turnaround_minutes
-    physical_end = request.start_at + timedelta(minutes=capacity * turn_minutes + max(0, capacity - 1) * buffer)
-    _check_physical_window(db, request.start_at, physical_end, request.category)
-    selected_vehicle_id, instructor_id = _validate_resources(
-        db,
-        kind=request.kind,
-        category=request.category,
-        student_id=student_id,
-        instructor_id=request.instructor_id,
-        vehicle_id=request.vehicle_id,
-        route_id=request.route_id,
-        pickup=request.pickup,
-        dropoff=request.dropoff,
-        start_at=request.start_at,
-        end_at=request.end_at,
-        physical_end_at=physical_end,
+    teaching_end = request.start_at + timedelta(
+        minutes=capacity * turn_minutes + max(0, capacity - 1) * buffer
     )
+    physical_start = request.start_at - timedelta(minutes=_travel_minutes(policy, "before"))
+    physical_end = teaching_end + timedelta(minutes=_travel_minutes(policy, "after"))
+    _check_physical_window(db, request.start_at, teaching_end, request.category)
+
+    # Reuse an open, compatible peak session first. The reservation row is locked
+    # by join_session before it checks the free turn, so a concurrent request can
+    # neither overfill it nor claim the same turn.
+    # Explicit resource selections promise the exact turn shown to the learner.
+    if student_id is not None and capacity > 1 and request.instructor_id is None and request.vehicle_id is None:
+        # No session row exists for the first request. Serialize discovery at
+        # this category and instant so peers see the newly committed seats.
+        if db.get_bind().dialect.name == "postgresql":
+            key = f"firstgear:session:{request.category}:{int(request.start_at.timestamp())}"
+            db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+        shared = _matching_shared_session(db, user, request, student_id)
+        if shared is not None:
+            return shared
+
+    if request.kind in ("trial", "practical") and student_id is not None:
+        pairs = _automatic_resource_pairs(
+            db,
+            student_id=student_id,
+            category=request.category,
+            start_at=request.start_at,
+            end_at=request.end_at,
+            physical_start_at=physical_start,
+            physical_end_at=physical_end,
+            instructor_id=request.instructor_id,
+            vehicle_id=request.vehicle_id,
+        )
+        if not pairs:
+            raise HTTPException(409, "No compatible instructor and vehicle are available.")
+    else:
+        pairs = [(request.instructor_id, request.vehicle_id)]
+
+    last_conflict = None
+    selected_vehicle_id = instructor_id = None
+    for candidate_instructor, candidate_vehicle in pairs:
+        try:
+            selected_vehicle_id, instructor_id = _validate_resources(
+                db,
+                kind=request.kind,
+                category=request.category,
+                student_id=student_id,
+                instructor_id=candidate_instructor,
+                vehicle_id=candidate_vehicle,
+                route_id=request.route_id,
+                pickup=request.pickup,
+                dropoff=request.dropoff,
+                start_at=request.start_at,
+                end_at=request.end_at,
+                physical_start_at=physical_start,
+                physical_end_at=physical_end,
+            )
+            break
+        except HTTPException as exc:
+            if exc.status_code != 409 or len(pairs) == 1:
+                raise
+            last_conflict = exc
+            # Another transaction may have created the matching peak session
+            # while this request waited for its instructor lock. Recheck before
+            # advancing to the next coach/vehicle pair.
+            if student_id is not None:
+                shared = _matching_shared_session(db, user, request, student_id)
+                if shared is not None:
+                    return shared
+    if selected_vehicle_id is None:
+        if last_conflict is not None:
+            raise last_conflict
+        raise HTTPException(409, "No compatible instructor and vehicle are available.")
     if request.kind == "practical":
         _guard_provisional(db, student_id, request.category)
     if request.kind == "test" and student_id is not None:
@@ -532,7 +723,7 @@ def create_booking(db: Session, user: Account, request: BookingCreate) -> Bookin
         # reservation and booking still share the same database transaction.
         db.flush()
         booking.session_id = booking.id  # first seat names the shared session
-        db.add(PhysicalReservation(session_id=booking.id, instructor_id=instructor_id, vehicle_id=selected_vehicle_id, start_at=request.start_at, end_at=physical_end, capacity=capacity, turn_minutes=turn_minutes, turnaround_minutes=buffer, active=True))
+        db.add(PhysicalReservation(session_id=booking.id, instructor_id=instructor_id, vehicle_id=selected_vehicle_id, start_at=physical_start, end_at=physical_end, capacity=capacity, turn_minutes=turn_minutes, turnaround_minutes=buffer, active=True))
         db.flush()
         if request.kind == "practical":
             reserve_credit, _settle_credit = _credit_service()
@@ -568,9 +759,16 @@ def join_session(db: Session, user: Account, session_id: int, request: SessionJo
     else:
         raise HTTPException(403, "This account cannot join a lesson.")
 
+    # SELECT FOR UPDATE is ignored by SQLite. A no-op update serializes seat
+    # selection on both supported databases and remains held through transaction
+    # commit, so simultaneous callers see the preceding committed seat.
+    db.execute(update(PhysicalReservation).where(
+        PhysicalReservation.session_id == session_id,
+        PhysicalReservation.active.is_(True),
+    ).values(active=PhysicalReservation.active))
     reservation = db.scalar(select(PhysicalReservation).where(
         PhysicalReservation.session_id == session_id, PhysicalReservation.active.is_(True)
-    ).with_for_update().execution_options(populate_existing=True))
+    ).execution_options(populate_existing=True))
     if reservation is None:
         raise HTTPException(404, "Shared lesson not found or no longer open.")
     key = func.coalesce(Booking.session_id, Booking.id)
@@ -580,7 +778,7 @@ def join_session(db: Session, user: Account, session_id: int, request: SessionJo
     seat = seats[0]
     if seat.kind not in ("trial", "practical") or seat.status != "confirmed":
         raise HTTPException(409, "This session cannot be joined.")
-    start = _aware(reservation.start_at)
+    start = _aware(db.scalar(select(func.min(Booking.start_at)).where(key == session_id)))
     if any(row.student_id == student_id for row in seats):
         raise HTTPException(409, "The student already has a seat in this session.")
     policy = _physical_policy(db)
@@ -602,10 +800,28 @@ def join_session(db: Session, user: Account, session_id: int, request: SessionJo
         _guard_provisional(db, student_id, seat.category)
     if _booking_conflict(db, student_id=student_id, start_at=turn_start, end_at=turn_end):
         raise HTTPException(409, "The student already has a booking during this time.")
-    _check_physical_window(db, start, _aware(reservation.end_at), seat.category)
+    preferences, preferred_time = _matching_preferences(
+        db, student_id, turn_start, turn_end
+    )
+    mismatches = preferences.mismatches(
+        seat.vehicle_id, seat.instructor_id, preferred_time
+    )
+    if mismatches:
+        raise HTTPException(
+            409,
+            "This shared turn does not match the learner's preferences: "
+            + ", ".join(mismatches)
+            + ".",
+        )
+    session_teaching_end = start + timedelta(
+        minutes=reservation.capacity * reservation.turn_minutes
+        + max(0, reservation.capacity - 1) * reservation.turnaround_minutes
+    )
+    _check_physical_window(db, start, session_teaching_end, seat.category)
     from app.modules.instructors.service import eligible
     Vehicle, _ = _external_models()
-    if not eligible(db, seat.instructor_id, seat.category, start, _aware(reservation.end_at)):
+    if not eligible(db, seat.instructor_id, seat.category,
+                    _aware(reservation.start_at), _aware(reservation.end_at)):
         raise HTTPException(409, "The instructor is unavailable for this session.")
     if not db.scalar(select(Vehicle.id).where(Vehicle.id == seat.vehicle_id, Vehicle.category == seat.category, eligible_vehicle(_aware(reservation.end_at)))):
         raise HTTPException(409, "The vehicle is no longer eligible for this session.")
@@ -639,15 +855,21 @@ def open_sessions(db: Session, *, range_start: datetime, range_end: datetime, ca
     """Future shared lessons with free seats. No other learner is identified."""
     key = func.coalesce(Booking.session_id, Booking.id)
     rows = db.execute(
-        select(key, func.min(Booking.id), func.count(Booking.id))
+        select(key, func.min(Booking.id), func.count(Booking.id), func.min(Booking.start_at))
         .join(PhysicalReservation, PhysicalReservation.session_id == key)
         .where(
             PhysicalReservation.active.is_(True), Booking.status.in_(ACTIVE_STATUSES), Booking.kind.in_(("trial", "practical")),
-            PhysicalReservation.start_at >= max(range_start, datetime.now(UTC)), PhysicalReservation.start_at < range_end,
+            Booking.start_at >= max(range_start, datetime.now(UTC)), Booking.start_at < range_end,
             *([Booking.category == category] if category else []),
         )
-        .group_by(key).order_by(func.min(Booking.start_at)).limit(200)
+        .group_by(key).order_by(func.min(Booking.start_at), key).limit(200)
     ).all()
+    session_ids = [row[0] for row in rows]
+    anchors = dict(db.execute(
+        select(key, func.min(Booking.start_at))
+        .where(key.in_(session_ids))
+        .group_by(key)
+    ).all()) if session_ids else {}
     first = {b.id: b for b in db.scalars(select(Booking).where(Booking.id.in_([r[1] for r in rows])))}
     from app.modules.fleet.models import Vehicle
 
@@ -656,7 +878,8 @@ def open_sessions(db: Session, *, range_start: datetime, range_end: datetime, ca
         Account.id.in_({b.instructor_id for b in first.values() if b.instructor_id})
     )).all())
     result = []
-    for session_id, first_id, taken in rows:
+    policy = _physical_policy(db)
+    for session_id, first_id, taken, first_start in rows:
         b = first[first_id]
         physical = db.get(PhysicalReservation, session_id)
         if physical is None or not physical.active:
@@ -665,7 +888,9 @@ def open_sessions(db: Session, *, range_start: datetime, range_end: datetime, ca
         if taken < total:
             result.append({
                 "session_id": session_id, "category": b.category, "kind": b.kind,
-                "start_at": physical.start_at, "end_at": physical.end_at, "instructor_id": b.instructor_id,
+                "start_at": anchors.get(session_id, first_start),
+                "end_at": _aware(physical.end_at) - timedelta(minutes=_travel_minutes(policy, "after")),
+                "instructor_id": b.instructor_id,
                 "instructor_name": names.get(b.instructor_id), "vehicle_id": b.vehicle_id,
                 "vehicle_plate": plates.get(b.vehicle_id), "route_id": b.route_id,
                 "seats_total": total, "seats_taken": taken, "seats_left": total - taken,
@@ -687,7 +912,7 @@ class ReleasedSlot:
     @classmethod
     def from_booking(cls, row: Booking):
         return cls(row.student_id, row.category, row.kind, row.instructor_id,
-                   row.vehicle_id, row.start_at, row.end_at)
+                   row.vehicle_id, _aware(row.start_at), _aware(row.end_at))
 
 
 def _other_active_seats(db: Session, booking: Booking) -> int:
@@ -703,18 +928,22 @@ def _other_active_seats(db: Session, booking: Booking) -> int:
 def _offer_waitlist(db: Session, booking: Booking | ReleasedSlot) -> None:
     if booking.kind not in ("trial", "practical") or booking.instructor_id is None:
         return
+    policy = _physical_policy(db)
+    start_at, end_at = _aware(booking.start_at), _aware(booking.end_at)
+    resource_start = start_at - timedelta(minutes=_travel_minutes(policy, "before"))
+    resource_end = end_at + timedelta(minutes=_travel_minutes(policy, "after"))
     # Invitations are not reservations. An intervening booking can fill the
     # slot, so never send a second overlapping offer for the same resources.
     if db.scalar(select(WaitlistEntry.id).where(
         WaitlistEntry.status == "offered",
-        WaitlistEntry.offered_start_at < booking.end_at,
-        WaitlistEntry.offered_end_at > booking.start_at,
+        WaitlistEntry.offered_start_at < resource_end,
+        WaitlistEntry.offered_end_at > resource_start,
         or_(WaitlistEntry.offered_vehicle_id == booking.vehicle_id,
             WaitlistEntry.preferred_instructor_id == booking.instructor_id),
     ).limit(1)) is not None:
         return
     zone = _timezone(settings_for(db)["timezone_name"])
-    booking_day = booking.start_at.astimezone(zone).date()
+    booking_day = start_at.astimezone(zone).date()
     candidates = (
         select(WaitlistEntry)
         .where(
@@ -732,31 +961,47 @@ def _offer_waitlist(db: Session, booking: Booking | ReleasedSlot) -> None:
     )
     candidate = None
     entries = db.execute(candidates.join(Account, Account.id == WaitlistEntry.student_id)
-                         .add_columns(Account.preferred_windows))
+                          .add_columns(Account.preferred_windows))
     for entry, windows in entries:
-        if windows and not matches_preferred_time(windows, booking.start_at, booking.end_at, zone):
+        if windows and not matches_preferred_time(windows, start_at, end_at, zone):
+            continue
+        preferences = SlotPreferences(db, entry.student_id, windows or [])
+        preferred_time = matches_preferred_time(
+            preferences.windows, start_at, end_at, zone
+        )
+        if preferences.mismatches(
+            booking.vehicle_id, booking.instructor_id, preferred_time
+        ):
             continue
         # A cancellation must succeed even if the slot or a waiting learner
         # is no longer eligible. Recheck everything again at acceptance.
         try:
-            _validate_window(booking.start_at, booking.end_at, booking.kind, db, booking.category,
-                             _is_refresher(booking.category, booking.start_at, booking.end_at))
-            _validate_student(db, entry.student_id, entry.kind, entry.category, booking.start_at)
+            _validate_window(start_at, end_at, booking.kind, db, booking.category,
+                             _is_refresher(booking.category, start_at, end_at))
+            _validate_student(db, entry.student_id, entry.kind, entry.category, start_at)
             _route_service()(db, entry.route_id, entry.category, entry.pickup, entry.dropoff,
-                             minutes=(booking.end_at - booking.start_at).total_seconds() / 60)
+                             minutes=(end_at - start_at).total_seconds() / 60)
         except HTTPException as exc:
             if exc.status_code not in (403, 404, 409, 422):
                 raise
             continue
-        if _booking_conflict(db, student_id=entry.student_id, instructor_id=booking.instructor_id,
-                             vehicle_id=booking.vehicle_id, start_at=booking.start_at, end_at=booking.end_at):
+        if _booking_conflict(db, student_id=entry.student_id,
+                             start_at=start_at, end_at=end_at):
+            continue
+        if _booking_conflict(db, instructor_id=booking.instructor_id,
+                             vehicle_id=booking.vehicle_id,
+                             start_at=resource_start, end_at=resource_end) or _physical_conflict(
+                                 db, resource_start, resource_end,
+                                 instructor_id=booking.instructor_id,
+                                 vehicle_id=booking.vehicle_id,
+                             ):
             continue
         from app.modules.instructors.service import eligible
         Vehicle, _ = _external_models()
-        if not eligible(db, booking.instructor_id, booking.category, booking.start_at, booking.end_at):
+        if not eligible(db, booking.instructor_id, booking.category, resource_start, resource_end):
             return
         if not db.scalar(select(Vehicle.id).where(Vehicle.id == booking.vehicle_id,
-                                                  eligible_vehicle(booking.end_at))):
+                                                  eligible_vehicle(end_at))):
             return
         candidate = db.scalar(select(WaitlistEntry).where(
             WaitlistEntry.id == entry.id, WaitlistEntry.status == "waiting",
@@ -768,23 +1013,23 @@ def _offer_waitlist(db: Session, booking: Booking | ReleasedSlot) -> None:
     if candidate.preferred_instructor_id is None:
         candidate.preferred_instructor_id = booking.instructor_id
     candidate.status = "offered"
-    candidate.offered_start_at = booking.start_at
-    candidate.offered_end_at = booking.end_at
+    candidate.offered_start_at = start_at
+    candidate.offered_end_at = end_at
     candidate.offered_vehicle_id = booking.vehicle_id
     notify_student(
         db,
         candidate.student_id,
         "lesson_booking",
         "A lesson slot is available",
-        f"A {booking.kind} slot is available on {booking.start_at.isoformat()}. Accept it to confirm.",
+        f"A {booking.kind} slot is available on {start_at.isoformat()}. Accept it to confirm.",
     )
     _event(
         db,
         "scheduling.waitlist_offer",
         student_id=candidate.student_id,
         waitlist_entry_id=candidate.id,
-        start_at=booking.start_at.isoformat(),
-        end_at=booking.end_at.isoformat(),
+        start_at=start_at.isoformat(),
+        end_at=end_at.isoformat(),
         category=booking.category,
     )
 
@@ -852,10 +1097,17 @@ def reschedule_booking(
     _validate_window(
         request.start_at, request.end_at, booking.kind, db, booking.category, refresher,
     )
-    physical_end = request.end_at
-    if reservation is not None:
-        physical_end = request.start_at + (_aware(reservation.end_at) - _aware(reservation.start_at))
-    _check_physical_window(db, request.start_at, physical_end, booking.category)
+    capacity = reservation.capacity if reservation is not None else 1
+    turn_minutes = reservation.turn_minutes if reservation is not None else int(
+        (request.end_at - request.start_at).total_seconds() // 60
+    )
+    turnaround = reservation.turnaround_minutes if reservation is not None else policy.turnaround_minutes
+    teaching_end = request.start_at + timedelta(
+        minutes=capacity * turn_minutes + max(0, capacity - 1) * turnaround
+    )
+    physical_start = request.start_at - timedelta(minutes=_travel_minutes(policy, "before"))
+    physical_end = teaching_end + timedelta(minutes=_travel_minutes(policy, "after"))
+    _check_physical_window(db, request.start_at, teaching_end, booking.category)
     revoke_home_approvals_for_booking(db, booking)
     selected_vehicle_id, instructor_id = _validate_resources(
         db,
@@ -874,6 +1126,7 @@ def reschedule_booking(
         start_at=request.start_at,
         end_at=request.end_at,
         omit_booking_id=booking.id,
+        physical_start_at=physical_start,
         physical_end_at=physical_end,
         omit_session_id=booking.session_id or booking.id,
     )
@@ -889,7 +1142,7 @@ def reschedule_booking(
     booking.instructor_id = instructor_id
     booking.journey_state = "scheduled"
     if reservation is not None:
-        reservation.start_at = request.start_at
+        reservation.start_at = physical_start
         reservation.end_at = physical_end
         reservation.vehicle_id = selected_vehicle_id
         reservation.instructor_id = instructor_id
@@ -1211,17 +1464,19 @@ def list_availability(
                     UTC
                 ) or slot_end > range_end.astimezone(UTC):
                     continue
-                capacity = (policy.car_capacity if category == "four_wheeler" else policy.scooter_capacity) if kind == "practical" and not refresher else 1
-                resource_end = slot_start + (slot_end - slot_start) * capacity + timedelta(minutes=max(0, capacity - 1) * policy.turnaround_minutes)
-                if resource_end > local_close.astimezone(UTC):
+                capacity = seat_capacity(category, kind, slot_start, slot_end)
+                teaching_resource_end = slot_start + (slot_end - slot_start) * capacity + timedelta(minutes=max(0, capacity - 1) * policy.turnaround_minutes)
+                if teaching_resource_end > local_close.astimezone(UTC):
                     continue
+                resource_start = slot_start - timedelta(minutes=_travel_minutes(policy, "before"))
+                resource_end = teaching_resource_end + timedelta(minutes=_travel_minutes(policy, "after"))
                 occupied = reservations.overlaps(slot_start, slot_end)
                 if student_id is not None and (
                     any(row.student_id == student_id for row in occupied)
                     or any(a < slot_end and b > slot_start for a, b in reservations.other_sessions)
                 ):
                     continue
-                resource_occupied = reservations.overlaps(slot_start, resource_end)
+                resource_occupied = reservations.overlaps(resource_start, resource_end)
                 busy_instructors = {row.instructor_id for row in resource_occupied}
                 busy_vehicles = {row.vehicle_id for row in resource_occupied}
                 preferred_time = matches_preferred_time(preferred_windows, slot_start, slot_end, zone)
@@ -1230,7 +1485,7 @@ def list_availability(
                 for assigned_instructor in instructor_ids:
                     if assigned_instructor is not None and (
                         assigned_instructor in busy_instructors
-                        or not calendar.eligible(assigned_instructor, category, slot_start, resource_end)
+                        or not calendar.eligible(assigned_instructor, category, resource_start, resource_end)
                     ):
                         continue
                     for vehicle in vehicles:
@@ -1395,15 +1650,28 @@ def accept_waitlist_offer(
         or entry.offered_vehicle_id != vehicle_id
     ):
         raise HTTPException(409, "This waitlist entry has no open offer.")
+    preferences, preferred_time = _matching_preferences(
+        db, entry.student_id, _aware(entry.offered_start_at), _aware(entry.offered_end_at)
+    )
+    mismatches = preferences.mismatches(
+        vehicle_id, entry.preferred_instructor_id, preferred_time
+    )
+    if mismatches:
+        raise HTTPException(
+            409,
+            "This waitlist offer no longer matches the learner's preferences: "
+            + ", ".join(mismatches)
+            + ".",
+        )
     booking = create_booking(
         db,
         actor,
         BookingCreate(
             category=entry.category,
             kind=entry.kind,
-            refresher=_is_refresher(entry.category, entry.offered_start_at, entry.offered_end_at),
-            start_at=entry.offered_start_at,
-            end_at=entry.offered_end_at,
+            refresher=_is_refresher(entry.category, _aware(entry.offered_start_at), _aware(entry.offered_end_at)),
+            start_at=_aware(entry.offered_start_at),
+            end_at=_aware(entry.offered_end_at),
             instructor_id=entry.preferred_instructor_id,
             vehicle_id=vehicle_id,
             route_id=entry.route_id,
@@ -1551,6 +1819,12 @@ def reallocate_bookings(
             {b.session_id or b.id for b in rows}
         )).order_by(PhysicalReservation.session_id).with_for_update()
     )}
+    session_anchors = {
+        key: db.scalar(select(func.min(Booking.start_at)).where(
+            func.coalesce(Booking.session_id, Booking.id) == key
+        ))
+        for key in reservations
+    }
     for reservation in reservations.values():
         reservation.active = False
     # Hide the batch's previous reservations in this transaction so assignments
@@ -1570,11 +1844,19 @@ def reallocate_bookings(
         )
         reservation = reservations.get(row.session_id or row.id)
         shift = _aware(start_at) - _aware(row.start_at)
-        anchor = _aware(reservation.start_at) + shift if reservation else start_at
+        session_key = row.session_id or row.id
+        anchor = _aware(session_anchors[session_key]) + shift if reservation else start_at
         # The physical start is on the timetable grid. Later turns need not be.
         _validate_window(anchor, anchor + (end_at - start_at), row.kind, db, row.category,
                          _is_refresher(row.category, row.start_at, row.end_at))
-        resource_end = _aware(reservation.end_at) + shift if reservation else end_at
+        resource_start = _aware(reservation.start_at) + shift if reservation else (
+            start_at - timedelta(minutes=_travel_minutes(_physical_policy(db), "before"))
+        )
+        resource_end = _aware(reservation.end_at) + shift if reservation else (
+            end_at + timedelta(minutes=_travel_minutes(_physical_policy(db), "after"))
+        )
+        teaching_end = resource_end - timedelta(minutes=_travel_minutes(_physical_policy(db), "after"))
+        _check_physical_window(db, anchor, teaching_end, row.category)
         vehicle_id, instructor_id = _validate_resources(
             db,
             kind=row.kind,
@@ -1588,6 +1870,7 @@ def reallocate_bookings(
             start_at=start_at,
             end_at=end_at,
             omit_booking_id=row.id,
+            physical_start_at=resource_start,
             physical_end_at=resource_end,
         )
         row.start_at = start_at
@@ -1614,7 +1897,11 @@ def reallocate_bookings(
             shift, coach, vehicle = moved.pop()
             reservation.start_at = _aware(reservation.start_at) + shift
             reservation.end_at = _aware(reservation.end_at) + shift
-            _check_physical_window(db, reservation.start_at, reservation.end_at, seats[0].category)
+            anchor = _aware(session_anchors[key]) + shift
+            teaching_end = reservation.end_at - timedelta(
+                minutes=_travel_minutes(_physical_policy(db), "after")
+            )
+            _check_physical_window(db, anchor, teaching_end, seats[0].category)
             if _physical_conflict(db, reservation.start_at, reservation.end_at, coach, vehicle, key):
                 raise HTTPException(409, "Replacement conflicts with an existing session.")
             reservation.instructor_id = coach
@@ -1694,8 +1981,11 @@ def capacity_report(
         select(Vehicle).where(eligible_vehicle(range_start), Vehicle.category == category)
     ).all()
     expiry = dict(db.execute(document_limits()).all())
-    calendar = InstructorCalendar(db, range_start, range_end)
-    reservations = Reservations(db, range_start, range_end)
+    policy = _physical_policy(db)
+    resource_range_start = range_start - timedelta(minutes=_travel_minutes(policy, "before"))
+    resource_range_end = range_end + timedelta(minutes=_travel_minutes(policy, "after"))
+    calendar = InstructorCalendar(db, resource_range_start, resource_range_end)
+    reservations = Reservations(db, resource_range_start, resource_range_end)
     active_waitlist = db.execute(
         select(WaitlistEntry, Account.preferred_windows)
         .join(Account, Account.id == WaitlistEntry.student_id)
@@ -1708,7 +1998,6 @@ def capacity_report(
         )
     ).all()
 
-    policy = _physical_policy(db) if not schedules else None
     periods: list[dict] = []
     current_day = local_start
     now = datetime.now(UTC)
@@ -1742,15 +2031,17 @@ def capacity_report(
                 ):
                     continue
 
-                compatible_vehicles = [v for v in vehicles if expiry.get(v.id, date.max) >= last_day(end_at)]
-                occupied = reservations.overlaps(start_at, end_at)
+                resource_start = start_at - timedelta(minutes=_travel_minutes(policy, "before"))
+                resource_end = end_at + timedelta(minutes=_travel_minutes(policy, "after"))
+                compatible_vehicles = [v for v in vehicles if expiry.get(v.id, date.max) >= last_day(resource_end)]
+                occupied = reservations.overlaps(resource_start, resource_end)
                 busy_vehicles = {row.vehicle_id for row in occupied}
                 compatible_capacity = len(compatible_vehicles)
                 available_capacity = sum(v.id not in busy_vehicles for v in compatible_vehicles)
                 if kind in ("trial", "practical"):
                     instructors = {
                         uid for uid in calendar.instructors
-                        if calendar.eligible(uid, category, start_at, end_at)
+                        if calendar.eligible(uid, category, resource_start, resource_end)
                     }
                     busy_instructors = {row.instructor_id for row in occupied}
                     compatible_capacity = min(compatible_capacity, len(instructors))
