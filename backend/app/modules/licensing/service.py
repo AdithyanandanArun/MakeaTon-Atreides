@@ -14,7 +14,7 @@ from app.modules.audit.service import record_change
 from app.modules.courses.models import CourseEnrolment
 from app.modules.documents import service as documents
 from app.modules.documents.models import Document, DocumentKind
-from app.modules.identity.models import Account
+from app.modules.identity.models import REGISTRATION_ROLES, Account, OperationsAccount
 from app.modules.instructors.service import SCHOOL
 from app.modules.licensing.models import (
     Application,
@@ -188,7 +188,7 @@ def schedule(db: Session, application: Application, data: Appointment, actor: Ac
         raise HTTPException(422, "Learner licence tests do not use a fleet reservation.")
     db.add(TestAttempt(
         application_id=application.id, number=(previous.number + 1 if previous else 1),
-        starts_at=data.starts_at, location=data.location,
+        starts_at=data.starts_at.astimezone(UTC), location=data.location,
         booking_id=reservation["id"] if reservation else None,
         vehicle_id=reservation["vehicle_id"] if reservation else None,
         instructor_id=reservation["instructor_id"] if reservation else None,
@@ -240,8 +240,11 @@ def issue(db: Session, application: Application, data: VerifyLicence, actor: Acc
     existing = db.get(IssuedLicence, application.id)
     if existing and all(getattr(existing, key) == value for key, value in data.model_dump().items()):
         return
-    if application.status != "passed":
+    attempt = latest_attempt(db, application)
+    if application.status != "passed" or not attempt or attempt.outcome != "passed":
         raise HTTPException(409, "A passing test result is required.")
+    if data.valid_from < as_utc(attempt.starts_at).astimezone(SCHOOL).date():
+        raise HTTPException(422, "The licence cannot start before the passing test date.")
     validate_validity(application.kind, data)
     current = documents.verified_documents(db, application.student_id)
     expected = DocumentKind.LEARNER_LICENCE if application.kind == LicenceKind.LEARNER else DocumentKind.DRIVING_LICENCE
@@ -363,19 +366,34 @@ def cancel(db: Session, application: Application, data: CancelAppointment, actor
 
 
 def stage_expiry_reminders(db: Session, today: date) -> int:
-    rows = db.execute(select(Application, IssuedLicence).join(IssuedLicence).where(
+    rows = db.execute(select(Application, IssuedLicence, OperationsAccount.id).join(IssuedLicence)
+                      .outerjoin(Account, (Application.responsible_id == Account.id) & Account.active
+                                 & Account.role.in_(REGISTRATION_ROLES))
+                      .outerjoin(OperationsAccount, (Account.operations_id == OperationsAccount.id)
+                                 & OperationsAccount.active).where(
         Application.status == "issued", IssuedLicence.valid_until.between(today, today + timedelta(days=14)),
     ))
     count = 0
-    for application, licence in rows:
+    for application, licence, staff_id in rows:
+        key = f"licence:{application.id}:expiry:{licence.valid_until}"
         _, duplicate = stage_notification(db, NotificationCreate(
             recipient_user_id=str(application.student_id), event_type="document_review",
             title="Licence expiry reminder",
             body=f"Your {application.category.replace('_', ' ')} {application.kind} licence expires "
                  f"on {licence.valid_until.isoformat()}. Contact the office to arrange renewal.",
-            dedupe_key=f"licence:{application.id}:expiry:{licence.valid_until}",
+            dedupe_key=key,
         ))
         count += int(not duplicate)
+        if staff_id is not None and staff_id != application.student_id:
+            _, duplicate = stage_notification(db, NotificationCreate(
+                recipient_user_id=str(staff_id), event_type="document_review",
+                title="Licence expiry reminder",
+                body=f"Student #{application.student_id}'s {application.kind} licence expires "
+                     f"on {licence.valid_until.isoformat()}. Follow up about renewal.",
+                payload={"application_id": application.id},
+                dedupe_key=f"{key}:staff:{staff_id}",
+            ))
+            count += int(not duplicate)
     return count
 
 

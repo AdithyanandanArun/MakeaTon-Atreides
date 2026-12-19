@@ -498,7 +498,7 @@ def submit_exam_attempt(
     attempt.score_pct = score_pct
     attempt.passed = not is_timed_out and score_pct >= exam.pass_score_pct
 
-    db.add_all(graded_answers)
+    attempt.answers = graded_answers
     if attempt.passed and exam_questions and exam_questions[0].get("full_paper", True):
         from app.modules.learning.service import (
             _is_resource_assigned_to_student,
@@ -511,13 +511,7 @@ def submit_exam_attempt(
                               payload=CompletionUpdate(status="completed"), actor=actor, graded=True)
     db.commit()
 
-    refreshed = db.scalar(
-        select(LearningExamAttempt)
-        .options(selectinload(LearningExamAttempt.answers))
-        .where(LearningExamAttempt.id == attempt.id)
-    )
-    assert refreshed is not None
-    return _build_attempt_result(refreshed, exam)
+    return _build_attempt_result(attempt, exam)
 
 
 def get_attempt_detail(

@@ -454,6 +454,18 @@ def batch_assign(db: Session, payload: BatchAssignment, actor: AuthenticatedUser
     return assignments
 
 
+def _course_recipients(db: Session, course_id: str) -> set[str]:
+    recipients = set(db.scalars(select(LearningCourseEnrolment.student_id).filter_by(
+        course_id=course_id, status=EnrolmentStatus.ACTIVE.value,
+    )))
+    if re.fullmatch(r"[1-9][0-9]{0,9}", course_id):
+        for model, required_status in ((Registration, "approved"), (CourseEnrolment, "active")):
+            recipients.update(str(uid) for uid in db.scalars(
+                select(model.student_id).filter_by(course_id=int(course_id), status=required_status)
+            ))
+    return recipients
+
+
 def create_assignment(
     db: Session, payload: AssignmentCreate, actor: AuthenticatedUser, *,
     booking_ids: list[int] | None = None, commit: bool = True,
@@ -500,8 +512,9 @@ def create_assignment(
         notes=payload.notes.strip() if payload.notes else None,
         assigned_by=actor.user_id,
     )
-    if student_id:
-        notify_student(db, student_id, "resource_assignment", "Learning material assigned", resource.title + ".")
+    recipients = {student_id} if student_id else _course_recipients(db, course_id)
+    for recipient in recipients:
+        notify_student(db, recipient, "resource_assignment", "Learning material assigned", resource.title + ".")
     db.add(assignment)
     try:
         db.flush()

@@ -63,9 +63,9 @@ def test_existing_licence_eligibility_wait_reminders_and_renewal(school):
         service.require_test_window(db, 1, data.category, data.valid_from + timedelta(days=29))
     today = data.valid_from + timedelta(days=30)
     service.require_test_window(db, 1, data.category, today)
-    assert service.stage_expiry_reminders(db, today) == 1
+    assert service.stage_expiry_reminders(db, today) == 2
     assert service.stage_expiry_reminders(db, today) == 0
-    assert len(db.scalars(select(Notification)).all()) == 1
+    assert sorted(db.scalars(select(Notification.recipient_user_id))) == ["1", "2"]
     db.get(IssuedLicence, first.id).valid_until = today - timedelta(days=1)
     db.commit()
     renewed = service.record_existing(db, student, licence(db, actor), actor)

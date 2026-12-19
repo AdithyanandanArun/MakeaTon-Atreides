@@ -14,6 +14,7 @@ from app.modules.fleet.service import due_alerts
 from app.modules.identity.models import OperationsAccount
 from app.modules.licensing.models import Application, TestAttempt
 from app.modules.scheduling.models import Booking, SchedulingEvent, SchedulingSettings
+from app.modules.scheduling.special import SpecialSession
 
 from .models import Call, EventReceipt, Preference
 from .schemas import NotificationCreate
@@ -60,7 +61,7 @@ def process_events(db: Session):
             recipients.add(booking.instructor_id)
             if kind == "booking.rescheduled":
                 recipients.add(booking.student_id)
-            if kind == "booking.reallocated":
+            if kind in ("booking.reallocated", "booking.rescheduled"):
                 recipients.add(event.payload.get("previous", {}).get("instructor_id"))
             title = kind.replace(".", " ").capitalize()
             body = f"Review lesson #{booking.id} in your schedule."
@@ -87,18 +88,27 @@ def reminders(db: Session, now: datetime):
     staff = _staff(db)
     lessons = select(Booking).where(Booking.status == "confirmed", Booking.kind != "maintenance",
                                     Booking.start_at > now, Booking.start_at < end)
-    for row in db.scalars(lessons.execution_options(yield_per=100)):
-        start = row.start_at
+    special = select(SpecialSession).where(
+        SpecialSession.status == "reserved", SpecialSession.start_at > now, SpecialSession.start_at < end)
+
+    def lesson_alert(start, kind, recipients, key, **payload):
         local = (start if start.tzinfo else start.replace(tzinfo=UTC)).astimezone(zone)
-        for uid in (row.student_id, row.instructor_id):
+        for uid in recipients:
             if uid is None:
                 continue
             pref = db.get(Preference, uid)
             if pref and not pref.lesson_reminders:
                 continue
-            _emit(db, [uid], "lesson_reminder", f"lesson:{row.id}:{local.isoformat()}",
-                  "Upcoming lesson", f"{row.kind.title()} · {local:%d %b, %H:%M %Z}.",
-                  booking_id=row.id)
+            _emit(db, [uid], "lesson_reminder", f"{key}:{local.isoformat()}",
+                  "Upcoming lesson", f"{kind.title()} · {local:%d %b, %H:%M %Z}.", **payload)
+
+    for row in db.scalars(lessons.execution_options(yield_per=100)):
+        lesson_alert(row.start_at, row.kind, (row.student_id, row.instructor_id),
+                     f"lesson:{row.id}", booking_id=row.id)
+    for row in db.scalars(special.execution_options(yield_per=100)):
+        lesson_alert(row.start_at, row.session_type, (row.student_id,),
+                     f"special:{row.id}", special_session_id=row.id)
+
     exams = select(TestAttempt, Application.student_id).join(Application).where(
         TestAttempt.outcome.is_(None), TestAttempt.starts_at > now, TestAttempt.starts_at < end)
     for exam, student_id in db.execute(exams.execution_options(yield_per=100)):

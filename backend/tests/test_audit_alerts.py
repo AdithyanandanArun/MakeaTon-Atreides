@@ -1,4 +1,4 @@
-"""Phase 1 communications audit. Run with --runxfail to reproduce SPEC gaps."""
+"""Regression tests for callbacks, reminder recipients and worker retries."""
 
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -18,6 +18,7 @@ from app.modules.notifications.models import (
     EventReceipt,
     Notification,
     NotificationDelivery,
+    Preference,
 )
 from app.modules.notifications.schemas import NotificationCreate
 from app.modules.notifications.service import dispatch_pending, stage_notification
@@ -96,9 +97,6 @@ def test_callback_due_boundary_cancelled_and_restart(client, school):
         ) == [("3", due.json()["id"]), ("4", due.json()["id"])]
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="Callback creation ignores the retry key"
-)
 def test_callback_retry_creates_one_due_task(client, school):
     headers = {**base._auth("1", UserRole.STUDENT), "Idempotency-Key": "callback-001"}
     data = {"purpose": "callback", "scheduled_at": NOW.isoformat()}
@@ -108,6 +106,21 @@ def test_callback_retry_creates_one_due_task(client, school):
         worker.process_calls(db, NOW)
         recipients = sorted(db.scalars(select(Notification.recipient_user_id)))
     assert recipients == ["3", "4"]
+
+
+def test_immediate_callback_body_key_conflicts_and_creator_scope(client, school):
+    learner = base._auth("1", UserRole.STUDENT)
+    manager = base._auth("3", UserRole.MANAGER)
+    data = {"purpose": "callback", "idempotency_key": "immediate-1"}
+    first = client.post(CALLS, headers=learner, json=data)
+    assert first.status_code == 201
+    assert client.post(CALLS, headers=learner, json=data).json() == first.json()
+    changed = {**data, "scheduled_at": NOW.isoformat()}
+    assert client.post(CALLS, headers=learner, json=changed).status_code == 409
+    mismatch = {**learner, "Idempotency-Key": "another-key"}
+    assert client.post(CALLS, headers=mismatch, json=data).status_code == 422
+    other = client.post(CALLS, headers=manager, json={**data, "student_id": 1})
+    assert other.status_code == 201 and other.json()["id"] != first.json()["id"]
 
 
 def test_local_midnight_and_invoice_filters_across_restarts(school):
@@ -226,9 +239,6 @@ def test_provider_failure_backoff_and_inbox_survival(client, school):
     assert "private gateway detail" not in response.text
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="Expiry reminder omits responsible staff"
-)
 def test_learner_expiry_reaches_responsible_staff(school):
     owner = uuid4()
     with school.begin() as db:
@@ -268,29 +278,26 @@ def test_learner_expiry_reaches_responsible_staff(school):
 
 
 @pytest.mark.parametrize("kind", ["simulator", "theory"])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Reminder scan only covers regular bookings",
-)
 def test_next_day_special_session_reminder(school, kind):
     with school.begin() as db:
-        db.add(
-            SpecialSession(
-                student_id=1,
-                course_enrolment_id=1,
-                session_type=kind,
-                start_at=NOW + timedelta(days=1),
-                end_at=NOW + timedelta(hours=25),
-            )
-        )
+        for session_id, status in enumerate(("reserved", "cancelled", "completed"), 1):
+            db.add(SpecialSession(
+                id=session_id, student_id=1, course_enrolment_id=1, session_type=kind,
+                start_at=NOW + timedelta(days=1), end_at=NOW + timedelta(hours=25),
+                status=status,
+            ))
+        db.add(Preference(user_id=1, lesson_reminders=False))
     with school.begin() as db:
         worker.reminders(db, NOW)
-        assert db.scalar(
-            select(Notification).filter_by(
-                recipient_user_id="1", event_type="lesson_reminder"
-            )
-        )
+        assert db.scalar(select(Notification)) is None
+        db.get(Preference, 1).lesson_reminders = True
+    for _ in range(2):
+        with school.begin() as db:
+            worker.reminders(db, NOW)
+    with school() as db:
+        note = db.scalars(select(Notification)).one()
+        assert note.recipient_user_id == "1" and note.event_type == "lesson_reminder"
+        assert note.payload["special_session_id"] == 1 and kind.title() in note.body
 
 
 def test_worker_cadence_and_failure_isolation(monkeypatch, school):

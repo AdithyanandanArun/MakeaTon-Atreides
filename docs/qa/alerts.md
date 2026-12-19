@@ -1,28 +1,24 @@
-# Phase 1 communications audit
+# Communications regression checks
 
-Scope covers SPEC.md lines 39, 147, 209–210, 380–415, 491, 553 and 563. No application changes or external deliveries.
+Scope covers SPEC.md lines 39, 147, 209–210, 380–415, 491, 553 and 563.
 
 ## Reproduction
 
 From the repository root with the development environment installed, run
 
 ```sh
-source .venv/bin/activate
 cd backend
-export DATABASE_URL=sqlite://
-python -m pytest -q tests/test_audit_alerts.py tests/test_notifications.py -rx
-python -m pytest -q tests/test_audit_alerts.py --runxfail --tb=short
+DATABASE_URL=sqlite:// ../.venv/bin/python -m pytest -q tests/test_audit_alerts.py tests/test_notifications.py --tb=short
 ```
 
-The combined run produced **10 passes and 4 strict expected failures**. The second command exposed the same four failures with five passes in the new file. Both runs emitted a Starlette TestClient deprecation warning. Fixtures use in-memory SQLite, synthetic actors and direct model inserts. They exercise worker logic and HTTP handlers independently of PostgreSQL constraints and authentication.
+The baseline audit reproduced four failures and five passes with `--runxfail`. After the fixes, all 15 tests in the combined run passed without expected failures. Starlette emitted a TestClient deprecation warning. Fixtures use in-memory SQLite, synthetic actors and direct model inserts. They exercise worker logic and HTTP handlers independently of PostgreSQL constraints and production authentication.
 
-## Reproduced gaps
+## Fixed regressions
 
-| Impact | Variation and result | Code path |
-| --- | --- | --- |
-| Duplicate callbacks and staff work | Two identical student POSTs to `/api/v1/notifications/calls` with the same Idempotency-Key and timestamp both returned 201. One worker scan yielded recipients 3, 3, 4, 4. Each staff member should receive one alert for a retried request. | `notifications/calls.py::schedule_call` inserts a fresh call each time. `worker.process_calls` deduplicates by call ID. |
-| Missing licence expiry escalation | An issued learner licence expiring in 14 days alerted student 1 alone. The responsible active technical staff member, operations ID 4, received nothing. | `licensing/service.py::stage_expiry_reminders` addresses only the student. |
-| Missing simulator and theory reminders | Separate reserved simulator and theory sessions 24 hours ahead yielded zero lesson reminders for their learner. Both are booking types in SPEC lines 209–210. | `notifications/worker.py::reminders` reads regular Booking rows. SpecialSession uses a separate table. |
+- Callback creation accepts an optional `Idempotency-Key` header or `idempotency_key` JSON field. If both are present they must match (422 otherwise). Retrying the same request as the same creator returns the original call, including when the server assigned its timestamp. A changed request with that key returns 409. Different creators can reuse a key. Repeated requests generate one due task per active staff recipient. Unkeyed requests remain independent.
+- Migration `v2_alertfix` adds nullable key and request hash columns and a unique index on creator and key. An isolated SQLite upgrade and downgrade preserved two existing calls by the same creator.
+- The licensing service alerted both the learner and responsible active staff member for a learner licence expiring in 14 days.
+- Reserved simulator and theory sessions use the regular lesson reminder window and opt-out. Repeated scans produced one learner alert per eligible session. Cancelled and completed sessions were excluded.
 
 ## Passing checks
 
@@ -33,7 +29,9 @@ The combined run produced **10 passes and 4 strict expected failures**. The seco
 - A fake failing SMS adapter attempted at minutes 0, 1, 3, 7 and 15, then stopped. Repeated channel input produced one delivery row. The inbox survived without the vendor exception text.
 - Existing notification tests cover recipient isolation, read state, event deduplication, rollback, disabled channels, consent withdrawal, callback privacy, repeated outcomes and lesson opt-out.
 
-## Browser and code review
+## Historical baseline browser and code review
+
+These observations predate the fixes. The backend regression run did not repeat the browser checks.
 
 Mingle opened the local built frontend at `/calls` against a temporary SQLite API with a synthetic student identity. The page disclosed manual dialling and browser speech processing. Request callback showed Saved and a Scheduled card. Typing “course fees” offered Browse courses and prices and opened Courses. The destination reported an unavailable operations profile in this fixture, so price visibility remains unverified.
 
@@ -43,3 +41,5 @@ Mingle opened the local built frontend at `/calls` against a temporary SQLite AP
 - Enquiry follow-ups are available via the enquiries reminder query and dashboard. The callback worker scans explicit Call records. A lead follow-up timestamp alone does not schedule a Call in the reviewed paths.
 
 PostgreSQL concurrent claims, process crashes during a provider send, wall-clock daemon operation, and production account provisioning remain untested.
+
+The subsequent PostgreSQL reschedule test reproduced the previous-instructor gap. Only the student and new instructor received the event. The fix stores the original assignment before mutation, and includes that instructor in the deduplicated event recipients. The regression processes the queue twice and requires exactly three notices.

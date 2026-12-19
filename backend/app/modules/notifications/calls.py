@@ -1,11 +1,13 @@
 """Consent and manual call handoff. Private changes stay in the owning APIs."""
 import re
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.api.dependencies import DatabaseSession
 from app.api.learning import STAFF_ROLES, CurrentUser, UserRole
@@ -32,6 +34,7 @@ class ScheduleCall(BaseModel):
     booking_id: int | None = Field(default=None, gt=0)
     purpose: Literal["callback", "confirmation", "availability", "reschedule", "reminder", "enquiry"]
     scheduled_at: AwareDatetime | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"\S")
 
 
 class CloseCall(BaseModel):
@@ -82,10 +85,13 @@ def _read(db, actor, call_id=None, offset=0, limit=100):
         link = None
         if consent and 8 <= len(number) <= 15:
             link = f"https://wa.me/{number}?text=Hello%20from%20FirstGear.%20May%20we%20call%20you%3F"
+        scheduled = call.scheduled_at
+        if scheduled.tzinfo is None:
+            scheduled = scheduled.replace(tzinfo=UTC)
         results.append({
             "id": call.id, "student_id": call.student_id, "enquiry_id": call.enquiry_id,
             "student_name": name or lead_name, "booking_id": call.booking_id, "purpose": call.purpose,
-            "scheduled_at": call.scheduled_at, "status": call.status, "outcome": call.outcome if staff else None,
+            "scheduled_at": scheduled, "status": call.status, "outcome": call.outcome if staff else None,
             "phone": ("+" + number) if 8 <= len(number) <= 15 else None, "whatsapp_url": link,
         })
     return results
@@ -98,7 +104,10 @@ def list_calls(db: DatabaseSession, actor: CurrentUser, offset: int = Query(0, g
 
 
 @router.post("/calls", status_code=201)
-def schedule_call(data: ScheduleCall, db: DatabaseSession, actor: CurrentUser):
+def schedule_call(
+    data: ScheduleCall, db: DatabaseSession, actor: CurrentUser,
+    idempotency_key: str | None = Header(default=None, min_length=1, max_length=128, pattern=r"\S"),
+):
     _scope(actor)
     sid = data.student_id
     if actor.role == UserRole.STUDENT:
@@ -120,11 +129,32 @@ def schedule_call(data: ScheduleCall, db: DatabaseSession, actor: CurrentUser):
             actor.role == UserRole.INSTRUCTOR and booking.instructor_id != int(actor.user_id)
         ):
             raise HTTPException(404, "Booking not found for this learner.")
+    if idempotency_key and data.idempotency_key and idempotency_key != data.idempotency_key:
+        raise HTTPException(422, "The callback retry keys must match.")
+    key = idempotency_key or data.idempotency_key
+    creator = int(actor.user_id)
+    scheduled = data.scheduled_at.astimezone(UTC) if data.scheduled_at else None
+    request_hash = None
+    if key:
+        # Hash the requested time before assigning a server timestamp for immediate calls.
+        request = data.model_copy(update={"student_id": sid, "scheduled_at": scheduled})
+        request_hash = sha256(request.model_dump_json(exclude={"idempotency_key"}).encode()).hexdigest()
     call = Call(student_id=sid, enquiry_id=data.enquiry_id, booking_id=data.booking_id,
-                created_by=int(actor.user_id), purpose=data.purpose,
-                scheduled_at=data.scheduled_at or datetime.now(UTC))
+                created_by=creator, purpose=data.purpose, scheduled_at=scheduled or datetime.now(UTC),
+                idempotency_key=key, request_hash=request_hash)
     db.add(call)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        if not key:
+            raise
+        existing = db.scalar(select(Call).filter_by(created_by=creator, idempotency_key=key))
+        if not existing:
+            raise
+        if existing.request_hash != request_hash:
+            raise HTTPException(409, "Retry key already used for another call.") from None
+        return _read(db, actor, existing.id)[0]
     result = _read(db, actor, call.id)[0]
     db.commit()
     return result

@@ -1,7 +1,14 @@
 """Phase 1 SPEC §§12–15 and §22 probes using isolated SQLite fixtures."""
+# ruff: noqa: F811  # Pytest injects the imported fixtures by name.
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import HTTPException
+from learning_auth import create_access_token, learning_session  # noqa: F401
+from sqlalchemy import select
+from test_learning_exams import _auth, _seed_questions, client, db_session_factory  # noqa: F401
+from test_v2_licensing import licence, school  # noqa: F401
+
 from app.api.learning import UserRole
 from app.modules.licensing import service
 from app.modules.licensing.models import Application
@@ -9,12 +16,7 @@ from app.modules.licensing.schemas import Appointment, Result, VerifyLicence
 from app.modules.notifications.models import Notification
 from app.modules.notifications.worker import reminders
 from app.modules.scheduling.models import Booking
-from app.modules.students.models import Student
-from fastapi import HTTPException
-from learning_auth import create_access_token, learning_session  # noqa: F401
-from sqlalchemy import select
-from test_learning_exams import _auth, _seed_questions, client, db_session_factory  # noqa: F401
-from test_v2_licensing import licence, school  # noqa: F401
+from app.modules.students.models import Registration, Student
 
 LEARNING = "/api/v1/learning"
 SKILLS = "/api/v1/assessments"
@@ -72,8 +74,11 @@ def test_course_assignment_notifies_enrolled_learner(client, db_session_factory)
     manager, learner = _auth("24", UserRole.MANAGER), _auth("39", UserRole.STUDENT)
     with db_session_factory.begin() as db:
         db.add(Student(id=39, phone="9000000039"))
+        db.add(Registration(student_id=39, course_id=77, status="approved", category="four_wheeler"))
     enrollment = {"student_id": "39", "course_id": "77", "vehicle_category": "both"}
     assert client.post(f"{LEARNING}/enrolments", headers=manager, json=enrollment).status_code == 201
+    dropped = {**enrollment, "student_id": "40", "status": "dropped"}
+    assert client.post(f"{LEARNING}/enrolments", headers=manager, json=dropped).status_code == 201
     resource = client.post(f"{LEARNING}/resources", headers=manager, json={
         "title": "Crossing in rain", "resource_type": "traffic_rule",
         "content_body": "Allow extra stopping distance.",
@@ -83,7 +88,8 @@ def test_course_assignment_notifies_enrolled_learner(client, db_session_factory)
     items = client.get(f"{LEARNING}/students/39/resources", headers=learner).json()["items"]
     assert [item["resource"]["id"] for item in items] == [resource["id"]]
     with db_session_factory() as db:
-        assert db.scalar(select(Notification).filter_by(recipient_user_id="39", event_type="resource_assignment"))
+        recipients = db.scalars(select(Notification.recipient_user_id).filter_by(event_type="resource_assignment"))
+        assert list(recipients) == ["39"]
 
 
 def test_retest_history_and_issuance_pending(school):
@@ -126,13 +132,11 @@ def test_learner_issue_cannot_backdate_the_wait_period(school):
     service.schedule(db, application, Appointment(starts_at=when, location="Central"), actor)
     service.record_result(db, application, Result(attempt_number=1, outcome="passed"), actor)
     proof = VerifyLicence(**data.model_dump(exclude={"kind", "category"}))
-    try:
+    with pytest.raises(HTTPException, match="passing test date"):
         service.issue(db, application, proof, actor)
-    except HTTPException as error:
-        assert error.status_code in {409, 422}
-        return
-    service.require_test_window(db, student.id, data.category, data.valid_from + timedelta(days=30))
-    raise AssertionError("A learner who passed an hour ago already satisfies the 30-day wait")
+    issued_on = when.astimezone(service.SCHOOL).date()
+    service.issue(db, application, proof.model_copy(update={"valid_from": issued_on}), actor)
+    assert service.read_application(db, application).test_eligible_from == issued_on + timedelta(days=30)
 
 
 def test_rto_appointment_reaches_responsible_staff(school):
@@ -145,5 +149,24 @@ def test_rto_appointment_reaches_responsible_staff(school):
     service.schedule(db, application, Appointment(starts_at=when, location="West"), actor)
     reminders(db, when - timedelta(hours=12))
     db.commit()
-    recipients = set(db.scalars(select(Notification.recipient_user_id).filter_by(event_type="test_appointment")))
-    assert {str(student.id), str(actor.operations_id)} <= recipients
+    reminders(db, when - timedelta(hours=12))
+    db.commit()
+    recipients = db.scalars(select(Notification.recipient_user_id).filter_by(
+        event_type="test_appointment", title="Upcoming RTO appointment",
+    ))
+    assert sorted(recipients) == sorted([str(student.id), str(actor.operations_id)])
+
+
+def test_replaced_identity_proof_no_longer_satisfies_checklist(school):
+    from app.modules.documents.models import Document
+    from app.modules.documents.service import current_documents, verified_documents
+
+    db, actor, student = school
+    now = datetime.now(UTC)
+    for age, status in [(2, "verified"), (1, "pending")]:
+        db.add(Document(student_id=student.id, uploader_id=actor.id, kind="identity",
+                        filename=f"{age}.pdf", content=b"fixture", media_type="application/pdf",
+                        created_at=now - timedelta(days=age), status=status))
+    db.commit()
+    assert current_documents(db, student.id)["identity"].status == "pending"
+    assert "identity" not in verified_documents(db, student.id)

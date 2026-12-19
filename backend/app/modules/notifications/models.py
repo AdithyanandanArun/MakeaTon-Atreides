@@ -111,6 +111,7 @@ class Call(Base):
     __tablename__ = "communication_calls"
     __table_args__ = (
         Index("ix_calls_status_due", "status", "scheduled_at"),
+        Index("uq_calls_creator_key", "created_by", "idempotency_key", unique=True),
         CheckConstraint("status IN ('scheduled','completed','failed','cancelled')", name="call_status"),
         CheckConstraint("(student_id IS NULL) <> (enquiry_id IS NULL)", name="call_target"),
     )
@@ -120,6 +121,8 @@ class Call(Base):
     enquiry_id: Mapped[int | None] = mapped_column(ForeignKey("enquiries.id"), index=True)
     booking_id: Mapped[int | None] = mapped_column(ForeignKey("bookings.id"))
     created_by: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id"))
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    request_hash: Mapped[str | None] = mapped_column(String(64))
     purpose: Mapped[str] = mapped_column(String(25))
     scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(20), default="scheduled")
