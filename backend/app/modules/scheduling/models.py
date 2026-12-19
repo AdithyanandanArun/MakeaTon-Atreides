@@ -46,6 +46,9 @@ class Booking(Base):
             "journey_state IN ('scheduled', 'en_route', 'arrived', 'in_progress', 'completed', 'cancelled', 'no_show')",
             name="valid_journey_state",
         ),
+        # Seats of one shared session (same COALESCE(session_id, id)) may overlap on
+        # the instructor and vehicle; any other session may not. NULL session_id
+        # (fleet blocks, legacy rows) is its own session.
         # The half-open range allows adjacent lessons. btree_gist is enabled in
         # the project's PostgreSQL migration by the migration owner.
         ExcludeConstraint(
@@ -58,6 +61,7 @@ class Booking(Base):
         ExcludeConstraint(
             ("instructor_id", "="),
             (text("tstzrange(start_at, end_at, '[)')"), "&&"),
+            (text("COALESCE(session_id, id)"), "<>"),
             where=text("instructor_id IS NOT NULL AND status IN ('confirmed', 'attended')"),
             using="gist",
             name="excl_bookings_instructor_time",
@@ -65,10 +69,12 @@ class Booking(Base):
         ExcludeConstraint(
             ("vehicle_id", "="),
             (text("tstzrange(start_at, end_at, '[)')"), "&&"),
+            (text("COALESCE(session_id, id)"), "<>"),
             where=text("status IN ('confirmed', 'attended')"),
             using="gist",
             name="excl_bookings_vehicle_time",
         ).ddl_if(dialect="postgresql"),
+        Index("ix_bookings_session", "session_id"),
         Index("ix_bookings_student_start", "student_id", "start_at"),
         Index("ix_bookings_instructor_start", "instructor_id", "start_at"),
         Index("ix_bookings_vehicle_start", "vehicle_id", "start_at"),
@@ -88,6 +94,8 @@ class Booking(Base):
     route_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("routes.id"), nullable=True
     )
+    # One row is one student seat. Seats share a session via the first seat's id.
+    session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     category: Mapped[str] = mapped_column(String(20), nullable=False)
     start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -260,3 +268,16 @@ class BookingJourneyEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class BookingReplay(Base):
+    """Persist an actor's booking response in the booking transaction."""
+
+    __tablename__ = "scheduling_booking_replays"
+    __table_args__ = (Index("uq_scheduling_booking_replay_actor_key", "actor_id", "request_key", unique=True),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id", ondelete="RESTRICT"), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    response: Mapped[dict | None] = mapped_column(JSON, nullable=True)

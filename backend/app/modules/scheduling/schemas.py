@@ -17,6 +17,7 @@ class BookingCreate(BaseModel):
     route_id: int | None = None
     category: Category
     kind: StudentBookingKind
+    refresher: bool = False  # 60-minute car lesson instead of the standard 45
     start_at: AwareDatetime
     end_at: AwareDatetime
     pickup: str | None = Field(default=None, max_length=240)
@@ -28,6 +29,29 @@ class BookingCreate(BaseModel):
         if self.end_at <= self.start_at:
             raise ValueError("end_at must be after start_at")
         return self
+
+
+class SessionJoin(BaseModel):
+    student_id: int | None = Field(default=None, gt=0)
+    pickup: str = Field(min_length=1, max_length=240)
+    dropoff: str = Field(min_length=1, max_length=240)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class OpenSession(BaseModel):
+    session_id: int
+    category: Category
+    kind: StudentBookingKind
+    start_at: datetime
+    end_at: datetime
+    instructor_id: int | None
+    instructor_name: str | None
+    vehicle_id: int
+    vehicle_plate: str | None
+    route_id: int | None
+    seats_total: int
+    seats_taken: int
+    seats_left: int
 
 
 class BookingReschedule(BaseModel):
@@ -52,6 +76,7 @@ class BookingRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    session_id: int | None = None
     student_id: int | None
     instructor_id: int | None
     vehicle_id: int
@@ -96,6 +121,7 @@ class AvailabilitySlot(BaseModel):
     vehicle_id: int
     preferred_instructor: bool = False
     preferred_time: bool = False
+    preference_mismatches: list[str] = Field(default_factory=list)
 
 
 class SchedulingSettingsRead(BaseModel):

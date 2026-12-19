@@ -5,6 +5,8 @@ from datetime import UTC, timedelta
 from sqlalchemy import select
 
 from .models import Booking
+from .physical import PhysicalReservation
+from types import SimpleNamespace
 
 
 def _utc(value):
@@ -27,6 +29,24 @@ class Reservations:
             a, b = _utc(row.start_at), _utc(row.end_at)
             day = max(a, _utc(start)).date()
             last = min(b, _utc(end)).date()
+            while day <= last:
+                self.days[day].append((a, b, row))
+                day += timedelta(days=1)
+        omitted_session = None
+        if omit_booking_id is not None:
+            omitted = db.get(Booking, omit_booking_id)
+            if omitted is not None:
+                omitted_session = omitted.session_id or omitted.id
+        query = select(PhysicalReservation).where(
+            PhysicalReservation.active.is_(True), PhysicalReservation.start_at < end,
+            PhysicalReservation.end_at > start)
+        if omitted_session is not None:
+            query = query.where(PhysicalReservation.session_id != omitted_session)
+        for reservation in db.scalars(query):
+            a, b = _utc(reservation.start_at), _utc(reservation.end_at)
+            row = SimpleNamespace(student_id=None, instructor_id=reservation.instructor_id,
+                                  vehicle_id=reservation.vehicle_id, category=None, kind=None)
+            day, last = max(a, _utc(start)).date(), min(b, _utc(end)).date()
             while day <= last:
                 self.days[day].append((a, b, row))
                 day += timedelta(days=1)
