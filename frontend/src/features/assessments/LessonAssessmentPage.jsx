@@ -1,2 +1,504 @@
-/* Let instructors review prior progress and record skill mastery, feedback and readiness after a lesson. */
-export {};
+/* Record 2W/4W practical skill ratings, cross-instructor handover feedback and separate driving readiness. */
+import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext.jsx';
+import {
+  createLessonAssessment,
+  getStudentDrivingReadiness,
+  getStudentPracticalMastery,
+  listSkillRubrics,
+  listStudentLessonAssessments,
+  recordDrivingReadinessDecision,
+} from './assessmentsApi.js';
+
+const ASSESSOR_ROLES = new Set(['instructor', 'manager', 'admin']);
+
+const READINESS_BADGE = {
+  ready_for_test: 'bg-emerald-100 text-emerald-800',
+  in_review: 'bg-blue-100 text-blue-800',
+  deferred: 'bg-amber-100 text-amber-800',
+  not_ready: 'bg-slate-100 text-slate-700',
+};
+
+export function LessonAssessmentPage() {
+  const { token, user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const isAssessor = Boolean(user && ASSESSOR_ROLES.has(user.role));
+
+  const initialStudent = searchParams.get('student_id') || user?.studentId || '';
+  const initialLesson = searchParams.get('lesson_id') || '';
+  const initialCategory =
+    searchParams.get('vehicle_category') === 'two_wheeler' ? 'two_wheeler' : 'four_wheeler';
+
+  const [studentIdInput, setStudentIdInput] = useState(initialStudent);
+  const [activeStudentId, setActiveStudentId] = useState(initialStudent);
+  const [vehicleCategory, setVehicleCategory] = useState(initialCategory);
+
+  const [rubrics, setRubrics] = useState([]);
+  const [mastery, setMastery] = useState(null);
+  const [readiness, setReadiness] = useState(null);
+  const [history, setHistory] = useState([]);
+
+  const [lessonForm, setLessonForm] = useState({
+    lesson_id: initialLesson,
+    objectives: '',
+    weaknessesText: '',
+    feedback: '',
+    next_lesson_focus: '',
+    test_recommendation: 'needs_more_practice',
+  });
+  const [scores, setScores] = useState({});
+
+  const [readinessForm, setReadinessForm] = useState({
+    status: 'ready_for_test',
+    rationale: '',
+  });
+
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!searchParams.get('student_id') && user?.studentId) {
+      setStudentIdInput(user.studentId);
+      setActiveStudentId(user.studentId);
+    }
+  }, [user, searchParams]);
+
+  const loadData = useCallback(async () => {
+    if (!token || !user) return;
+    setErrorMsg('');
+    try {
+      const rubricList = await listSkillRubrics(token, vehicleCategory);
+      setRubrics(rubricList);
+      setScores((prev) => {
+        const next = {};
+        rubricList.forEach((r) => {
+          next[r.id] = prev[r.id] || 3;
+        });
+        return next;
+      });
+
+      if (activeStudentId) {
+        const [masteryData, readinessData, lessonsPage] = await Promise.all([
+          getStudentPracticalMastery(token, activeStudentId, vehicleCategory),
+          getStudentDrivingReadiness(token, activeStudentId, vehicleCategory),
+          listStudentLessonAssessments(token, activeStudentId, {
+            vehicle_category: vehicleCategory,
+            page_size: 20,
+          }),
+        ]);
+        setMastery(masteryData);
+        setReadiness(readinessData);
+        setHistory(lessonsPage.items);
+      }
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not load practical skill assessments.');
+    }
+  }, [token, user, vehicleCategory, activeStudentId]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  async function handleSaveAssessment(event) {
+    event.preventDefault();
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const weaknesses = lessonForm.weaknessesText
+        .split(',')
+        .map((w) => w.trim())
+        .filter(Boolean);
+      const skill_ratings = rubrics.map((r) => ({
+        rubric_item_id: r.id,
+        score: Number(scores[r.id]) || 3,
+      }));
+      await createLessonAssessment(token, {
+        lesson_id: lessonForm.lesson_id,
+        lesson_status: 'completed',
+        student_id: activeStudentId,
+        vehicle_category: vehicleCategory,
+        objectives: lessonForm.objectives,
+        weaknesses,
+        feedback: lessonForm.feedback,
+        next_lesson_focus: lessonForm.next_lesson_focus,
+        test_recommendation: lessonForm.test_recommendation,
+        skill_ratings,
+      });
+      setStatusMsg(`Assessment recorded for completed lesson ${lessonForm.lesson_id}.`);
+      setLessonForm({
+        lesson_id: '',
+        objectives: '',
+        weaknessesText: '',
+        feedback: '',
+        next_lesson_focus: '',
+        test_recommendation: 'needs_more_practice',
+      });
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not save lesson assessment.');
+    }
+  }
+
+  async function handleRecordReadiness(event) {
+    event.preventDefault();
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await recordDrivingReadinessDecision(token, activeStudentId, {
+        vehicle_category: vehicleCategory,
+        status: readinessForm.status,
+        rationale: readinessForm.rationale,
+        source_assessment_id: history[0]?.id || null,
+      });
+      setStatusMsg(`Updated driving readiness status to ${readinessForm.status.replaceAll('_', ' ')}.`);
+      setReadinessForm((prev) => ({ ...prev, rationale: '' }));
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not update driving readiness.');
+    }
+  }
+
+  if (!token || !user) {
+    return (
+      <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
+        <h1 className="text-2xl font-bold text-slate-900">Practical Skill Assessments &amp; Readiness</h1>
+        <p className="mt-2 text-slate-700">
+          Set an instructor, staff, or student session token in the header to view practical skill mastery and record lesson assessments.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold uppercase tracking-widest text-blue-700">Practical Training Record</p>
+          <h1 className="mt-1 text-3xl font-bold text-slate-900">Skill Assessments &amp; Driving Readiness</h1>
+          <p className="mt-2 text-slate-600">
+            Track 2W and 4W practical mastery separately from formal driving-test readiness approvals across instructors.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Vehicle category"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            value={vehicleCategory}
+            onChange={(e) => setVehicleCategory(e.target.value)}
+          >
+            <option value="four_wheeler">Four-Wheeler (4W)</option>
+            <option value="two_wheeler">Two-Wheeler (2W)</option>
+          </select>
+
+          {user.role !== 'student' && (
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setActiveStudentId(studentIdInput.trim());
+              }}
+            >
+              <input
+                aria-label="Student ID"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                placeholder="Student ID (e.g. stu-1)"
+                value={studentIdInput}
+                onChange={(e) => setStudentIdInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800"
+              >
+                Load Student
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+
+      {statusMsg && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-900">{statusMsg}</p>}
+      {errorMsg && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-rose-900">{errorMsg}</p>}
+
+      {!activeStudentId ? (
+        <p className="rounded-xl border border-slate-200 bg-white p-6 text-slate-600">
+          Enter a Student ID above to review cross-instructor feedback, mastery, and driving readiness.
+        </p>
+      ) : (
+        <>
+          <div className="grid gap-6 lg:grid-cols-2">
+            {mastery && (
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-xl font-semibold">Practical Skill Mastery</h2>
+                    <p className="text-xs text-slate-500">
+                      Calculated strictly from {mastery.assessed_lessons_count} completed lesson assessments
+                    </p>
+                  </div>
+                  <span className="text-3xl font-bold text-blue-700">{mastery.overall_mastery_pct}%</span>
+                </div>
+
+                <div className="space-y-3">
+                  {mastery.skills.map((skill) => (
+                    <div key={skill.rubric_item_id}>
+                      <div className="flex justify-between text-sm">
+                        <span className="font-medium text-slate-800">
+                          {skill.rubric_name}
+                          {skill.is_weak && (
+                            <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-xs text-rose-800">
+                              Needs work
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-slate-600">
+                          {skill.latest_score !== null ? `${skill.latest_score}/5 (${skill.trend})` : 'Unrated'}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={`h-full rounded-full ${skill.is_weak ? 'bg-rose-500' : 'bg-blue-600'}`}
+                          style={{ width: `${skill.mastery_pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {mastery.recurring_weaknesses.length > 0 && (
+                  <div className="border-t border-slate-100 pt-3">
+                    <p className="text-xs font-semibold uppercase text-slate-500">Recurring Weaknesses</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {mastery.recurring_weaknesses.map((w) => (
+                        <span key={w.weakness} className="rounded bg-amber-50 px-2.5 py-1 text-xs text-amber-900">
+                          {w.weakness} ({w.occurrences}x)
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {readiness && (
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xl font-semibold">Driving Test Readiness</h2>
+                    <p className="text-xs text-slate-500">
+                      Formal approval tracked separately for licensing &amp; operations
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold uppercase ${
+                      READINESS_BADGE[readiness.readiness_status] || 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {readiness.readiness_status.replaceAll('_', ' ')}
+                  </span>
+                </div>
+
+                <div className="rounded-lg bg-slate-50 p-4 text-sm">
+                  <p>
+                    <strong>Recommended for RTO Driving Test:</strong>{' '}
+                    {readiness.is_recommended_for_driving_test ? 'Yes' : 'Not yet'}
+                  </p>
+                  <p className="mt-1 text-slate-600">
+                    Latest Lesson Signal:{' '}
+                    {readiness.latest_lesson_recommendation
+                      ? readiness.latest_lesson_recommendation.replaceAll('_', ' ')
+                      : 'None yet'}
+                  </p>
+                  {readiness.latest_decision && (
+                    <p className="mt-2 text-slate-700">
+                      <strong>Latest Decision ({readiness.latest_decision.recommended_by_name}):</strong>{' '}
+                      {readiness.latest_decision.rationale}
+                    </p>
+                  )}
+                </div>
+
+                {isAssessor && (
+                  <form onSubmit={handleRecordReadiness} className="space-y-3 border-t border-slate-100 pt-4">
+                    <h3 className="text-sm font-semibold text-slate-900">Update Driving Test Readiness</h3>
+                    <select
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      value={readinessForm.status}
+                      onChange={(e) => setReadinessForm({ ...readinessForm, status: e.target.value })}
+                    >
+                      <option value="ready_for_test">Ready for Driving Test</option>
+                      <option value="in_review">In Review</option>
+                      <option value="deferred">Deferred (Needs Additional Practice)</option>
+                      <option value="not_ready">Not Ready</option>
+                    </select>
+                    <textarea
+                      required
+                      rows={2}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      placeholder="Rationale for licensing & operations…"
+                      value={readinessForm.rationale}
+                      onChange={(e) => setReadinessForm({ ...readinessForm, rationale: e.target.value })}
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+                    >
+                      Record Readiness Decision
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+
+          {isAssessor && (
+            <form onSubmit={handleSaveAssessment} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+              <h2 className="text-xl font-semibold">Record Completed Lesson Assessment</h2>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm font-medium text-slate-700">
+                  Completed Lesson ID (from Scheduling)
+                  <input
+                    required
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    placeholder="les-2026-001"
+                    value={lessonForm.lesson_id}
+                    onChange={(e) => setLessonForm({ ...lessonForm, lesson_id: e.target.value })}
+                  />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Lesson Test Recommendation
+                  <select
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    value={lessonForm.test_recommendation}
+                    onChange={(e) => setLessonForm({ ...lessonForm, test_recommendation: e.target.value })}
+                  >
+                    <option value="not_ready">Not Ready</option>
+                    <option value="needs_more_practice">Needs More Practice</option>
+                    <option value="recommended_for_test">Recommended for Test</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {rubrics.map((r) => (
+                  <label key={r.id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm">
+                    <span className="font-medium text-slate-800">{r.name}</span>
+                    <select
+                      className="rounded border border-slate-300 px-2 py-1 text-sm"
+                      value={scores[r.id] || 3}
+                      onChange={(e) => setScores((prev) => ({ ...prev, [r.id]: Number(e.target.value) }))}
+                    >
+                      <option value={1}>1 - Novice</option>
+                      <option value={2}>2 - Developing</option>
+                      <option value={3}>3 - Competent</option>
+                      <option value={4}>4 - Proficient</option>
+                      <option value={5}>5 - Mastered</option>
+                    </select>
+                  </label>
+                ))}
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm font-medium text-slate-700">
+                  Lesson Objectives
+                  <textarea
+                    required
+                    rows={2}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    placeholder="What was practised in this session…"
+                    value={lessonForm.objectives}
+                    onChange={(e) => setLessonForm({ ...lessonForm, objectives: e.target.value })}
+                  />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Weaknesses (comma-separated)
+                  <textarea
+                    rows={2}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    placeholder="slope rollback, late mirror checks"
+                    value={lessonForm.weaknessesText}
+                    onChange={(e) => setLessonForm({ ...lessonForm, weaknessesText: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-sm font-medium text-slate-700">
+                  Instructor Feedback
+                  <textarea
+                    required
+                    rows={3}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    placeholder="Detailed observation for student and next instructor…"
+                    value={lessonForm.feedback}
+                    onChange={(e) => setLessonForm({ ...lessonForm, feedback: e.target.value })}
+                  />
+                </label>
+                <label className="block text-sm font-medium text-slate-700">
+                  Next Lesson Focus
+                  <textarea
+                    rows={3}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                    placeholder="Recommended drills for next session…"
+                    value={lessonForm.next_lesson_focus}
+                    onChange={(e) => setLessonForm({ ...lessonForm, next_lesson_focus: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                className="rounded-lg bg-blue-700 px-5 py-2 font-medium text-white hover:bg-blue-800"
+              >
+                Save Lesson Assessment
+              </button>
+            </form>
+          )}
+
+          <div className="rounded-xl border border-slate-200 bg-white p-6">
+            <h2 className="text-xl font-semibold">Prior Assessments &amp; Instructor Handover ({history.length})</h2>
+            {history.length === 0 ? (
+              <p className="mt-3 text-slate-500">No practical assessments recorded yet for this category.</p>
+            ) : (
+              <div className="mt-4 space-y-4">
+                {history.map((item) => (
+                  <article key={item.id} className="rounded-lg border border-slate-200 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold text-slate-900">
+                        Lesson {item.lesson_id} · Instructor: {item.instructor_name || item.instructor_id}
+                      </p>
+                      <span className="text-xs text-slate-500">
+                        {new Date(item.lesson_date).toLocaleDateString()} · Avg {item.lesson_average_score}/5 ·{' '}
+                        {item.test_recommendation.replaceAll('_', ' ')}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm text-slate-700">
+                      <strong>Objectives:</strong> {item.objectives}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-700">
+                      <strong>Feedback:</strong> {item.feedback}
+                    </p>
+                    {item.next_lesson_focus && (
+                      <p className="mt-1 text-sm text-slate-600">
+                        <strong>Next Lesson Focus:</strong> {item.next_lesson_focus}
+                      </p>
+                    )}
+                    {item.weaknesses.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {item.weaknesses.map((w, i) => (
+                          <span key={i} className="rounded bg-rose-50 px-2 py-0.5 text-xs text-rose-800">
+                            {w}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
