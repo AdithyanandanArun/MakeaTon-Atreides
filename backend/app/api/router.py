@@ -12,11 +12,13 @@ api_router = APIRouter(
         code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409, 422, 500)
     }
 )
+from app.modules.enquiries import api as enquiries
 
 for module in (
     identity,
     courses,
     routes,
     instructors,
+    enquiries,
 ):
     api_router.include_router(module.router)

@@ -1,8 +1,10 @@
 import { useState, useCallback } from "react";
 import { apiRequest } from "../api/client";
 import Catalog, { label } from "./Catalog";
+import Enquiries from "../features/enquiries/EnquiriesPage";
 
 const pages = {
+  enquiries: Enquiries,
   courses: Catalog,
   instructors: Catalog,
   routes: Catalog,
@@ -10,6 +12,7 @@ const pages = {
 const roles = {
   manager: Object.keys(pages),
   staff: [
+    "enquiries",
     "courses",
     "instructors",
     "routes",
