@@ -6,12 +6,15 @@ const profilePath = '/api/v1/students/me';
 
 export function EnrolmentPage() {
   const [record, setRecord] = useState(null);
+  const [setup, setSetup] = useState(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
+    apiRequest('/api/v1/students/me/setup', { signal: controller.signal })
+      .then(setSetup).catch(() => { if (!controller.signal.aborted) setSetup({}); });
     apiRequest(profilePath, { signal: controller.signal }).then(setRecord).catch(failure => {
       if (!controller.signal.aborted && failure.status !== 404) setError(failure.message);
     }).finally(() => {
@@ -45,15 +48,15 @@ export function EnrolmentPage() {
       <label>Phone number<input name="phone" type="tel" defaultValue={record?.phone} required /></label>
       <button disabled={pending}>Save profile</button>
     </form>}
-    {record && <>
+    {record && setup && <>
       <form className="auth-form mb-8" onSubmit={event => save(
         event, `${profilePath}/registrations`, 'POST',
         values => ({ categories: values.getAll('category'), path: values.get('path') }),
       )}>
         <fieldset className="grid gap-2">
           <legend className="font-semibold">Training categories</legend>
-          <label className="!flex"><input name="category" type="checkbox" value="two_wheeler" /> Two-wheeler</label>
-          <label className="!flex"><input name="category" type="checkbox" value="four_wheeler" /> Four-wheeler</label>
+          <label className="!flex"><input name="category" type="checkbox" defaultChecked={setup.both || setup.category === "two_wheeler"} value="two_wheeler" /> Two-wheeler</label>
+          <label className="!flex"><input name="category" type="checkbox" defaultChecked={setup.both || setup.category === "four_wheeler"} value="four_wheeler" /> Four-wheeler</label>
         </fieldset>
         <label>Application path<select name="path"><option value="direct">Direct enrolment</option><option value="trial">Trial lesson</option></select></label>
         <button disabled={pending}>Submit application</button>

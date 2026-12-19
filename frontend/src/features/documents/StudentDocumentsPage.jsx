@@ -25,7 +25,7 @@ export function StudentDocumentsPage() {
 
 export function DocumentWorkspace({ studentId, staff = false }) {
   const path = `/api/v1/students/${studentId}/documents`;
-  const [kind, setKind] = useState('identity');
+  const [kind, setKind] = useState(!staff && new URLSearchParams(location.search).get('kind') === 'learner_licence' ? 'learner_licence' : 'identity');
   const [checklist, setChecklist] = useState(null);
   const [history, setHistory] = useState({});
   const [versions, setVersions] = useState([]);

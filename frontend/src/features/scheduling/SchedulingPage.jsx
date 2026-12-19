@@ -133,6 +133,8 @@ export default function SchedulingPage({ user, request }) {
     });
   }, [visibleStart, view]);
 
+  const initialized = useRef(false);
+  const [stopHint, setStopHint] = useState('');
   const loadData = useCallback(async () => {
     setLoading(true);
     setProblem('');
@@ -150,6 +152,8 @@ export default function SchedulingPage({ user, request }) {
       ];
       if (!isInstructor) base.push(request('/scheduling/waitlist'));
       if (isStaff) base.push(request('/scheduling/recurring-schedules'));
+      const loadDefaults = isStudent && !initialized.current;
+      if (loadDefaults) base.push(request('/students/me/setup'));
       const results = await Promise.all(base);
       let index = 0;
       const bookingRows = results[index++];
@@ -161,7 +165,20 @@ export default function SchedulingPage({ user, request }) {
       const scheduleRows = isStaff ? results[index] : [];
       setBookings(Array.isArray(bookingRows) ? bookingRows : bookingRows?.items || []);
       setWaitlist(Array.isArray(waitlistRows) ? waitlistRows : waitlistRows?.items || []);
-      setRoutes(Array.isArray(routeRows) ? routeRows : routeRows?.items || []);
+      const available = Array.isArray(routeRows) ? routeRows : routeRows?.items || [];
+      setRoutes(available);
+      if (loadDefaults && !initialized.current) {
+        initialized.current = true;
+        const pref = results.at(-1);
+        if (pref.configured) {
+          const route = available.find(r => r.active && r.id === pref.route_id &&
+            r.categories.includes(pref.category) && r.pickups.includes(pref.pickup) && r.dropoffs.includes(pref.dropoff));
+          const stops = route ? { pickup: pref.pickup, dropoff: pref.dropoff } : {};
+          if (!route) setStopHint('Your preferred stops are not confirmed for a route. Choose available stops or ask the school to review your request.');
+          setBookingForm(current => ({ ...current, category: pref.category, route: route ? String(route.id) : '', ...stops }));
+          setWaitlistForm(current => ({ ...current, category: pref.category, route_id: route ? String(route.id) : '', ...stops }));
+        }
+      }
       setInstructors(Array.isArray(instructorRows) ? instructorRows : instructorRows?.items || []);
       setVehicles(Array.isArray(vehicleRows) ? vehicleRows : vehicleRows?.items || []);
       setSettings(settingRow);
@@ -171,7 +188,7 @@ export default function SchedulingPage({ user, request }) {
     } finally {
       setLoading(false);
     }
-  }, [request, visibleStart, view, timeZone, isStaff, refreshKey]);
+  }, [request, visibleStart, view, timeZone, isStaff, isStudent, refreshKey]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -520,6 +537,7 @@ export default function SchedulingPage({ user, request }) {
     {tab === 'book' && !isInstructor && <section className="schedule-panel" aria-labelledby="booking-heading">
       <SectionHeading eyebrow="FIND A TIME" title={editingBooking ? `Move booking #${editingBooking.id}` : 'Book a lesson'} detail={`Times shown in ${timeZone}. Practical lessons require verified learner eligibility and available credits.`} />
       <form className="schedule-form" onSubmit={findSlots}>
+        {stopHint && !bookingForm.route && <p>{stopHint}</p>}
         <label>Lesson type
           <select disabled={Boolean(editingBooking)} value={bookingForm.kind} onChange={event => patchBookingForm('kind', event.target.value)}>
             {lessonKinds.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
@@ -598,7 +616,7 @@ export default function SchedulingPage({ user, request }) {
       <SectionHeading eyebrow="FILL CANCELLATIONS" title="Waitlist" detail="Join a date range and get a first offer when a matching slot opens." />
       {isStudent && <form className="schedule-form schedule-waitlist-form" onSubmit={joinWaitlist}>
         <label>Lesson type<select value={waitlistForm.kind} onChange={event => setWaitlistForm(current => ({ ...current, kind: event.target.value }))}>{lessonKinds.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-        <label>Vehicle category<select value={waitlistForm.category} onChange={event => setWaitlistForm(current => ({ ...current, category: event.target.value }))}>{categories.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+        <label>Vehicle category<select value={waitlistForm.category} onChange={event => setWaitlistForm(current => ({ ...current, category: event.target.value, route_id: "", pickup: "", dropoff: "" }))}>{categories.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
         <label>From date<input type="date" required value={waitlistForm.date_from} onChange={event => setWaitlistForm(current => ({ ...current, date_from: event.target.value }))} /></label>
         <label>Through date<input type="date" required value={waitlistForm.date_to} onChange={event => setWaitlistForm(current => ({ ...current, date_to: event.target.value }))} /></label>
         <label>Preferred instructor <span className="schedule-optional">Optional</span>

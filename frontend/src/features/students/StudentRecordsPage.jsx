@@ -52,6 +52,7 @@ export function StudentRecordsPage() {
       <h2 className="mb-4 text-xl font-semibold">{selected.display_name}</h2>
       <Link className="mb-4 inline-block underline" to={`/students/${selected.id}/documents`}>Review documents</Link>
       <Link className="mb-4 ml-4 inline-block underline" to={`/students/${selected.id}/licensing`}>Licence applications</Link>
+      <SetupSummary key={selected.id} id={selected.id} />
       <RegistrationSummary record={selected} />
       {selected.registrations.filter(row => ['submitted', 'trial_requested'].includes(row.status))
         .map(row => <ReviewForm key={row.id} studentId={selected.id} row={row} onSave={saveRecord} />)}
@@ -107,4 +108,24 @@ function ReviewForm({ studentId, row, onSave }) {
     </>}
     {error && <p role="alert">{error}</p>}
   </form>;
+}
+
+function SetupSummary({ id }) {
+  const [info, setInfo] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    apiRequest(`/api/v1/students/${id}/setup`, { signal: controller.signal })
+      .then(setInfo).catch(() => { if (!controller.signal.aborted) setInfo({ failed: true }); });
+    return () => controller.abort();
+  }, [id]);
+  if (info?.failed) return <p role="alert">Could not load learner preferences.</p>;
+  if (!info?.category) return null;
+  return <div className="panel mb-4 break-words">
+    <h3>Student preferences</h3>
+    <p>Age {info.age} · {info.both ? 'Both categories' : info.category.replace('_', '-')}</p>
+    <p>{info.has_learner_licence ? 'Learner’s licence reported · check verification' : 'Needs learner’s licence'}</p>
+    <p>Address · {info.address}</p>
+    <p>Pickup · {info.pickup}</p><p>Drop-off · {info.dropoff}</p>
+    {!info.route_id && <p>Custom stops require approval before use.</p>}
+  </div>;
 }
