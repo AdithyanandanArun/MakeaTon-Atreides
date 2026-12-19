@@ -1,0 +1,21 @@
+# Physical scheduling reservations
+
+## Contract
+
+Existing scheduling routes remain mounted on the scheduling router. `POST /scheduling/bookings` accepts one learner's normal turn (`start_at`/`end_at`); it reserves the instructor and vehicle for all configured turns. `GET /scheduling/sessions` exposes the physical session interval and remaining seats; `POST /scheduling/sessions/{session_id}/join` returns a distinct booking ID and the learner's assigned turn. Check the router for the precise mounted path and authentication dependencies. Students may book or join only for themselves; staff and managers may select a learner. Tests are staff-only. Booking access and cancellation permissions remain enforced by the existing service.
+
+The session ID remains the first booking ID, even when that booking is cancelled. Each seat has its own booking ID, student, status, driving interval and credit transaction. A reservation snapshots policy capacity, driving minutes and turnaround minutes at creation. For N seats, its interval is N turns plus N-1 turnaround buffers; a 3-seat, 45-minute session reserves 135 minutes plus two configured buffers. Cancelled turns can be reused without moving remaining learners. A session with other active seats cannot be rescheduled individually. Single-seat rescheduling moves its entire physical interval and rechecks eligibility and resources.
+
+Joining locks the physical row before counting seats and assigning the first vacant turn, then checks learner eligibility, credit, conflicts, route, instructor availability and vehicle documents. PostgreSQL resource exclusions enforce overlap protection within `physical_reservations`; the existing booking student exclusion protects individual turns. The service rechecks resource conflicts under resource locks on creation. Callers must use the scheduling service, preserve its transaction through commit, and handle 409 conflicts. Policy is obtained from `scheduling.policy.get_policy(db)`; the snapshot does not change when policy is edited.
+
+## Migration and integration
+
+`v3_physical` follows `v3_delivery`. It creates and backfills physical reservations for active historical bookings without changing individual booking timestamps or history. Historical groups are closed to extra seats because their original simultaneous times cannot establish distinct driving turns. The migration requires PostgreSQL `btree_gist`, as do existing booking exclusions. Existing overlaps across physical sessions must be resolved before PostgreSQL can add its exclusion constraints.
+
+The scheduling router already owns the routes; no new route is required. Migration metadata discovers the physical model through the scheduling service import. Deployment must include the policy module and its schema migration. Other writers, notably direct fleet booking or bulk reallocation paths, must coordinate with this reservation ledger; a database exclusion on one table cannot detect a write to another table. SQLite does not enforce PostgreSQL exclusions or row locks, and is not evidence of concurrent last-seat safety.
+
+## Verification
+
+Run from `backend`: `PYTHONPATH=. ../.venv/bin/pytest -q tests/test_physical_reservations.py tests/test_scheduling_v2.py`. SQLite tests use stubbed eligibility and external side effects and verify three sequential turns, the last-seat rejection, cancellation and reuse, and later-window resource occupancy. They do not validate actual documents, credits, shifts, migration execution, PostgreSQL exclusion constraints or concurrency.
+
+For an isolated PostgreSQL test database with `btree_gist`, apply the delivery and physical migrations, inspect the backfilled rows and exercise two concurrent joins for the last seat and two concurrent resource bookings. Verify exactly one succeeds in each race. Manually book three eligible learners with credits, inspect their distinct turns and full vehicle/instructor reservation, cancel the first learner, join a replacement, and confirm the other bookings and credits remain intact. Check a blocked instructor shift or expired vehicle document in the final turn and verify booking/join rejection. Test rescheduling a single seat and rejection while other seats remain.
