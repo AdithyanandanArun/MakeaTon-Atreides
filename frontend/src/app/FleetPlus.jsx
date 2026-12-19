@@ -9,6 +9,7 @@ const PARTS = {
   service_adherence: "Service adherence",
   cost_per_km: "Running cost per km",
   breakdown_frequency: "Breakdown frequency",
+  downtime: "Downtime",
 };
 
 function Scores({ id, manager, vehicle }) {
@@ -29,11 +30,11 @@ function Scores({ id, manager, vehicle }) {
             <strong>
               {row.status === "scored" ? Number(row.rating).toFixed(1) + " / 5" : "Insufficient data"}
             </strong>{" "}
-            · four parts, 25% each
+            · Downtime: {row.downtime_hours} hours
           </p>
           {Object.entries(row.components).map(([key, c]) => (
             <p key={key}>
-              {PARTS[key]}:{" "}
+              {PARTS[key] || key} ({typeof row.weights?.[key] === "number" ? row.weights[key] : "—"}%):{" "}
               {c.status === "scored"
                 ? `${c.value} ${c.unit} (target ${c.target}) → ${(c.score / 20).toFixed(1)} / 5`
                 : `Insufficient data. ${c.reason}`}
@@ -50,6 +51,13 @@ function Scores({ id, manager, vehicle }) {
           prepare={(v) => ({ ...v, category: cat })}
           onDone={() => { reload(); reloadTargets(); }}
         >
+          <p>Score weights must total 100%.</p>
+          <Field name="fuel_weight" label="Fuel weight (%)" type="number" step=".01" value={t.fuel_weight} />
+          <Field name="service_weight" label="Service weight (%)" type="number" step=".01" value={t.service_weight} />
+          <Field name="cost_weight" label="Cost weight (%)" type="number" step=".01" value={t.cost_weight} />
+          <Field name="breakdown_weight" label="Breakdown weight (%)" type="number" step=".01" value={t.breakdown_weight} />
+          <Field name="downtime_weight" label="Downtime weight (%)" type="number" step=".01" value={t.downtime_weight} />
+          <Field name="max_downtime_hours" label="Target maximum downtime (hours per period)" type="number" step=".01" value={t.max_downtime_hours} />
           <Field name="fuel_km_per_litre" label="Target km per litre" type="number" step=".01" value={t.fuel_km_per_litre} />
           <Field name="service_adherence_pct" label="Target services on time (%)" type="number" step=".01" value={t.service_adherence_pct} />
           <Field name="max_cost_per_km" label="Max cost per km (₹)" type="number" step=".01" value={t.max_cost_per_km} />

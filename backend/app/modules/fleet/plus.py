@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
@@ -51,7 +51,7 @@ def _now() -> datetime:
 
 # --------------------------------------------------------------------- models
 class ScoreTarget(Base):
-    """Per-category targets that each of the four equal-weight score parts is judged against."""
+    """Per-category targets and weights for vehicle scores."""
 
     __tablename__ = "fleet_score_targets"
     __table_args__ = (
@@ -65,9 +65,16 @@ class ScoreTarget(Base):
     service_adherence_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2))
     max_cost_per_km: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     max_breakdowns_per_1000km: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    fuel_weight: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=25, server_default="25")
+    service_weight: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=25, server_default="25")
+    cost_weight: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=25, server_default="25")
+    breakdown_weight: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=25, server_default="25")
+    downtime_weight: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0, server_default="0")
+    max_downtime_hours: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=24, server_default="24")
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("operations_accounts.id"))
 
 
+WEIGHT_FIELDS = ("fuel_weight", "service_weight", "cost_weight", "breakdown_weight", "downtime_weight")
 DEFAULT_TARGETS = {
     "two_wheeler": dict(fuel_km_per_litre=40, service_adherence_pct=90, max_cost_per_km=3, max_breakdowns_per_1000km=1),
     "four_wheeler": dict(fuel_km_per_litre=14, service_adherence_pct=90, max_cost_per_km=8, max_breakdowns_per_1000km=1),
@@ -169,17 +176,36 @@ class TargetBody(BaseModel):
     service_adherence_pct: Decimal = Field(ge=1, le=100, max_digits=5, decimal_places=2)
     max_cost_per_km: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
     max_breakdowns_per_1000km: Decimal = Field(gt=0, max_digits=8, decimal_places=2)
+    fuel_weight: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
+    service_weight: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
+    cost_weight: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
+    breakdown_weight: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
+
+    downtime_weight: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=2)
+    max_downtime_hours: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+
+    @model_validator(mode="after")
+    def validate_weights(self):
+        weights = [getattr(self, key) for key in WEIGHT_FIELDS]
+        if all(value is not None for value in weights[:4]) and weights[4] is None:
+            self.downtime_weight = Decimal(0)
+            weights[4] = Decimal(0)
+        if any(value is not None for value in weights) and (any(value is None for value in weights) or sum(weights) != 100):
+            raise ValueError("Provide all five weights totaling 100%.")
+        return self
 
 
 def targets_for(db, category):
     row = db.get(ScoreTarget, category)
     if row is None:
-        return {k: Decimal(v) for k, v in DEFAULT_TARGETS[category].items()} | {"configured": False}
+        return {k: Decimal(v) for k, v in DEFAULT_TARGETS[category].items()} | {k: Decimal(0 if k == "downtime_weight" else 25) for k in WEIGHT_FIELDS} | {"max_downtime_hours": Decimal(24), "configured": False}
     return {
         "fuel_km_per_litre": row.fuel_km_per_litre,
         "service_adherence_pct": row.service_adherence_pct,
         "max_cost_per_km": row.max_cost_per_km,
         "max_breakdowns_per_1000km": row.max_breakdowns_per_1000km,
+        "max_downtime_hours": row.max_downtime_hours,
+        **{key: getattr(row, key) for key in WEIGHT_FIELDS},
         "configured": True,
     }
 
@@ -197,7 +223,7 @@ def set_targets(data: TargetBody, db: DatabaseSession, user: OperationsUser):
     if row is None:
         row = ScoreTarget(category=data.category)
         db.add(row)
-    for key, value in data.model_dump(exclude={"category"}).items():
+    for key, value in data.model_dump(exclude={"category"}, exclude_none=True).items():
         setattr(row, key, value)
     row.updated_by = user.id
     db.flush()
@@ -271,13 +297,32 @@ def vehicle_score(db, vehicle: Vehicle, start_at: datetime, end_at: datetime) ->
     freq = _part(rate, t["max_breakdowns_per_1000km"], rate is not None and (
         100 if rate == 0 else t["max_breakdowns_per_1000km"] / rate * 100), "per 1000 km", why_km)
 
-    parts = {"fuel_efficiency": fuel, "service_adherence": service, "cost_per_km": cost, "breakdown_frequency": freq}
-    missing_parts = [k for k, v in parts.items() if v["status"] != "scored"]
-    # Equal weights: an overall score exists only when all four parts have data.
-    overall = None if missing_parts else round(sum(v["score"] for v in parts.values()) / 4, 1)
+    incidents = db.scalars(select(Incident).where(
+        Incident.vehicle_id == vehicle.id, Incident.created_at < end_at,
+        (Incident.resolved_at.is_(None)) | (Incident.resolved_at > start_at),
+    )).all()
+    cutoff = min(end_at, _now())
+    intervals = sorted((max(_aware(i.created_at), start_at),
+                        min(_aware(i.resolved_at) if i.resolved_at else cutoff, cutoff)) for i in incidents)
+    merged = []
+    for start, end in intervals:
+        if end <= start:
+            continue
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    downtime = sum((end - start).total_seconds() for start, end in merged) / 3600
+    downtime_score = _part(downtime, t["max_downtime_hours"],
+                           100 if downtime == 0 else float(t["max_downtime_hours"]) / downtime * 100, "hours")
+    parts = {"fuel_efficiency": fuel, "service_adherence": service, "cost_per_km": cost,
+             "breakdown_frequency": freq, "downtime": downtime_score}
+    weights = dict(zip(parts, (float(t[key]) for key in WEIGHT_FIELDS)))
+    missing_parts = [k for k, v in parts.items() if weights[k] > 0 and v["status"] != "scored"]
+    overall = None if missing_parts else round(sum((v["score"] or 0) * weights[k] for k, v in parts.items()) / 100, 1)
     return {
         "vehicle_id": vehicle.id, "plate": vehicle.plate, "category": vehicle.category,
-        "start_at": start_at, "end_at": end_at, "weights": "equal (25% each)",
+        "start_at": start_at, "end_at": end_at, "weights": weights, "downtime_hours": round(downtime, 2),
         "status": "insufficient_data" if missing_parts else "scored",
         "distance_km": km, "session_count": sessions,
         "running_cost": spend if in_period else None, "cost_per_session": average,

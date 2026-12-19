@@ -159,6 +159,7 @@ export default function Garage() {
                       <h2>
                         Incident #{i.id} · {i.details}
                       </h2>
+                      <p>Out of service since {when(i.created_at)}</p>
                       {data.affected.map((b) => (
                         <Action
                           key={b.id}
