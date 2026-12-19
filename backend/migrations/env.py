@@ -28,9 +28,15 @@ from app.modules.scheduling import special as scheduling_special_models  # noqa:
 from app.modules.assessments import models as assessments_models  # noqa: F401
 from app.modules.dashboard import models as dashboard_models  # noqa: F401
 from app.modules.learning import models as learning_models  # noqa: F401
+from app.modules.automation import models as automation_models  # noqa: F401
 from app.modules.notifications import models as notifications_models  # noqa: F401
 from app.modules.fleet import logbook  # noqa: F401
 
+import app.modules.notifications.jobs  # noqa: F401
+import app.modules.scheduling.policy  # noqa: F401
+import app.modules.scheduling.physical  # noqa: F401
+import app.modules.billing.gateway  # noqa: F401
+import app.modules.recovery.models  # noqa: F401
 config = context.config
 target_metadata = Base.metadata
 
