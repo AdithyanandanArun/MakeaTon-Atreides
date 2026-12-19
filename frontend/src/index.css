@@ -168,8 +168,8 @@ body:has(dialog[open]) { overflow: hidden; }
 .state:is([data-state=rejected],[data-state=expired],[data-state=failed]) { color: #b4273a; background: #fff0f1; }
 .student-row { display: flex; flex-wrap: wrap; align-items: center; text-align: left; gap: 8px 18px; width: 100%; padding: 18px 22px; font-size: 14px; }
 .student-row span { color: var(--muted); }
-.student-row span:last-child { color: var(--color-blue-700); font-weight: 560; margin-left: auto; }
-.student-row:hover, .student-row[aria-pressed=true] { border-color: #91b2ff; }
+.student-row > span:last-child { color: var(--color-blue-700); font-weight: 560; margin-left: auto; }
+.student-row:hover, .student-row[aria-expanded=true] { border-color: #91b2ff; }
 .pagination { display: flex; align-items: center; gap: 14px; margin: 20px 0; font-size: 14px; }
 .pagination button { font-weight: 540; padding: 8px 12px; background: white; border: 1px solid var(--line); color: var(--color-blue-700); border-radius: 8px; }
 .audit-events { font-size: 13px; min-width: 650px; }

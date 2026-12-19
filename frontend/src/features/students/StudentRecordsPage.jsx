@@ -7,10 +7,11 @@ export function StudentRecordsPage() {
   const [query, setQuery] = useState({ search: '', page: 1 });
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState(null);
+  const [expandedId, setExpandedId] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
+    setExpandedId(null);
     const params = new URLSearchParams(query);
     apiRequest(`/api/v1/students?${params}`, { signal: controller.signal }).then(setResult)
       .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
@@ -18,7 +19,6 @@ export function StudentRecordsPage() {
   }, [query]);
 
   function saveRecord(record) {
-    setSelected(record);
     setResult(current => ({ ...current, items: current.items.map(item => item.id === record.id ? record : item) }));
   }
 
@@ -36,10 +36,26 @@ export function StudentRecordsPage() {
     {error && <p role="alert">{error}</p>}
     {result && <>
       <ul className="grid gap-2">
-        {result.items.map(item => <li key={item.id}><button
-          className="panel student-row" onClick={() => setSelected(item)} aria-pressed={selected?.id === item.id}>
-          <strong>{item.display_name}</strong><span>{item.phone}</span><span>View record →</span>
-        </button></li>)}
+        {result.items.map(item => {
+          const open = expandedId === item.id;
+          return <li key={item.id} className="min-w-0">
+            <button className="panel student-row" onClick={() => setExpandedId(open ? null : item.id)}
+              aria-expanded={open} aria-controls={`record-${item.id}`}>
+              <strong>{item.display_name}</strong><span>{item.phone}</span>
+              <span>{open ? 'Hide record' : 'View record'} <span aria-hidden="true">{open ? '▴' : '▾'}</span></span>
+            </button>
+            <div id={`record-${item.id}`} hidden={!open}>
+              {open && <section className="max-w-xl px-3 pt-4" aria-label={`Record for ${item.display_name}`}>
+                <Link className="mb-4 inline-block underline" to={`/students/${item.id}/documents`}>Review documents</Link>
+                <Link className="mb-4 ml-4 inline-block underline" to={`/students/${item.id}/licensing`}>Licence applications</Link>
+                <SetupSummary id={item.id} />
+                <RegistrationSummary record={item} />
+                {item.registrations.filter(row => ['submitted', 'trial_requested'].includes(row.status))
+                  .map(row => <ReviewForm key={row.id} studentId={item.id} row={row} onSave={saveRecord} />)}
+              </section>}
+            </div>
+          </li>;
+        })}
       </ul>
       {result.total === 0 && <p>No student records found.</p>}
       <div className="pagination">
@@ -48,15 +64,6 @@ export function StudentRecordsPage() {
         <button disabled={result.page * result.page_size >= result.total} onClick={() => setQuery({ ...query, page: query.page + 1 })}>Next</button>
       </div>
     </>}
-    {selected && <section className="mt-8 max-w-xl">
-      <h2 className="mb-4 text-xl font-semibold">{selected.display_name}</h2>
-      <Link className="mb-4 inline-block underline" to={`/students/${selected.id}/documents`}>Review documents</Link>
-      <Link className="mb-4 ml-4 inline-block underline" to={`/students/${selected.id}/licensing`}>Licence applications</Link>
-      <SetupSummary key={selected.id} id={selected.id} />
-      <RegistrationSummary record={selected} />
-      {selected.registrations.filter(row => ['submitted', 'trial_requested'].includes(row.status))
-        .map(row => <ReviewForm key={row.id} studentId={selected.id} row={row} onSave={saveRecord} />)}
-    </section>}
   </section>;
 }
 
