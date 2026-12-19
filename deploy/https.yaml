@@ -1,0 +1,37 @@
+services:
+  api:
+    networks: [default, edge]
+    environment:
+      DATABASE_URL: postgresql+psycopg://firstgear:${V2_DB_PASSWORD:?Set V2_DB_PASSWORD before initial deployment}@postgres:5432/firstgear
+      SESSION_COOKIE_SECURE: "true"
+      FORWARDED_ALLOW_IPS: "172.29.248.2"
+      CORS_ORIGINS: '["https://${V2_HOST:?Set V2_HOST to your public DNS name}"]'
+  proxy:
+    networks:
+      edge:
+        ipv4_address: 172.29.248.2
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      V2_HOST: ${V2_HOST:?Set V2_HOST to your public DNS name}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.248.0/28

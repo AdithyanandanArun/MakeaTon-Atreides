@@ -13,4 +13,6 @@ COPY backend/ ./
 COPY --from=frontend /frontend/dist /app/web
 COPY deploy/start.sh /app/start.sh
 ENV FRONTEND_DIST=/app/web PYTHONUNBUFFERED=1
+RUN useradd --system --uid 10001 --no-create-home firstgear && mkdir /app/uploads /app/backend/private_uploads && chown firstgear /app/uploads /app/backend/private_uploads
+USER firstgear
 CMD ["sh", "/app/start.sh"]

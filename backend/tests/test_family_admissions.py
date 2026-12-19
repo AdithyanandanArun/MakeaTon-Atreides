@@ -491,4 +491,3 @@ def test_shared_phone_never_merges_learners_silently(clients):
     assert manager.post(f"{API}/students/admissions", json={
         "name": "Third", "phone": shared, "path": "direct", "categories": ["two_wheeler"],
     }).status_code == 409
-

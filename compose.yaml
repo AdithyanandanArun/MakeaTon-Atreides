@@ -1,20 +1,62 @@
-# Run a local PostgreSQL instance for FirstGear.
+name: firstgearv2
+
+x-runtime: &runtime
+  image: ${COMPOSE_PROJECT_NAME}-app:local
+  restart: unless-stopped
+  environment: &settings
+    APP_ENV: production
+    DATABASE_URL: postgresql+psycopg://firstgear:${V2_DB_PASSWORD:-firstgear_local}@postgres:5432/firstgear
+    UPLOAD_DIR: /app/uploads
+    CORS_ORIGINS: '["http://localhost:${V2_WEB_PORT:-8186}","http://127.0.0.1:${V2_WEB_PORT:-8186}"]'
+
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-firstgear}
-      POSTGRES_USER: ${POSTGRES_USER:-firstgear}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-firstgear_local}
+      POSTGRES_DB: firstgear
+      POSTGRES_USER: firstgear
+      POSTGRES_PASSWORD: ${V2_DB_PASSWORD:-firstgear_local}
     ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${V2_DB_PORT:-55438}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 12
+
+  api:
+    build: .
+    <<: *runtime
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${V2_WEB_PORT:-8186}:8000"
+    volumes:
+      - private_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health/db', timeout=4).read()"]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  worker:
+    pull_policy: never
+    <<: *runtime
+    command: ["python", "-m", "app.modules.notifications.worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from app.db.session import engine; engine.connect().exec_driver_sql('SELECT 1')"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
 
 volumes:
   postgres_data:
+  private_uploads:
