@@ -51,7 +51,7 @@ export default function Catalog({ page, request, user }) {
     [edit, setEdit] = useState(null),
     [message, set] = useState("");
   const fields = definitions[page],
-    admin = ["manager", "staff"].includes(user.role);
+    admin = ["manager", "staff"].includes(user.role) || (user.role === "instructor" && page === "routes");
   const load = () =>
     request("/" + page)
       .then(setRows)

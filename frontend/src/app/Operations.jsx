@@ -11,6 +11,7 @@ import Catalog, { label } from "./Catalog";
 import Enquiries from "../features/enquiries/EnquiriesPage";
 import Fleet from "../features/fleet/FleetPage";
 import Billing from "../features/billing/BillingPage";
+import { TechnicalStaffPage } from "../features/auth/TechnicalStaffPage.jsx";
 
 const pages = {
   dashboard: Dashboard,
@@ -22,6 +23,7 @@ const pages = {
   fleet: Fleet,
   billing: Billing,
   reports: Reports,
+  technical_staff: TechnicalStaffPage,
 };
 const roles = {
   manager: Object.keys(pages),
@@ -37,7 +39,7 @@ const roles = {
     "reports",
   ],
   student: ["scheduling", "courses", "routes", "instructors", "billing"],
-  instructor: ["scheduling", "routes", "courses"],
+  instructor: ["scheduling", "routes", "fleet", "courses"],
 };
 export default function Operations() {
   const { user: account } = useAuth();

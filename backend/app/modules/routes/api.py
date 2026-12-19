@@ -26,7 +26,7 @@ class Itinerary(BaseModel):
 def routes(db: DatabaseSession, user: OperationsUser):
     query = select(Route).order_by(Route.id)
     return db.scalars(
-        query if user.role in ("manager", "staff") else query.where(Route.active)
+        query if user.role in ("manager", "staff", "instructor") else query.where(Route.active)
     ).all()
 
 
@@ -35,7 +35,8 @@ def routes(db: DatabaseSession, user: OperationsUser):
 def save(
     data: Itinerary, db: DatabaseSession, user: OperationsUser, route_id: int | None = None
 ):
-    staff(user)
+    if user.role != "instructor":
+        staff(user)
     route = Route() if route_id is None else db.get(Route, route_id)
     if not route:
         raise HTTPException(404, "Unknown route")

@@ -1,6 +1,8 @@
 /* Record 2W/4W practical skill ratings, cross-instructor handover feedback and separate driving readiness. */
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { apiRequest } from '../../api/client.js';
+import { getMyInstructorDashboard } from '../dashboard/dashboardApi.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
   createLessonAssessment,
@@ -20,12 +22,12 @@ const READINESS_BADGE = {
   not_ready: 'bg-slate-100 text-slate-700',
 };
 
-export function LessonAssessmentPage() {
+export function LessonAssessmentPage({ studentId, onSaved } = {}) {
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const isAssessor = Boolean(user && ASSESSOR_ROLES.has(user.role));
 
-  const initialStudent = searchParams.get('student_id') || user?.studentId || '';
+  const initialStudent = studentId || searchParams.get('student_id') || user?.studentId || '';
   const initialLesson = searchParams.get('lesson_id') || '';
   const initialCategory =
     searchParams.get('vehicle_category') === 'two_wheeler' ? 'two_wheeler' : 'four_wheeler';
@@ -38,6 +40,30 @@ export function LessonAssessmentPage() {
   const [mastery, setMastery] = useState(null);
   const [readiness, setReadiness] = useState(null);
   const [history, setHistory] = useState([]);
+  const [completedBookings, setCompletedBookings] = useState([]);
+  const [assignedStudents, setAssignedStudents] = useState([]);
+
+  useEffect(() => {
+    if (studentId || user.role !== 'instructor') return;
+    let active = true;
+    getMyInstructorDashboard().then(data => {
+      if (active) setAssignedStudents(data.assigned_students);
+    }).catch(err => { if (active) setErrorMsg(err.message); });
+    return () => { active = false; };
+  }, [studentId, user.role]);
+
+  useEffect(() => {
+    setCompletedBookings([]);
+    if (!isAssessor || !activeStudentId) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({
+      status: 'completed', kind: 'practical', student_id: activeStudentId, category: vehicleCategory, limit: 200,
+    });
+    apiRequest('/api/v1/scheduling/bookings?' + query, { signal: controller.signal })
+      .then(setCompletedBookings)
+      .catch(err => { if (!controller.signal.aborted) setErrorMsg(err.message); });
+    return () => controller.abort();
+  }, [activeStudentId, isAssessor, vehicleCategory]);
 
   const [lessonForm, setLessonForm] = useState({
     lesson_id: initialLesson,
@@ -135,8 +161,25 @@ export function LessonAssessmentPage() {
         test_recommendation: 'needs_more_practice',
       });
       await loadData();
+      onSaved?.();
     } catch (err) {
       setErrorMsg(err.message || 'Could not save lesson assessment.');
+    }
+  }
+
+  async function reviseFeedback(event, item) {
+    event.preventDefault();
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      await apiRequest('/api/v1/assessments/lessons/' + encodeURIComponent(item.id) + '/feedback', {
+        method: 'PATCH', body: Object.fromEntries(new FormData(event.currentTarget)),
+      });
+      setStatusMsg('Lesson feedback updated.');
+      await loadData();
+      onSaved?.();
+    } catch (err) {
+      setErrorMsg(err.message || 'Could not update lesson feedback.');
     }
   }
 
@@ -154,6 +197,7 @@ export function LessonAssessmentPage() {
       setStatusMsg(`Updated driving readiness status to ${readinessForm.status.replaceAll('_', ' ')}.`);
       setReadinessForm((prev) => ({ ...prev, rationale: '' }));
       await loadData();
+      onSaved?.();
     } catch (err) {
       setErrorMsg(err.message || 'Could not update driving readiness.');
     }
@@ -164,7 +208,7 @@ export function LessonAssessmentPage() {
     <section className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1>Skills and readiness</h1>
+          {studentId ? <h3 className="text-xl font-semibold">Skills and readiness</h3> : <h1>Skills and readiness</h1>}
           <p className="subtitle">Review practical skills and driving test readiness for each vehicle category.</p>
         </div>
 
@@ -179,7 +223,19 @@ export function LessonAssessmentPage() {
             <option value="two_wheeler">Two-Wheeler (2W)</option>
           </select>
 
-          {user.role !== 'student' && (
+          {!studentId && user.role === 'instructor' && (
+            <select aria-label="Assigned student" className="rounded-lg border border-slate-300 bg-white px-3 py-2"
+              value={activeStudentId} onChange={event => {
+                setActiveStudentId(event.target.value);
+                setLessonForm(current => ({ ...current, lesson_id: '' }));
+              }}>
+              <option value="">Choose a student</option>
+              {assignedStudents.map(student => <option key={student.student_id} value={student.student_id}>
+                {student.student_name || 'Student #' + student.student_id}
+              </option>)}
+            </select>
+          )}
+          {!studentId && !['student', 'instructor'].includes(user.role) && (
             <form
               className="flex items-center gap-2"
               onSubmit={(e) => {
@@ -210,7 +266,7 @@ export function LessonAssessmentPage() {
 
       {!activeStudentId ? (
         <p className="rounded-xl border border-slate-200 bg-white p-6 text-slate-600">
-          Enter a Student ID above to review cross-instructor feedback, mastery, and driving readiness.
+          Select a student to review feedback, skills and test readiness.
         </p>
       ) : (
         <>
@@ -343,14 +399,16 @@ export function LessonAssessmentPage() {
               <h2 className="text-xl font-semibold">Record Completed Lesson Assessment</h2>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm font-medium text-slate-700">
-                  Completed Lesson ID (from Scheduling)
-                  <input
-                    required
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-                    placeholder="Completed booking ID"
+                  Completed lesson
+                  <select required aria-label="Completed lesson" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                     value={lessonForm.lesson_id}
-                    onChange={(e) => setLessonForm({ ...lessonForm, lesson_id: e.target.value })}
-                  />
+                    onChange={event => setLessonForm(current => ({ ...current, lesson_id: event.target.value }))}>
+                    <option value="">Choose a completed lesson</option>
+                    {completedBookings.filter(booking => !history.some(item => item.lesson_id === String(booking.id)))
+                      .map(booking => <option key={booking.id} value={booking.id}>
+                        #{booking.id} · {new Date(booking.start_at).toLocaleDateString()}
+                      </option>)}
+                  </select>
                 </label>
                 <label className="block text-sm font-medium text-slate-700">
                   Lesson Test Recommendation
@@ -465,6 +523,17 @@ export function LessonAssessmentPage() {
                     <p className="mt-1 text-sm text-slate-700">
                       <strong>Feedback:</strong> {item.feedback}
                     </p>
+                    {isAssessor && (user.role !== 'instructor' || item.instructor_id === user.userId) && (
+                      <details className="mt-3">
+                        <summary className="text-sm font-medium text-blue-700">Edit feedback</summary>
+                        <form className="auth-form mt-3" onSubmit={event => reviseFeedback(event, item)}>
+                          <label>Feedback<textarea name="feedback" defaultValue={item.feedback} className="rounded-lg border border-slate-300 px-3 py-2"
+                            required minLength={3} maxLength={4000} rows={3} /></label>
+                          <label>Next lesson focus<input name="next_lesson_focus" defaultValue={item.next_lesson_focus} maxLength={2000} /></label>
+                          <button>Save feedback</button>
+                        </form>
+                      </details>
+                    )}
                     {item.next_lesson_focus && (
                       <p className="mt-1 text-sm text-slate-600">
                         <strong>Next Lesson Focus:</strong> {item.next_lesson_focus}

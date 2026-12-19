@@ -388,27 +388,32 @@ def create_booking(db: Session, user: Account, request: BookingCreate) -> Bookin
 def _offer_waitlist(db: Session, booking: Booking) -> None:
     if booking.student_id is None:
         return
-    candidate = db.scalar(
+    zone = _timezone(settings_for(db)["timezone_name"])
+    booking_day = booking.start_at.astimezone(zone).date()
+    candidates = (
         select(WaitlistEntry)
         .where(
             WaitlistEntry.status == "waiting",
             WaitlistEntry.category == booking.category,
             WaitlistEntry.kind == booking.kind,
-            WaitlistEntry.date_from
-            <= booking.start_at.astimezone(
-                _timezone(settings_for(db)["timezone_name"])
-            ).date(),
-            WaitlistEntry.date_to
-            >= booking.start_at.astimezone(
-                _timezone(settings_for(db)["timezone_name"])
-            ).date(),
+            WaitlistEntry.date_from <= booking_day,
+            WaitlistEntry.date_to >= booking_day,
             (WaitlistEntry.preferred_instructor_id.is_(None))
             | (WaitlistEntry.preferred_instructor_id == booking.instructor_id),
         )
         .order_by(WaitlistEntry.created_at, WaitlistEntry.id)
-        .with_for_update(skip_locked=True)
-        .limit(1)
     )
+    candidate = None
+    entries = db.execute(candidates.join(Account, Account.id == WaitlistEntry.student_id)
+                         .add_columns(Account.preferred_windows))
+    for entry, windows in entries:
+        if windows and not matches_preferred_time(windows, booking.start_at, booking.end_at, zone):
+            continue
+        candidate = db.scalar(select(WaitlistEntry).where(
+            WaitlistEntry.id == entry.id, WaitlistEntry.status == "waiting",
+        ).with_for_update(skip_locked=True, of=WaitlistEntry).execution_options(populate_existing=True))
+        if candidate is not None:
+            break
     if candidate is None:
         return
     if candidate.preferred_instructor_id is None:
@@ -575,6 +580,9 @@ def list_bookings(
     start_at: datetime | None = None,
     end_at: datetime | None = None,
     status: str | None = None,
+    student_id: int | None = None,
+    category: str | None = None,
+    kind: str | None = None,
     limit: int = 100,
 ) -> list[Booking]:
     query = select(Booking)
@@ -590,7 +598,11 @@ def list_bookings(
         query = query.where(Booking.start_at < end_at)
     if status is not None:
         query = query.where(Booking.status == status)
-    return db.scalars(query.order_by(Booking.start_at).limit(limit)).all()
+    for value, column in ((student_id, Booking.student_id), (category, Booking.category), (kind, Booking.kind)):
+        if value is not None:
+            query = query.where(column == value)
+    order = Booking.start_at.desc() if status == "completed" and student_id else Booking.start_at
+    return db.scalars(query.order_by(order, Booking.id).limit(limit)).all()
 
 
 def booking_views(db: Session, bookings: list[Booking]) -> list[dict]:
@@ -632,6 +644,18 @@ def booking_views(db: Session, bookings: list[Booking]) -> list[dict]:
         BookingRead.model_validate(booking).model_dump() | by_id.get(booking.id, {})
         for booking in bookings
     ]
+
+
+def matches_preferred_time(windows: list[dict], start: datetime, end: datetime, zone: ZoneInfo) -> bool:
+    local_start, local_end = start.astimezone(zone), end.astimezone(zone)
+    if local_start.date() != local_end.date():
+        return False
+    return any(
+        local_start.weekday() in window["weekdays"]
+        and time.fromisoformat(window["start"]) <= local_start.time()
+        and local_end.time() <= time.fromisoformat(window["end"])
+        for window in windows
+    )
 
 
 def list_availability(
@@ -699,6 +723,9 @@ def list_availability(
     now = datetime.now(UTC)
     earliest = now + timedelta(minutes=settings["minimum_notice_minutes"])
     latest = now + timedelta(days=settings["booking_horizon_days"])
+    student_profile = db.get(Account, student_id) if student_id else None
+    preferred_windows = (student_profile.preferred_windows or []) if student_profile else []
+    preferred_slots: list[AvailabilitySlot] = []
     slots: list[AvailabilitySlot] = []
     current_day = local_start
     while current_day <= local_end:
@@ -736,6 +763,9 @@ def list_availability(
                     end_at=slot_end,
                 ):
                     continue
+                preferred_time = matches_preferred_time(preferred_windows, slot_start, slot_end, zone)
+                if not preferred_time and len(slots) >= MAX_AVAILABILITY_RESULTS:
+                    continue
                 for assigned_instructor in instructor_ids:
                     if assigned_instructor is not None:
                         from app.modules.instructors.service import eligible
@@ -759,7 +789,10 @@ def list_availability(
                             end_at=slot_end,
                         ):
                             continue
-                        slots.append(
+                        results = preferred_slots if preferred_time else slots
+                        if len(results) >= MAX_AVAILABILITY_RESULTS:
+                            continue
+                        results.append(
                             AvailabilitySlot(
                                 start_at=slot_start,
                                 end_at=slot_end,
@@ -767,16 +800,19 @@ def list_availability(
                                 kind=kind,
                                 instructor_id=assigned_instructor,
                                 vehicle_id=vehicle.id,
+                                preferred_time=preferred_time,
                                 preferred_instructor=(
                                     assigned_instructor is not None
                                     and assigned_instructor == preferred_instructor_id
                                 ),
                             )
                         )
-                        if len(slots) >= MAX_AVAILABILITY_RESULTS:
+                        if len(preferred_slots) >= MAX_AVAILABILITY_RESULTS:
+                            return preferred_slots
+                        if not preferred_windows and len(slots) >= MAX_AVAILABILITY_RESULTS:
                             return slots
         current_day += timedelta(days=1)
-    return slots
+    return (preferred_slots + slots)[:MAX_AVAILABILITY_RESULTS]
 
 
 def update_settings(

@@ -14,7 +14,14 @@ export function SignInPage() {
     setError('');
     setPending(true);
     try {
-      await apiRequest('/api/v1/auth/login', { method: 'POST', body });
+      const account = await apiRequest('/api/v1/auth/login', { method: 'POST', body });
+      if (account.role === 'student') {
+        const preferences = await apiRequest('/api/v1/auth/me/booking-preferences');
+        if (!preferences.configured) {
+          navigate('/settings/booking-setup', { replace: true });
+          return;
+        }
+      }
       navigate('/account', { replace: true });
     } catch (failure) {
       setError(failure.message);

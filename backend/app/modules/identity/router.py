@@ -3,17 +3,20 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, select
 
 from app.api.contracts import Page
-from app.api.dependencies import CurrentUser, DatabaseSession, SessionToken, require_roles
+from app.api.dependencies import CurrentUser, DatabaseSession, OperationsUser, SessionToken, require_roles
 from app.core.config import get_settings
 from app.core.pagination import Pagination
 from app.core.security import SESSION_COOKIE
 from app.modules.identity import service
 from app.modules.identity.models import Account, Role
-from app.modules.identity.schemas import AccountCreate, AccountUpdate, AccountView, Login, PasswordChange, Signup
+from app.modules.identity.schemas import (
+    AccountCreate, AccountUpdate, AccountView, BookingPreferences, BookingPreferencesView,
+    Login, PasswordChange, Signup, TechnicalStaffUpdate,
+)
 
 def disable_auth_response_caching(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
@@ -90,3 +93,51 @@ def create_account(data: AccountCreate, db: DatabaseSession, actor: Administrato
 @router.put("/accounts/{account_id}", response_model=AccountView)
 def update_account(account_id: UUID, data: AccountUpdate, db: DatabaseSession, actor: Administrator):
     return service.update_account(db, account_id, actor, data)
+
+
+PeopleManager = Annotated[Account, Depends(require_roles(Role.MANAGER, Role.ADMINISTRATOR))]
+
+
+def preferences_view(profile, db):
+    from app.modules.scheduling.service import settings_for
+
+    return BookingPreferencesView(
+        windows=profile.preferred_windows or [], configured=profile.preferred_windows is not None,
+        timezone=settings_for(db)["timezone_name"],
+    )
+
+
+@router.get("/me/booking-preferences", response_model=BookingPreferencesView)
+def booking_preferences(profile: OperationsUser, db: DatabaseSession):
+    return preferences_view(profile, db)
+
+
+@router.put("/me/booking-preferences", response_model=BookingPreferencesView)
+def save_booking_preferences(data: BookingPreferences, profile: OperationsUser, db: DatabaseSession):
+    profile.preferred_windows = data.model_dump(mode="json")["windows"]
+    db.commit()
+    return preferences_view(profile, db)
+
+
+@router.get("/technical-staff", response_model=Page[AccountView])
+def technical_staff(db: DatabaseSession, actor: PeopleManager, page: Annotated[Pagination, Depends()]):
+    scope = select(Account).where(Account.role == Role.TECHNICAL_STAFF)
+    total = db.scalar(select(func.count()).select_from(scope.subquery()))
+    return Page[AccountView](
+        items=[AccountView.model_validate(row) for row in db.scalars(
+            scope.order_by(Account.display_name, Account.id).offset(page.offset).limit(page.page_size)
+        )], total=total, page=page.page, page_size=page.page_size,
+    )
+
+
+@router.post("/technical-staff", status_code=201, response_model=AccountView)
+def create_technical_staff(data: Signup, db: DatabaseSession, actor: PeopleManager):
+    return service.create_account(db, data, Role.TECHNICAL_STAFF, actor.id)
+
+
+@router.patch("/technical-staff/{account_id}", response_model=AccountView)
+def update_technical_staff(account_id: UUID, data: TechnicalStaffUpdate, db: DatabaseSession, actor: PeopleManager):
+    target = db.get(Account, account_id, with_for_update=True, populate_existing=True)
+    if target is None or target.role != Role.TECHNICAL_STAFF:
+        raise HTTPException(404, "Technical staff account not found.")
+    return service.update_account(db, account_id, actor, AccountUpdate(role=target.role, active=data.active))

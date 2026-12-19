@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Uuid, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, JSON, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -23,6 +23,7 @@ class OperationsAccount(Base):
     __tablename__ = "operations_accounts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    preferred_windows: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True))
     name: Mapped[str]
     email: Mapped[str | None] = mapped_column(unique=True)
     role: Mapped[str]

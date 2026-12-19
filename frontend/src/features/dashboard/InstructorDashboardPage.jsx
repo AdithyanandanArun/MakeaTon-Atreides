@@ -1,6 +1,7 @@
 /* Instructor learning dashboard: assigned students, cross-instructor handover feedback, weaknesses and timetable links. */
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { LessonAssessmentPage } from '../assessments/LessonAssessmentPage.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
   getInstructorDashboardById,
@@ -21,6 +22,7 @@ export function InstructorDashboardPage() {
   const [activeInstructorId, setActiveInstructorId] = useState(searchParams.get('instructor_id') || '');
   const [dashboard, setDashboard] = useState(null);
   const [selectedStudentId, setSelectedStudentId] = useState(searchParams.get('student_id') || '');
+  const [revision, setRevision] = useState(0);
   const [handover, setHandover] = useState(null);
   const [loading, setLoading] = useState(false);
   const [handoverLoading, setHandoverLoading] = useState(false);
@@ -36,15 +38,14 @@ export function InstructorDashboardPage() {
           ? await getInstructorDashboardById(activeInstructorId)
           : await getMyInstructorDashboard();
       setDashboard(data);
-      if (!selectedStudentId && data.assigned_students.length > 0) {
-        setSelectedStudentId(data.assigned_students[0].student_id);
-      }
+      setSelectedStudentId(current => data.assigned_students.some(item => item.student_id === current)
+        ? current : data.assigned_students[0]?.student_id || '');
     } catch (err) {
       setErrorMsg(err.message || 'Could not load instructor learning dashboard.');
     } finally {
       setLoading(false);
     }
-  }, [isAllowed, isManager, activeInstructorId, selectedStudentId]);
+  }, [isAllowed, isManager, activeInstructorId]);
 
   useEffect(() => {
     loadDashboard();
@@ -70,7 +71,7 @@ export function InstructorDashboardPage() {
     return () => {
       active = false;
     };
-  }, [isAllowed, selectedStudentId]);
+  }, [isAllowed, selectedStudentId, revision]);
 
   if (!isAllowed) {
     return (
@@ -198,67 +199,39 @@ export function InstructorDashboardPage() {
             )}
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-3">
-            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5">
-              <h2 className="text-lg font-semibold">
-                Assigned Students ({dashboard.assigned_students_count})
-              </h2>
-              {dashboard.assigned_students.length === 0 ? (
-                <p className="text-sm text-slate-500">No students currently assigned.</p>
-              ) : (
-                dashboard.assigned_students.map((stu) => {
-                  const selected = stu.student_id === selectedStudentId;
-                  return (
-                    <button
-                      key={stu.student_id}
-                      type="button"
-                      onClick={() => setSelectedStudentId(stu.student_id)}
-                      className={`w-full rounded-xl border p-4 text-left transition ${
-                        selected
-                          ? 'border-blue-500 bg-blue-50/50'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-900">
-                          {stu.student_name || stu.student_id}
-                        </span>
-                        <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                          {stu.practical_mastery_pct}% mastery
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-600">
-                        Stage: {stu.current_stage.replaceAll('_', ' ')} · Readiness:{' '}
-                        {stu.readiness_status.replaceAll('_', ' ')}
-                      </p>
-                      {stu.other_instructors_feedback_count > 0 && (
-                        <p className="mt-1.5 text-xs font-medium text-indigo-700">
-                          {stu.other_instructors_feedback_count} handover note(s) from other instructors
-                        </p>
-                      )}
-                      {stu.recurring_weaknesses.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {stu.recurring_weaknesses.slice(0, 3).map((w) => (
-                            <span key={w} className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-900">
-                              {w}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
+          <div className="space-y-5">
+            <section className="panel p-5">
+              <label className="auth-form-label font-semibold">Assigned student ({dashboard.assigned_students_count})
+                <select className="mt-2 block w-full max-w-sm rounded-lg border border-slate-300 bg-white px-3 py-2"
+                  value={selectedStudentId} onChange={event => {
+                    const nextStudent = event.target.value;
+                    if (nextStudent !== selectedStudentId) {
+                      setHandover(null);
+                      setSelectedStudentId(nextStudent);
+                    }
+                  }}>
+                  {dashboard.assigned_students.length === 0 && <option value="">No assigned students</option>}
+                  {dashboard.assigned_students.map(student => <option key={student.student_id} value={student.student_id}>
+                    {student.student_name || 'Student #' + student.student_id}
+                  </option>)}
+                </select>
+              </label>
+            </section>
             <div className="space-y-5 lg:col-span-2">
-              {handoverLoading ? (
+              {handoverLoading && !handover ? (
                 <p className="rounded-xl border border-slate-200 bg-white p-6 text-slate-500">
                   Loading cross-instructor handover record…
                 </p>
               ) : handover ? (
                 <>
                   <JourneyProgress journey={handover.journey} compact />
+                  <details className="panel p-5" key={selectedStudentId}>
+                    <summary className="font-semibold">Edit skills, feedback and readiness</summary>
+                    <div className="mt-4">
+                      <LessonAssessmentPage key={selectedStudentId} studentId={selectedStudentId}
+                        onSaved={() => setRevision(current => current + 1)} />
+                    </div>
+                  </details>
 
                   <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -274,22 +247,10 @@ export function InstructorDashboardPage() {
                       </div>
                       <div className="flex flex-wrap gap-2 text-xs font-medium">
                         <Link
-                          to={handover.action_links.assessment_url}
-                          className="rounded-lg bg-blue-700 px-3 py-1.5 text-white hover:bg-blue-800"
-                        >
-                          Record Assessment
-                        </Link>
-                        <Link
                           to={handover.action_links.assign_resource_url}
                           className="rounded-lg border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50"
                         >
                           Assign Resource
-                        </Link>
-                        <Link
-                          to={handover.action_links.readiness_url}
-                          className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-emerald-800 hover:bg-emerald-100"
-                        >
-                          Approve Readiness
                         </Link>
                       </div>
                     </div>
@@ -371,7 +332,7 @@ export function InstructorDashboardPage() {
                 </>
               ) : (
                 <div className="rounded-xl border border-slate-200 bg-white p-6 text-slate-500">
-                  Select an assigned student on the left to inspect prior lesson history and handover feedback.
+                  Select an assigned student above to inspect prior lesson history and handover feedback.
                 </div>
               )}
             </div>

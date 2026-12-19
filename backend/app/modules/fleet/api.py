@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.contracts import Page
 from app.api.dependencies import OperationsUser, DatabaseSession, staff
 from app.core.pagination import Pagination
+from app.modules.identity.models import OperationsAccount
 from app.modules.scheduling.models import Booking
 from .models import Vehicle
 
@@ -103,6 +104,11 @@ def _has_vehicle_conflict(db: DatabaseSession, vehicle_id: int, start_at, end_at
     return db.scalar(conflict.limit(1)) is not None
 
 
+def require_fleet_access(user: OperationsAccount) -> None:
+    if user.role != "instructor":
+        staff(user)
+
+
 @router.get("/vehicles", response_model=Page[VehicleRead])
 def list_vehicles(
     db: DatabaseSession, user: OperationsUser, pagination: Annotated[Pagination, Depends()]
@@ -110,7 +116,7 @@ def list_vehicles(
     """List fleet records, hiding inactive vehicles from non-staff accounts."""
     query = select(Vehicle)
     count_query = select(func.count()).select_from(Vehicle)
-    if user.role not in ("manager", "staff"):
+    if user.role not in ("manager", "staff", "instructor"):
         query = query.where(Vehicle.active.is_(True))
         count_query = count_query.where(Vehicle.active.is_(True))
     total = db.scalar(count_query) or 0
@@ -134,11 +140,15 @@ def list_fleet_bookings(
     vehicle_id: int | None = Query(default=None, gt=0),
 ) -> Page[BookingRead]:
     """List maintenance and test reservations for the fleet calendar."""
-    staff(user)
+    require_fleet_access(user)
     query = select(Booking).where(Booking.kind.in_(("maintenance", "test")))
     count_query = select(func.count()).select_from(Booking).where(
         Booking.kind.in_(("maintenance", "test"))
     )
+    if user.role == "instructor":
+        visible = (Booking.kind == "maintenance") | (Booking.instructor_id == user.id)
+        query = query.where(visible)
+        count_query = count_query.where(visible)
     if kind is not None:
         query = query.where(Booking.kind == kind)
         count_query = count_query.where(Booking.kind == kind)
@@ -164,7 +174,7 @@ def create_vehicle(
     payload: VehicleCreate, db: DatabaseSession, user: OperationsUser
 ) -> Vehicle:
     """Register a vehicle; staff and managers own fleet administration."""
-    staff(user)
+    require_fleet_access(user)
     vehicle = Vehicle(category=payload.category, plate=payload.plate)
     db.add(vehicle)
     try:
@@ -181,7 +191,7 @@ def update_vehicle(
     vehicle_id: int, payload: VehicleUpdate, db: DatabaseSession, user: OperationsUser
 ) -> Vehicle:
     """Edit vehicle classification, registration plate or active availability."""
-    staff(user)
+    require_fleet_access(user)
     vehicle = db.get(Vehicle, vehicle_id)
     if vehicle is None:
         raise HTTPException(404, "Vehicle not found.")
@@ -230,7 +240,9 @@ def reserve_vehicle(
     payload: FleetReservationCreate, db: DatabaseSession, user: OperationsUser
 ) -> Booking:
     """Insert a test or maintenance reservation into the shared booking ledger."""
-    staff(user)
+    require_fleet_access(user)
+    if user.role == "instructor" and payload.kind != "maintenance":
+        raise HTTPException(403, "Only school staff can reserve a vehicle for a test.")
     # Lock the vehicle row while checking and inserting so parallel fleet requests
     # for the same vehicle serialize on PostgreSQL.
     vehicle = db.scalar(

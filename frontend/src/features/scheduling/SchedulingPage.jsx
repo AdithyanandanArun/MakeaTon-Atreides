@@ -541,7 +541,8 @@ export default function SchedulingPage({ user, request }) {
               <strong>{displayTime(slot.start_at, timeZone)}</strong>
               <span>{slot.instructor_id ? instructorLabel(slot.instructor_id) : 'Instructor not required'}</span>
               <span>{vehicleLabel(slot.vehicle_id)}</span>
-              {slot.preferred_instructor && <em>Preferred</em>}
+              {slot.preferred_instructor && <em>Preferred instructor</em>}
+              {slot.preferred_time && <em>Preferred time</em>}
             </button>;
           })}
         </div>

@@ -23,13 +23,15 @@ function displayDate(value) {
 }
 
 export default function FleetPage({ user, request }) {
-  const canManage = user?.role === 'manager' || user?.role === 'staff';
+  const canReserveTest = ['manager', 'staff'].includes(user?.role);
+  const canManage = canReserveTest || user?.role === 'instructor';
   const [vehicles, setVehicles] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [editingVehicle, setEditingVehicle] = useState(null);
   const [plate, setPlate] = useState('');
   const [newCategory, setNewCategory] = useState('two_wheeler');
   const [reserveCategory, setReserveCategory] = useState('two_wheeler');
@@ -89,12 +91,14 @@ export default function FleetPage({ user, request }) {
     setError('');
     setNotice('');
     try {
-      await request('/fleet/vehicles', {
-        method: 'POST',
+      const path = editingVehicle ? '/fleet/vehicles/' + editingVehicle : '/fleet/vehicles';
+      await request(path, {
+        method: editingVehicle ? 'PATCH' : 'POST',
         body: { plate, category: newCategory },
       });
       setPlate('');
-      setNotice('Vehicle added to the active fleet.');
+      setNotice(editingVehicle ? 'Vehicle updated.' : 'Vehicle added to the active fleet.');
+      setEditingVehicle(null);
       await refresh();
     } catch (requestError) {
       setError(requestError.message || 'Could not add this vehicle.');
@@ -240,6 +244,11 @@ export default function FleetPage({ user, request }) {
                       </td>
                       {canManage && (
                         <td className="px-6 py-4 text-right">
+                          <a className={secondaryButtonClass} href="#vehicle-editor" onClick={() => {
+                            setEditingVehicle(vehicle.id);
+                            setPlate(vehicle.plate);
+                            setNewCategory(vehicle.category);
+                          }}>Edit</a>
                           <button className={secondaryButtonClass} onClick={() => toggleVehicle(vehicle)} type="button">
                             {vehicle.active ? 'Set inactive' : 'Reactivate'}
                           </button>
@@ -254,9 +263,9 @@ export default function FleetPage({ user, request }) {
         </article>
 
         {canManage && (
-          <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <article id="vehicle-editor" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-5">
-              <h2 className="text-lg font-bold text-slate-950">Add a vehicle</h2>
+              <h2 className="text-lg font-bold text-slate-950">{editingVehicle ? 'Edit vehicle' : 'Add a vehicle'}</h2>
               <p className="mt-1 text-sm text-slate-500">Register a vehicle and its training category.</p>
             </div>
             <form className="space-y-4" onSubmit={addVehicle}>
@@ -272,7 +281,7 @@ export default function FleetPage({ user, request }) {
                 </select>
               </label>
               <button className={`${primaryButtonClass} w-full`} disabled={saving} type="submit">
-                {saving ? 'Saving…' : 'Add to fleet'}
+                {saving ? 'Saving…' : editingVehicle ? 'Save vehicle' : 'Add to fleet'}
               </button>
             </form>
           </article>
@@ -292,7 +301,7 @@ export default function FleetPage({ user, request }) {
                 Reservation type
                 <select className={fieldClass} onChange={(event) => setKind(event.target.value)} value={kind}>
                   <option value="maintenance">Maintenance</option>
-                  <option value="test">Driving test</option>
+                  {canReserveTest && <option value="test">Driving test</option>}
                 </select>
               </label>
               <label className={labelClass}>

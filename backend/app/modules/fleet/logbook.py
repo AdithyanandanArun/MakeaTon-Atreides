@@ -6,7 +6,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import ForeignKey, DateTime, func, select
 from sqlalchemy.orm import Mapped, mapped_column
-from app.api.dependencies import DatabaseSession, OperationsUser, staff
+from app.api.dependencies import DatabaseSession, OperationsUser
+from .api import require_fleet_access
 from app.db.base import Base
 from .models import Vehicle
 
@@ -48,13 +49,13 @@ class Entry(BaseModel):
 
 @router.get("")
 def history(db: DatabaseSession, user: OperationsUser):
-    staff(user)
+    require_fleet_access(user)
     return db.scalars(select(VehicleLog).order_by(VehicleLog.id.desc())).all()
 
 
 @router.post("")
 def record(data: Entry, db: DatabaseSession, user: OperationsUser):
-    staff(user)
+    require_fleet_access(user)
     vehicle = db.get(Vehicle, data.vehicle_id, with_for_update=True)
     if not vehicle:
         raise HTTPException(404, "Unknown vehicle.")

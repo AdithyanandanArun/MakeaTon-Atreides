@@ -306,3 +306,39 @@ def test_postgres_simultaneous_bookings_for_same_vehicle_have_one_winner(
             select(func.count(Booking.id)).where(Booking.vehicle_id == vehicle_id)
         )
         assert count == 1
+
+
+def test_preferences_prioritize_slots_and_limit_automatic_offers(isolated_postgres):
+    from app.modules.scheduling.models import WaitlistEntry
+    from app.modules.scheduling.schemas import WaitlistCreate
+
+    with Session(isolated_postgres) as db:
+        manager, students, instructors, vehicle, route = _seed_scheduling_data(db, extra_resources=3)
+        start = (datetime.now(UTC) + timedelta(days=3)).replace(hour=3, minute=30, second=0, microsecond=0)
+        weekday = start.weekday()
+        db.get(Account, students[1]).preferred_windows = [
+            {"weekdays": [weekday], "start": "13:00", "end": "16:00"},
+        ]
+        db.get(Account, students[2]).preferred_windows = [
+            {"weekdays": [weekday], "start": "09:00", "end": "12:00"},
+        ]
+        db.flush()
+        slots = service.list_availability(
+            db, category="two_wheeler", kind="trial", range_start=start,
+            range_end=start + timedelta(hours=10), student_id=students[1],
+        )
+        assert slots[0].preferred_time
+        assert any(not slot.preferred_time for slot in slots)
+        for student_id in students[1:]:
+            service.create_waitlist_entry(db, db.get(Account, student_id), WaitlistCreate(
+                category="two_wheeler", kind="trial", date_from=start.date(), date_to=start.date(),
+                route_id=route.id, pickup="School", dropoff="Campus",
+            ))
+        booking = service.create_booking(db, manager, BookingCreate(
+            student_id=students[0], category="two_wheeler", kind="trial",
+            instructor_id=instructors[0], vehicle_id=vehicle.id, route_id=route.id,
+            pickup="School", dropoff="Campus", start_at=start, end_at=start + timedelta(hours=1),
+        ))
+        service.cancel_booking(db, booking, manager)
+        entries = {row.student_id: row.status for row in db.scalars(select(WaitlistEntry))}
+        assert entries == {students[1]: "waiting", students[2]: "offered"}

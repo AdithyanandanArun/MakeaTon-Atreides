@@ -32,7 +32,7 @@ export function AssessmentPage() {
   const { user } = useAuth();
   const isStaff = Boolean(user && AUTHOR_ROLES.has(user.role));
 
-  const [tab, setTab] = useState('take');
+  const [tab, setTab] = useState(isStaff ? 'author' : 'take');
   const [studentIdInput, setStudentIdInput] = useState(user?.studentId || '');
   const [activeStudentId, setActiveStudentId] = useState(user?.studentId || '');
   const [examTypeFilter, setExamTypeFilter] = useState('');

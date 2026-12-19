@@ -91,6 +91,7 @@ class AvailabilitySlot(BaseModel):
     instructor_id: int | None
     vehicle_id: int
     preferred_instructor: bool = False
+    preferred_time: bool = False
 
 
 class SchedulingSettingsRead(BaseModel):

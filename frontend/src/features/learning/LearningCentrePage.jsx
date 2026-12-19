@@ -1,5 +1,5 @@
 /* Show deduplicated assigned YouTube videos, PDFs, theory lessons, traffic rules and road signs with completion tracking. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
   downloadResourcePdf,
@@ -17,6 +17,11 @@ export function LearningCentrePage() {
   const [items, setItems] = useState([]);
   const [summary, setSummary] = useState(null);
   const [selectedItem, setSelectedItem] = useState(null);
+  const reader = useRef(null);
+
+  useEffect(() => {
+    if (selectedItem && !reader.current.open) reader.current.showModal();
+  }, [selectedItem]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -224,7 +229,7 @@ export function LearningCentrePage() {
                     onClick={() => setSelectedItem(item)}
                     className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-50"
                   >
-                    Open Material
+                    {completion.status === 'completed' ? 'Reopen lesson' : 'Open material'}
                   </button>
                   {resource.has_pdf && (
                     <button
@@ -260,11 +265,12 @@ export function LearningCentrePage() {
         </div>
       )}
 
-      {selectedItem && (
-        <div className="rounded-xl border border-blue-200 bg-white p-6 shadow-sm">
+      <dialog ref={reader} className="lesson-reader" aria-labelledby="material-title"
+        onClose={() => setSelectedItem(null)}>
+        {selectedItem && <div className="p-5 sm:p-6">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-xl font-bold text-slate-900">{selectedItem.resource.title}</h2>
+              <h2 id="material-title" className="text-xl font-bold text-slate-900">{selectedItem.resource.title}</h2>
               {selectedItem.resource.road_sign_code && (
                 <p className="mt-1 text-sm text-slate-600">
                   Road Sign {selectedItem.resource.road_sign_code} ({selectedItem.resource.road_sign_category || 'standard'})
@@ -273,7 +279,7 @@ export function LearningCentrePage() {
             </div>
             <button
               type="button"
-              onClick={() => setSelectedItem(null)}
+              onClick={() => reader.current.close()}
               className="rounded-lg border border-slate-300 px-3 py-1 text-sm hover:bg-slate-50"
             >
               Close
@@ -296,8 +302,8 @@ export function LearningCentrePage() {
               {selectedItem.resource.content_body}
             </div>
           )}
-        </div>
-      )}
+        </div>}
+      </dialog>
     </section>
   );
 }

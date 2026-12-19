@@ -188,7 +188,7 @@ def create_rubric_item(db: Session, payload: SkillRubricCreate) -> SkillRubricRe
     return SkillRubricRead.model_validate(item)
 
 
-def _to_assessment_read(assessment: LessonAssessment) -> LessonAssessmentRead:
+def read_assessment(assessment: LessonAssessment) -> LessonAssessmentRead:
     ratings = [
         SkillRatingRead(
             rubric_item_id=r.rubric_item_id,
@@ -286,7 +286,7 @@ def create_lesson_assessment(
         .where(LessonAssessment.id == assessment.id)
     )
     assert loaded is not None
-    return _to_assessment_read(loaded)
+    return read_assessment(loaded)
 
 
 def list_student_assessments(
@@ -312,7 +312,7 @@ def list_student_assessments(
         .limit(pagination.page_size)
     ).all()
     return Page(
-        items=[_to_assessment_read(row) for row in rows],
+        items=[read_assessment(row) for row in rows],
         page=pagination.page,
         page_size=pagination.page_size,
         total=int(total),

@@ -16,6 +16,7 @@ const paths = {
   user: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21v-2q0-5 8-5t8 5v2',
   users: 'M12 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M2 20v-1q0-4 6-4t6 4v1M16 5q6 3 0 6m1 4q5 1 5 5',
   history: 'M3 10a9 9 0 1 1 2 8M3 4v6h6m3-3v5l4 2',
+  settings: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4',
   lock: 'M5 11h14v10H5z M8 11V7a4 4 0 1 1 8 0v4m-4 4v2',
   logout: 'M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5',
   next: 'm9 6 6 6-6 6',
@@ -84,11 +85,11 @@ function Sidebar({ user, close }) {
     workspace.unshift(['dashboard', '/dashboard/instructor', 'Instructor dashboard']);
   }
   workspace.push(['book', student ? '/learning' : '/learning/manage', 'Learning centre'],
-    ['exams', '/learning/exams', 'Exams'], ['skills', '/assessments', 'Skills']);
+    ['exams', '/learning/exams', student ? 'Exams' : 'Add exams'], ['skills', '/assessments', 'Skills']);
   const groups = [
     ['Workspace', workspace],
-    [student ? 'My training' : user.role === 'instructor' ? 'Teaching' : 'Administration', shortcuts(user.role)],
-    ['Personal', [['bell', '/notifications', 'Notifications'], ['user', '/account', 'My account']]],
+    ...(student ? [] : [[user.role === 'instructor' ? 'Teaching' : 'Administration', shortcuts(user.role)]]),
+    ['Preferences', [['settings', '/settings', 'Settings']]],
   ];
   return <div className="sidebar">
     <div className="brand-row">
@@ -99,17 +100,17 @@ function Sidebar({ user, close }) {
       {groups.map(([title, links]) => <div key={title}>
         <p>{title}</p>
         {links.map(([icon, path, label]) =>
-          <NavLink key={path} to={path} end={path !== '/students'} onClick={close}>
+          <NavLink key={path} to={path} end={path !== '/students' && path !== '/settings'} onClick={close}>
             <Icon name={icon} />{label}
-            {icon === 'bell' && unread > 0 && <span className="notice-count">{unread}</span>}
+            {icon === 'settings' && unread > 0 && <span className="notice-count">{unread}</span>}
           </NavLink>)}
       </div>)}
     </nav>
-    <Link to="/account" className="sidebar-user" onClick={close}>
+    <NavLink to="/account" className="sidebar-user" aria-label="My account" onClick={close}>
       <Avatar name={user.fullName} />
       <span><strong>{user.fullName}</strong><small>{user.role.replaceAll('_', ' ')}</small></span>
       <Icon name="next" size={16} />
-    </Link>
+    </NavLink>
   </div>;
 }
 
@@ -130,19 +131,33 @@ export function Layout() {
     <main><Outlet /></main>
   </div>;
 
+  const home = {
+    student: '/dashboard/student',
+    technical_staff: '/students',
+  }[user.role] || '/dashboard/instructor';
   return <div className="portal">
     <aside className="desktop-nav"><Sidebar user={user} /></aside>
     <header className="mobile-bar">
       <button aria-label="Open navigation" onClick={() => { setOpen(true); drawer.current.showModal(); }}>
         <Icon name="menu" size={24} />
       </button>
-      <Brand to="/account" />
-      <Link to="/notifications" aria-label="Notifications"><Icon name="bell" /></Link>
+      <Brand to={home} />
+      <Link to="/account" aria-label="My account"><Avatar name={user.fullName} /></Link>
     </header>
     <dialog ref={drawer} aria-label="Navigation" onClose={() => setOpen(false)}
       onClick={event => { if (event.target === drawer.current) drawer.current.close(); }}>
       {open && <Sidebar user={user} close={() => drawer.current.close()} />}
     </dialog>
     <main className="content"><Outlet /></main>
+    <nav className="mobile-footer" aria-label="Quick navigation">
+      {[
+        ['dashboard', home, 'Home'],
+        ['calendar', '/operations', 'Operations'],
+        ['exams', '/learning/exams', user.role === 'student' ? 'Exams' : 'Add exams'],
+        ['settings', '/settings', 'Settings'],
+      ].map(([icon, path, label]) => <NavLink to={path} key={path}>
+        <Icon name={icon} size={21} />{label}
+      </NavLink>)}
+    </nav>
   </div>;
 }

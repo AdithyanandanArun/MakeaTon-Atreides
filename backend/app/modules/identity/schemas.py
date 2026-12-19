@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import Field, BaseModel, ConfigDict, EmailStr, SecretStr, StringConstraints
+from pydantic import Field, BaseModel, ConfigDict, EmailStr, SecretStr, StringConstraints, model_validator
 
 from app.modules.identity.models import Role
 
@@ -48,4 +48,32 @@ class AccountView(BaseModel):
     email: Email
     display_name: str
     role: Role
+    active: bool
+
+
+ClockTime = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
+
+
+class PreferredWindow(BaseModel):
+    weekdays: set[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)
+    start: ClockTime
+    end: ClockTime
+
+    @model_validator(mode="after")
+    def ordered_hours(self):
+        if self.start >= self.end:
+            raise ValueError("End time must be later than start time.")
+        return self
+
+
+class BookingPreferences(BaseModel):
+    windows: list[PreferredWindow] = Field(max_length=14)
+
+
+class BookingPreferencesView(BookingPreferences):
+    configured: bool
+    timezone: str
+
+
+class TechnicalStaffUpdate(BaseModel):
     active: bool

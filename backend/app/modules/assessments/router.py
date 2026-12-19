@@ -17,10 +17,13 @@ from app.api.learning import (
     require_roles,
 )
 from app.modules.assessments import service
+from app.modules.assessments.models import LessonAssessment
+from app.modules.audit.service import record_change
 from app.modules.assessments.schemas import (
     DrivingReadinessSummary,
     LessonAssessmentCreate,
     LessonAssessmentRead,
+    LessonFeedbackUpdate,
     PracticalMasterySummary,
     PracticalVehicleCategory,
     ReadinessDecisionCreate,
@@ -82,6 +85,26 @@ def create_lesson_assessment(
             raise HTTPException(409, "Choose a completed practical booking for this student and instructor.")
         payload.lesson_date = booking.start_at
     return service.create_lesson_assessment(db, payload, actor)
+
+
+@router.patch("/lessons/{assessment_id}/feedback", response_model=LessonAssessmentRead)
+def revise_lesson_feedback(
+    assessment_id: str, payload: LessonFeedbackUpdate, db: DatabaseSession, actor: AssessorUser,
+):
+    assessment = db.get(LessonAssessment, assessment_id, with_for_update=True)
+    if assessment is None:
+        raise HTTPException(404, "Lesson assessment not found.")
+    assert_student_self_or_staff(actor, assessment.student_id)
+    if actor.role == UserRole.INSTRUCTOR and assessment.instructor_id != actor.user_id:
+        raise HTTPException(403, "You can only revise feedback you recorded.")
+    feedback = payload.feedback.strip()
+    if len(feedback) < 3:
+        raise HTTPException(422, "Enter at least three characters of feedback.")
+    assessment.feedback = feedback
+    assessment.next_lesson_focus = payload.next_lesson_focus.strip()
+    record_change(db, db.info.get("actor_id"), "assessment.feedback_updated", "lesson_assessment", assessment.id)
+    db.commit()
+    return service.read_assessment(assessment)
 
 
 @router.get("/students/{student_id}/lessons", response_model=Page[LessonAssessmentRead])

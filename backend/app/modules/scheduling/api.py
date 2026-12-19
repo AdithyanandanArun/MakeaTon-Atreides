@@ -149,6 +149,9 @@ def bookings(
     user: OperationsUser,
     start_at: AwareDatetime | None = None,
     end_at: AwareDatetime | None = None,
+    student_id: int | None = Query(default=None, gt=0),
+    category: Literal["two_wheeler", "four_wheeler"] | None = None,
+    kind: Literal["trial", "practical", "test", "maintenance"] | None = None,
     status_filter: Literal[
         "confirmed", "attended", "completed", "cancelled", "no_show"
     ]
@@ -163,6 +166,9 @@ def bookings(
             start_at=start_at,
             end_at=end_at,
             status=status_filter,
+            student_id=student_id,
+            category=category,
+            kind=kind,
             limit=limit,
         ),
     )

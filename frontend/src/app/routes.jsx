@@ -18,6 +18,8 @@ import { RtoApplicationsPage } from '../features/licensing/RtoApplicationsPage.j
 
 import { AuditLogPage } from '../features/audit/AuditLogPage.jsx';
 
+import { useAuth } from '../context/AuthContext.jsx';
+import { SettingsPage, BookingSetupPage } from '../features/auth/SettingsPage.jsx';
 import { Layout } from './Navigation.jsx';
 import { LessonAssessmentPage } from '../features/assessments/LessonAssessmentPage.jsx';
 import { InstructorDashboardPage } from '../features/dashboard/InstructorDashboardPage.jsx';
@@ -61,6 +63,7 @@ function ProjectStatus() {
 }
 
 export function AppRoutes() {
+  const { user } = useAuth();
   return <Routes><Route element={<Layout />}>
     <Route index element={<Overview />} /><Route path="project" element={<ProjectStatus />} />
     <Route path="sign-in" element={<SignInPage />} />
@@ -83,6 +86,9 @@ export function AppRoutes() {
     <Route path="assessments" element={<LessonAssessmentPage />} />
     <Route path="progress-report" element={<StudentProgressReportPage />} />
     <Route path="learning/manage" element={<ResourceAdminPage />} />
+    <Route path="settings" element={<SettingsPage user={user} />} />
+    <Route path="settings/booking-setup" element={user?.role === 'student' ? <BookingSetupPage /> : <SettingsPage user={user} />} />
+    <Route path="settings/notifications" element={<NotificationCentrePage />} />
     <Route path="notifications" element={<NotificationCentrePage />} />
     <Route path="*" element={<section><h1 className="text-3xl font-bold">Page not found</h1><p className="mt-4">Use the navigation to return to the overview.</p></section>} />
   </Route></Routes>;
