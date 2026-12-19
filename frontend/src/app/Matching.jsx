@@ -30,7 +30,7 @@ export default function Matching({ user, request }) {
     let active = true;
     setPreference(null); setError(""); setStatus("");
     if (learner) request(`/instructors/matching/preferences/${learner}`).then(data => {
-      if (active) setPreference({ transmission: data.transmission || "", woman_instructor: data.woman_instructor, windows: data.windows });
+      if (active) setPreference({ transmission: data.transmission || "", woman_instructor: data.woman_instructor, male_instructor: data.male_instructor, windows: data.windows });
     }).catch(err => { if (active) setError(message(err)); });
     return () => { active = false; };
   }, [learner, request]);
@@ -74,7 +74,7 @@ export default function Matching({ user, request }) {
     setSaving(true);
     try {
       const data = await request(`/instructors/matching/preferences/${learner}`, { method: "PUT", body: { ...preference, transmission: preference.transmission || null } });
-      setPreference({ transmission: data.transmission || "", woman_instructor: data.woman_instructor, windows: data.windows });
+      setPreference({ transmission: data.transmission || "", woman_instructor: data.woman_instructor, male_instructor: data.male_instructor, windows: data.windows });
       setStatus("Preferences saved.");
     } catch (err) { setError(message(err)); } finally { setSaving(false); }
   }
@@ -108,7 +108,10 @@ export default function Matching({ user, request }) {
       <fieldset disabled={saving}>
       <h3>{office ? "Learner preferences" : "Your preferences"}</h3>
       <label>Transmission preference<select value={preference.transmission} onChange={e => { setPreference({ ...preference, transmission: e.target.value }); setStatus(""); }}><option value="">No preference</option><option value="manual">Manual</option><option value="automatic">Automatic</option></select></label>
-      <p><label><input type="checkbox" checked={preference.woman_instructor} onChange={e => { setPreference({ ...preference, woman_instructor: e.target.checked }); setStatus(""); }} /> Prefer a woman instructor</label></p>
+      <label>Instructor preference<select value={preference.woman_instructor ? 'female' : preference.male_instructor ? 'male' : 'any'}
+        onChange={e => { setPreference({ ...preference, woman_instructor: e.target.value === 'female', male_instructor: e.target.value === 'male' }); setStatus(""); }}>
+        <option value="any">No preference</option><option value="female">Female</option><option value="male">Male</option>
+      </select></label>
       <fieldset><legend>Preferred weekly windows</legend><p>Times are in school local time. Leave empty if any time works.</p>
         {preference.windows.map((window, index) => <div key={index} style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "end", marginBottom: 12 }}>
           <label>Day<select value={window.weekday} onChange={e => updateWindow(index, "weekday", Number(e.target.value))}>{days.map((day, i) => <option value={i} key={day}>{day}</option>)}</select></label>

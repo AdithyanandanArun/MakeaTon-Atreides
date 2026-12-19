@@ -220,3 +220,10 @@ body:has(dialog[open]) { overflow: hidden; }
   .mobile-footer a.active { background: var(--soft); color: var(--color-blue-700); }
   .portal > .content { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
 }
+
+.preference-form .setup-section { display: grid; gap: 16px; min-width: 0; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.setup-section legend { font-size: 1.15rem; font-weight: 650; padding-bottom: 12px; }
+.setup-section p { font-size: .9rem; color: #475569; }
+.setup-section textarea { border: 1px solid #ccd6e4; border-radius: 9px; padding: 10px 12px; font-size: 16px; width: 100%; resize: vertical; }
+.setup-pair { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+.preference-form .preference-days label { min-height: 44px; }

@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiRequest } from '../../api/client.js';
 
-const preferencePath = '/api/v1/auth/me/booking-preferences';
+import { StudentDetails } from './StudentDetails.jsx';
+
+const preferencePath = '/api/v1/students/me/setup';
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function BookingPreferencesForm({ firstLogin = false, onSave }) {
   const [preferences, setPreferences] = useState(null);
+  const [routes, setRoutes] = useState([]);
   const [windows, setWindows] = useState([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -14,7 +17,11 @@ export function BookingPreferencesForm({ firstLogin = false, onSave }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest(preferencePath, { signal: controller.signal }).then(data => {
+    const options = { signal: controller.signal };
+    Promise.all([apiRequest(preferencePath, options), apiRequest('/api/v1/routes', options)])
+      .then(([data, rows]) => {
+      setRoutes(rows);
+      if (!rows.some(r => r.id === data.route_id)) data.route_id = null;
       setPreferences(data);
       setWindows(data.windows);
     }).catch(failure => {
@@ -31,17 +38,26 @@ export function BookingPreferencesForm({ firstLogin = false, onSave }) {
     event.preventDefault();
     setError('');
     setNotice('');
-    const selected = event.nativeEvent.submitter?.value === 'any' ? [] : windows;
+    const selected = windows;
+    const { phone, address, age, category, both, route_id, pickup, dropoff, instructor, transmission, has_learner_licence } = preferences;
+    if (![address, pickup, dropoff].every(place => place?.trim())) {
+      setError('Enter an address, pickup point and drop-off point.');
+      return;
+    }
     if (selected.some(window => !window.weekdays.length || window.start >= window.end)) {
       setError('Select days and enter an end time after the start time for each window.');
       return;
     }
     setPending(true);
     try {
-      const data = await apiRequest(preferencePath, { method: 'PUT', body: { windows: selected } });
+      const data = await apiRequest(preferencePath, { method: 'PUT', body: {
+        phone, age: Number(age), address, category, both: Boolean(both), route_id, pickup, dropoff,
+        instructor, transmission: transmission || null, has_learner_licence, windows: selected,
+      } });
       setWindows(data.windows);
-      setNotice('Booking preferences saved.');
-      onSave?.();
+      setPreferences(data);
+      setNotice('Profile and booking preferences saved.');
+      onSave?.(data);
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -50,7 +66,10 @@ export function BookingPreferencesForm({ firstLogin = false, onSave }) {
   }
 
   return <form className="auth-form preference-form panel" onSubmit={save}>
-    <h2 className="text-xl font-semibold">Preferred lesson times</h2>
+    {preferences && <StudentDetails value={preferences} routes={routes}
+      change={patch => { setPreferences(old => ({ ...old, ...patch })); setNotice(''); }} />}
+    <h2 className="text-xl font-semibold">4 · Preferred lesson times</h2>
+    {!windows.length && <p>Any time works. Add a window to choose specific days and hours.</p>}
     <p className="text-sm text-slate-600">
       Matching slots are shown first. Automatic waitlist offers use these times. You can still book other open slots yourself.
       {preferences && ' Times use ' + preferences.timezone + '.'}
@@ -75,10 +94,9 @@ export function BookingPreferencesForm({ firstLogin = false, onSave }) {
         <button className="secondary" type="button" onClick={() => setWindows(current => current.filter((_, row) => row !== index))}>Remove window</button>
       </fieldset>)}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="secondary" disabled={pending || windows.length >= 14}
+        <button type="button" className="secondary" disabled={pending || windows.length >= 100}
           onClick={() => setWindows(current => [...current, { weekdays: [], start: '08:00', end: '12:00' }])}>Add time window</button>
-        <button type="submit" disabled={pending || (firstLogin && !windows.length)}>Save preferences</button>
-        <button type="submit" value="any" formNoValidate className="secondary" disabled={pending}>Any time works</button>
+        <button type="submit" disabled={pending}>{pending ? 'Saving…' : firstLogin ? 'Finish setup' : 'Save preferences'}</button>
       </div>
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
     </>}
@@ -89,9 +107,9 @@ export function BookingSetupPage() {
   const navigate = useNavigate();
 
   return <section className="max-w-2xl">
-    <h1>Set up your schedule</h1>
-    <p className="subtitle">Choose times that usually work for you.</p>
-    <BookingPreferencesForm firstLogin onSave={() => navigate('/dashboard/student', { replace: true })} />
+    <h1>Set up your student profile</h1>
+    <p className="subtitle">Tell us how you want to learn. You can update these choices in Settings.</p>
+    <BookingPreferencesForm firstLogin onSave={data => navigate(data.has_learner_licence ? '/documents?kind=learner_licence' : '/enrolment', { replace: true })} />
   </section>;
 }
 

@@ -22,8 +22,8 @@ export function SignInPage() {
         navigate('/change-password', { replace: true });
         return;
       }
-      if (account.role === 'student' && next === '/home') {
-        const preferences = await apiRequest('/api/v1/auth/me/booking-preferences');
+      if (account.role === 'student') {
+        const preferences = await apiRequest('/api/v1/students/me/setup');
         if (!preferences.configured) {
           navigate('/settings/booking-setup', { replace: true });
           return;
