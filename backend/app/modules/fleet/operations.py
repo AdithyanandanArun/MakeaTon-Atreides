@@ -145,20 +145,33 @@ def reassign(
     )
     if not booking or booking.status != "confirmed":
         raise HTTPException(409, "Select an affected booking that has not started.")
+    from app.modules.scheduling.physical import PhysicalReservation
+    from app.modules.scheduling.service import _other_active_seats, _physical_conflict
+    key = booking.session_id or booking.id
+    physical = db.get(PhysicalReservation, key, with_for_update=True)
+    if _other_active_seats(db, booking):
+        raise HTTPException(409, "Use session recovery to move all learners together.")
+    start, end = (physical.start_at, physical.end_at) if physical else (booking.start_at, booking.end_at)
     vehicle = _locked(db, Vehicle, data.vehicle_id)
+    if _physical_conflict(db, start, end, vehicle_id=vehicle.id, omit_session_id=key):
+        raise HTTPException(409, "The replacement is already reserved.")
     if vehicle.category != booking.category or not db.scalar(
         select(Vehicle.id).where(
-            Vehicle.id == vehicle.id, eligible_vehicle(booking.end_at)
+            Vehicle.id == vehicle.id, eligible_vehicle(end)
         )
     ):
         raise HTTPException(
             409, "Select a roadworthy replacement in the same category."
         )
     if _booking_conflict(
-        db, start_at=booking.start_at, end_at=booking.end_at, vehicle_id=vehicle.id
+        db, start_at=start, end_at=end, vehicle_id=vehicle.id
     ):
         raise HTTPException(409, "The replacement is already booked.")
+    from app.modules.routes.service import revoke_home_approvals_for_booking
+    revoke_home_approvals_for_booking(db, booking)
     booking.vehicle_id = vehicle.id
+    if physical:
+        physical.vehicle_id = vehicle.id
     for attempt in db.scalars(
         select(TestAttempt)
         .where(TestAttempt.booking_id == booking.id, TestAttempt.outcome.is_(None))

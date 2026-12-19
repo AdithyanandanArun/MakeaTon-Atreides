@@ -23,10 +23,12 @@ from app.modules.scheduling.models import Booking
 
 from .models import Incident, Vehicle
 from .operations import router as operations_router
+from .plus import router as plus_router
 from .service import eligible_vehicle
 
 router = APIRouter(prefix="/fleet", tags=["fleet"])
 router.include_router(operations_router)
+router.include_router(plus_router)
 
 Category = Literal["two_wheeler", "four_wheeler"]
 Plate = Annotated[
