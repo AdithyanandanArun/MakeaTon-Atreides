@@ -12,7 +12,10 @@ from app.api.dependencies import operations_user as current_user
 from app.db.session import get_db
 from app.db.base import Base
 from app.modules.billing.api import router as billing_router
-from app.modules.billing.models import CreditAccount, CreditLedger, CreditLot, Invoice, Payment
+from app.modules.billing.models import (
+    CreditAccount, CreditLedger, CreditLot, Invoice, InvoiceAdjustment, Payment,
+    PaymentAllocation,
+)
 from app.modules.billing.service import (
     apply_credit_adjustment,
     issue_invoice_credits,
@@ -34,7 +37,8 @@ def db():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     tables = [
         Account.__table__, Course.__table__, Booking.__table__, Invoice.__table__,
-        Payment.__table__, CreditAccount.__table__, CreditLot.__table__, CreditLedger.__table__,
+        Payment.__table__, PaymentAllocation.__table__, InvoiceAdjustment.__table__,
+        CreditAccount.__table__, CreditLot.__table__, CreditLedger.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
     with Session(engine) as session:
@@ -145,6 +149,13 @@ def test_adjustments_are_audited_and_idempotent(db):
     )
     assert retried.id == grant.id
     assert db.scalar(select(func.sum(CreditLot.available_credits))) == 3
+    with pytest.raises(HTTPException) as mismatched_retry:
+        apply_credit_adjustment(
+            db, student_id=student.id, category="two_wheeler", credits=2,
+            idempotency_key="manual-adjustment-001", reason="Service recovery",
+            actor_id=student.id,
+        )
+    assert mismatched_retry.value.status_code == 409
     with pytest.raises(HTTPException) as error:
         apply_credit_adjustment(
             db, student_id=student.id, category="two_wheeler", credits=-4,

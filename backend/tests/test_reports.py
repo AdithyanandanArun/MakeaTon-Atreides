@@ -13,11 +13,15 @@ from sqlalchemy.pool import StaticPool
 from app.api.dependencies import operations_user as current_user
 from app.db.base import Base
 from app.db.session import get_db
-from app.modules.billing.models import Invoice, Payment
+from app.modules.billing.models import (
+    InstructorRate, Invoice, InvoiceAdjustment, Payment, PaymentAllocation,
+    PayrollPayment, TeachingRecord,
+)
 from app.modules.courses.models import Course
-from app.modules.fleet.models import Vehicle
+from app.modules.fleet.models import Incident, Vehicle, VehicleCost
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
+from app.modules.licensing.models import Application as LicenceApplication, TestAttempt as LicenceTestAttempt
 from app.modules.reports.api import router
 from app.modules.reports.models import Expense
 from app.modules.routes.models import Route
@@ -45,8 +49,17 @@ def reports_client():
         Vehicle.__table__,
         Invoice.__table__,
         Payment.__table__,
+        PaymentAllocation.__table__,
+        InvoiceAdjustment.__table__,
+        InstructorRate.__table__,
+        TeachingRecord.__table__,
+        PayrollPayment.__table__,
         Booking.__table__,
         Expense.__table__,
+        LicenceApplication.__table__,
+        LicenceTestAttempt.__table__,
+        Incident.__table__,
+        VehicleCost.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
     session_factory = sessionmaker(engine, expire_on_commit=False)
@@ -74,6 +87,16 @@ def reports_client():
             id=4, phone="9000000002", enrolled_at=datetime(2025, 3, 20, tzinfo=UTC),
             trial_at=None,  test_result="fail",
             test_at=datetime(2025, 3, 27, tzinfo=UTC),
+        ),
+        LicenceApplication(id=1, student_id=2, category="four_wheeler", kind="driving", status="issued"),
+        LicenceApplication(id=2, student_id=4, category="four_wheeler", kind="driving", status="issued"),
+        LicenceTestAttempt(
+            id=1, application_id=1, number=1, starts_at=datetime(2025, 3, 25, tzinfo=UTC),
+            location="Pune", outcome="passed",
+        ),
+        LicenceTestAttempt(
+            id=2, application_id=2, number=1, starts_at=datetime(2025, 3, 27, tzinfo=UTC),
+            location="Pune", outcome="failed",
         ),
         Instructor(
             id=3, qualifications="Certified", categories=["four_wheeler"], weekdays=[0, 1, 2, 3, 4],
@@ -159,15 +182,22 @@ def test_report_summary_reconciles_source_records_and_operating_metrics(reports_
         "test_passes": 1,
         "test_outcomes": 2,
         "test_pass_rate": 50.0,
+        "first_attempt_passes": 1,
+        "first_attempt_outcomes": 2,
+        "first_attempt_pass_rate": 50.0,
     }
     assert report["monthly"][0]["month"] == "2025-03"
     assert report["monthly"][0]["attendance"] == 1
+    assert report["monthly"][0]["first_attempt_pass_rate"] == 50.0
     assert report["financials"] == {
         "revenue": 200.0,
         "outstanding": 800.0,
         "expenses": 125.0,
+        "payroll_due": 0.0,
+        "payroll_paid": 0.0,
         "profitability": 75.0,
     }
+    assert report["revenue_by_course"] == [{"course_name": "Starter", "source": "unspecified", "collections": 200.0}]
     instructor = report["instructor_performance"][0]
     assert (instructor["completed"], instructor["cancelled"], instructor["attendance_rate"]) == (1, 1, 50.0)
     vehicle = report["utilization"]["vehicles"][0]

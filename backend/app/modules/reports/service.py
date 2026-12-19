@@ -1,19 +1,25 @@
 """Build date-bounded operational summaries from their source records."""
 
-from datetime import datetime
-from decimal import Decimal
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
 from sqlalchemy import case, extract, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.modules.billing import service as billing_service
+from app.modules.billing.models import (
+    InstructorRate, Invoice, Payment, PayrollAdjustment, PayrollLine, PayrollPayment, PayrollRun,
+    TeachingRecord,
+)
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.instructors.models import Instructor
+from app.modules.licensing.models import Application as LicenceApplication, TestAttempt
 from app.modules.reports.models import Expense
 from app.modules.scheduling.models import Booking
 from app.modules.students.models import Student
-from app.modules.fleet.models import Vehicle
+from app.modules.fleet.models import Incident, Vehicle, VehicleCost
 
 CENT = Decimal("0.01")
 DELIVERED_STATUSES = ("attended", "completed")
@@ -177,6 +183,262 @@ def _instructor_performance(db: Session, start_at: datetime, end_at: datetime):
     return results
 
 
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _rate_for(db: Session, instructor_id: int, taught_at: datetime) -> InstructorRate | None:
+    candidates = db.scalars(select(InstructorRate).where(
+        InstructorRate.instructor_id == instructor_id,
+        InstructorRate.effective_from <= taught_at,
+    ).order_by(InstructorRate.effective_from.desc(), InstructorRate.id.desc())).all()
+    for rate in candidates:
+        if rate.effective_to is None or _utc(rate.effective_to) > _utc(taught_at):
+            return rate
+    return None
+
+
+def create_instructor_rate(db: Session, *, instructor_id: int, hourly_rate: Decimal, effective_from: datetime, actor_id: int):
+    """Add a new effective-dated rate while keeping adjacent history intact."""
+    rates = db.scalars(select(InstructorRate).where(
+        InstructorRate.instructor_id == instructor_id
+    ).order_by(InstructorRate.effective_from, InstructorRate.id)).all()
+    effective_from = _utc(effective_from)
+    next_rate = next((rate for rate in rates if _utc(rate.effective_from) > effective_from), None)
+    if any(_utc(rate.effective_from) == effective_from for rate in rates):
+        raise HTTPException(status_code=409, detail="A compensation rate already starts at this time.")
+    previous_rates = [rate for rate in rates if _utc(rate.effective_from) < effective_from]
+    previous = previous_rates[-1] if previous_rates else None
+    if previous:
+        previous.effective_to = effective_from
+    rate = InstructorRate(
+        instructor_id=instructor_id, hourly_rate=hourly_rate, effective_from=effective_from,
+        effective_to=next_rate.effective_from if next_rate else None, created_by_id=actor_id,
+    )
+    db.add(rate)
+    db.flush()
+    return rate
+
+
+def record_teaching(db: Session, *, booking_id: int, actual_minutes: int, idempotency_key: str, actor_id: int):
+    """Record only delivered lesson time; scheduled duration is never substituted."""
+    existing = db.scalar(select(TeachingRecord).where(TeachingRecord.idempotency_key == idempotency_key))
+    if existing is not None:
+        if existing.booking_id != booking_id or existing.actual_minutes != actual_minutes:
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for another teaching record.")
+        return existing
+    booking = db.get(Booking, booking_id)
+    if booking is None:
+        raise HTTPException(status_code=404, detail="Booking not found.")
+    if booking.instructor_id is None or booking.kind not in LESSON_KINDS or booking.status not in DELIVERED_STATUSES:
+        raise HTTPException(status_code=409, detail="Actual teaching can only be recorded for an attended or completed lesson with an instructor.")
+    already_recorded = db.scalar(select(TeachingRecord).where(TeachingRecord.booking_id == booking_id))
+    if already_recorded is not None:
+        if already_recorded.actual_minutes == actual_minutes:
+            return already_recorded
+        raise HTTPException(status_code=409, detail="Actual duration is already recorded for this lesson.")
+    record = TeachingRecord(
+        booking_id=booking.id, instructor_id=booking.instructor_id,
+        actual_minutes=actual_minutes, taught_at=booking.start_at,
+        recorded_by_id=actor_id, idempotency_key=idempotency_key,
+    )
+    db.add(record)
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        retry = db.scalar(select(TeachingRecord).where(
+            (TeachingRecord.idempotency_key == idempotency_key)
+            | (TeachingRecord.booking_id == booking_id)
+        ))
+        if retry is not None and retry.booking_id == booking_id and retry.actual_minutes == actual_minutes:
+            return retry
+        raise HTTPException(status_code=409, detail="The lesson teaching record conflicts with another request.") from error
+    return record
+
+
+def create_payroll_run(db: Session, *, start_at: datetime, end_at: datetime, idempotency_key: str, actor_id: int):
+    validate_range(start_at, end_at)
+    if start_at.utcoffset() is None or end_at.utcoffset() is None:
+        raise HTTPException(status_code=422, detail="Payroll period values must include timezone offsets.")
+    start_at, end_at = _utc(start_at), _utc(end_at)
+    existing = db.scalar(select(PayrollRun).where(PayrollRun.idempotency_key == idempotency_key))
+    if existing is not None:
+        if _utc(existing.start_at) != start_at or _utc(existing.end_at) != end_at:
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for another payroll period.")
+        return existing
+    records = db.scalars(select(TeachingRecord).where(
+        TeachingRecord.taught_at >= start_at, TeachingRecord.taught_at < end_at
+    ).order_by(TeachingRecord.taught_at, TeachingRecord.id)).all()
+    existing_lines = db.scalars(select(PayrollLine).where(
+        PayrollLine.teaching_record_id.in_([record.id for record in records])
+    )).all() if records else []
+    if existing_lines:
+        raise HTTPException(status_code=409, detail="One or more teaching records are already included in a payroll run.")
+    prepared = []
+    for record in records:
+        rate = _rate_for(db, record.instructor_id, record.taught_at)
+        if rate is None:
+            raise HTTPException(status_code=409, detail=f"No effective compensation rate for instructor {record.instructor_id} at {record.taught_at.isoformat()}.")
+        amount = (Decimal(record.actual_minutes) * rate.hourly_rate / Decimal("60")).quantize(CENT, rounding=ROUND_HALF_UP)
+        if amount <= 0:
+            raise HTTPException(status_code=409, detail="Teaching duration does not produce a payable amount.")
+        prepared.append((record, rate, amount))
+    run = PayrollRun(
+        start_at=start_at, end_at=end_at, status="draft",
+        idempotency_key=idempotency_key, created_by_id=actor_id,
+    )
+    db.add(run)
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        retry = db.scalar(select(PayrollRun).where(PayrollRun.idempotency_key == idempotency_key))
+        if retry is not None and _utc(retry.start_at) == start_at and _utc(retry.end_at) == end_at:
+            return retry
+        raise HTTPException(status_code=409, detail="Idempotency key was already used for another payroll run.") from error
+    for record, rate, amount in prepared:
+        db.add(PayrollLine(
+            run_id=run.id, teaching_record_id=record.id, booking_id=record.booking_id,
+            instructor_id=record.instructor_id, actual_minutes=record.actual_minutes,
+            hourly_rate=rate.hourly_rate, amount=amount,
+        ))
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="One or more teaching records were already included in payroll.") from error
+    return run
+
+
+def payroll_run_detail(db: Session, run_id: int) -> dict:
+    run = db.get(PayrollRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Payroll run not found.")
+    lines = db.scalars(select(PayrollLine).where(PayrollLine.run_id == run.id).order_by(PayrollLine.id)).all()
+    adjustments = db.scalars(select(PayrollAdjustment).where(PayrollAdjustment.run_id == run.id).order_by(PayrollAdjustment.id)).all()
+    payments = db.scalars(select(PayrollPayment).where(PayrollPayment.run_id == run.id).order_by(PayrollPayment.id)).all()
+    instructor_ids = sorted({line.instructor_id for line in lines} | {item.instructor_id for item in adjustments if item.instructor_id is not None} | {item.instructor_id for item in payments})
+    totals = []
+    for instructor_id in instructor_ids:
+        base = sum((line.amount for line in lines if line.instructor_id == instructor_id), Decimal("0.00"))
+        adjustment_total = sum((item.amount_delta for item in adjustments if item.instructor_id == instructor_id), Decimal("0.00"))
+        paid = sum((item.amount for item in payments if item.instructor_id == instructor_id), Decimal("0.00"))
+        totals.append({
+            "instructor_id": instructor_id, "teaching_minutes": sum(line.actual_minutes for line in lines if line.instructor_id == instructor_id),
+            "lesson_amount": str(base.quantize(CENT)), "adjustments": str(adjustment_total.quantize(CENT)),
+            "paid": str(paid.quantize(CENT)),
+            "due": str(max((base + adjustment_total - paid).quantize(CENT), Decimal("0.00"))),
+        })
+    total_due = sum((Decimal(row["due"]) for row in totals), Decimal("0.00"))
+    total_paid = sum((item.amount for item in payments), Decimal("0.00"))
+    total_amount = sum((line.amount for line in lines), Decimal("0.00")) + sum((item.amount_delta for item in adjustments), Decimal("0.00"))
+    return {
+        "id": run.id, "start_at": run.start_at, "end_at": run.end_at, "status": run.status,
+        "idempotency_key": run.idempotency_key, "created_at": run.created_at,
+        "totals": {"teaching_minutes": sum(line.actual_minutes for line in lines), "lesson_amount": str(sum((line.amount for line in lines), Decimal("0.00")).quantize(CENT)),
+                   "adjustments": str(sum((item.amount_delta for item in adjustments), Decimal("0.00")).quantize(CENT)),
+                   "payable": str(total_amount.quantize(CENT)), "paid": str(total_paid.quantize(CENT)), "due": str(total_due.quantize(CENT))},
+        "instructors": totals,
+        "lines": [{"id": line.id, "booking_id": line.booking_id, "instructor_id": line.instructor_id,
+                   "actual_minutes": line.actual_minutes, "hourly_rate": str(line.hourly_rate), "amount": str(line.amount)} for line in lines],
+        "adjustments": [{"id": item.id, "instructor_id": item.instructor_id, "amount_delta": str(item.amount_delta), "reason": item.reason} for item in adjustments],
+        "payments": [{"id": item.id, "instructor_id": item.instructor_id, "amount": str(item.amount), "method": item.method,
+                      "reference": item.reference, "paid_at": item.paid_at} for item in payments],
+    }
+
+
+def add_payroll_adjustment(db: Session, *, run_id: int, instructor_id: int, amount_delta: Decimal, reason: str, idempotency_key: str, actor_id: int):
+    existing = db.scalar(select(PayrollAdjustment).where(PayrollAdjustment.idempotency_key == idempotency_key))
+    if existing is not None:
+        if existing.run_id != run_id or existing.instructor_id != instructor_id or existing.amount_delta != amount_delta or existing.reason != reason:
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for another payroll adjustment.")
+        return existing
+    run = db.scalar(select(PayrollRun).where(PayrollRun.id == run_id).with_for_update())
+    if run is None:
+        raise HTTPException(status_code=404, detail="Payroll run not found.")
+    if run.status == "paid":
+        raise HTTPException(status_code=409, detail="Paid payroll runs are immutable.")
+    detail = payroll_run_detail(db, run_id)
+    current = next((row for row in detail["instructors"] if row["instructor_id"] == instructor_id), None)
+    if current is None:
+        raise HTTPException(status_code=404, detail="Instructor is not included in this payroll run.")
+    if Decimal(current["due"]) + amount_delta < 0:
+        raise HTTPException(status_code=409, detail="Adjustment cannot make payroll due negative or reverse an already-paid amount.")
+    adjustment = PayrollAdjustment(
+        run_id=run_id, instructor_id=instructor_id, amount_delta=amount_delta,
+        reason=reason.strip(), idempotency_key=idempotency_key, created_by_id=actor_id,
+    )
+    db.add(adjustment)
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        retry = db.scalar(select(PayrollAdjustment).where(PayrollAdjustment.idempotency_key == idempotency_key))
+        if retry is not None and retry.run_id == run_id and retry.instructor_id == instructor_id \
+                and retry.amount_delta == amount_delta and retry.reason == reason:
+            return retry
+        raise HTTPException(status_code=409, detail="Idempotency key was already used for another payroll adjustment.") from error
+    return adjustment
+
+
+def record_payroll_payment(db: Session, *, run_id: int, instructor_id: int, amount: Decimal, method: str, reference: str | None, idempotency_key: str, actor_id: int):
+    existing = db.scalar(select(PayrollPayment).where(PayrollPayment.idempotency_key == idempotency_key))
+    if existing is not None:
+        if (existing.run_id != run_id or existing.instructor_id != instructor_id or existing.amount != amount
+                or existing.method != method or existing.reference != reference):
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for another payroll payment.")
+        return existing
+    run = db.scalar(select(PayrollRun).where(PayrollRun.id == run_id).with_for_update())
+    if run is None:
+        raise HTTPException(status_code=404, detail="Payroll run not found.")
+    detail = payroll_run_detail(db, run_id)
+    instructor = next((row for row in detail["instructors"] if row["instructor_id"] == instructor_id), None)
+    if instructor is None:
+        raise HTTPException(status_code=404, detail="Instructor is not included in this payroll run.")
+    if amount > Decimal(instructor["due"]):
+        raise HTTPException(status_code=409, detail="Payroll payment exceeds the instructor's remaining due.")
+    payment = PayrollPayment(
+        run_id=run_id, instructor_id=instructor_id, amount=amount,
+        method=method, reference=reference, idempotency_key=idempotency_key,
+        recorded_by_id=actor_id,
+    )
+    db.add(payment)
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        retry = db.scalar(select(PayrollPayment).where(PayrollPayment.idempotency_key == idempotency_key))
+        if retry is not None and retry.run_id == run_id and retry.instructor_id == instructor_id \
+                and retry.amount == amount and retry.method == method and retry.reference == reference:
+            return retry
+        raise HTTPException(status_code=409, detail="Idempotency key was already used for another payroll payment.") from error
+    updated = payroll_run_detail(db, run_id)
+    run.status = "paid" if Decimal(updated["totals"]["due"]) == 0 else "partial"
+    db.flush()
+    return payment
+
+
+def payroll_accrual_summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
+    """Cash-period actual-teaching payroll basis plus missing-rate count."""
+    records = db.scalars(select(TeachingRecord).where(
+        TeachingRecord.taught_at >= start_at, TeachingRecord.taught_at < end_at
+    )).all()
+    payable = Decimal("0.00")
+    missing_rate_count = 0
+    for record in records:
+        rate = _rate_for(db, record.instructor_id, record.taught_at)
+        if rate is None:
+            missing_rate_count += 1
+        else:
+            payable += (Decimal(record.actual_minutes) * rate.hourly_rate / Decimal("60")).quantize(CENT, rounding=ROUND_HALF_UP)
+    paid = db.scalar(select(func.coalesce(func.sum(PayrollPayment.amount), 0)).where(
+        PayrollPayment.paid_at >= start_at, PayrollPayment.paid_at < end_at
+    )) or Decimal("0.00")
+    return {"payroll_due": payable.quantize(CENT), "payroll_paid": Decimal(paid).quantize(CENT),
+            "payroll_missing_rate_count": missing_rate_count}
+
+
 def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
     """Reconcile analytics and financial totals to students, bookings and billing."""
     validate_range(start_at, end_at)
@@ -191,6 +453,8 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             "test_attempts": 0,
             "test_passes": 0,
             "test_outcomes": 0,
+            "first_attempt_passes": 0,
+            "first_attempt_outcomes": 0,
         }
         for key in _months_in_range(start_at, end_at)
     }
@@ -241,22 +505,54 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             monthly[key]["completions"] = int(row[3] or 0)
             monthly[key]["cancellations"] = int(row[4] or 0)
 
+    first_attempt_year, first_attempt_month = _month_columns(TestAttempt.starts_at)
+    first_attempt_rows = db.execute(
+        select(
+            first_attempt_year,
+            first_attempt_month,
+            func.sum(case((TestAttempt.outcome == "passed", 1), else_=0)),
+            func.count(TestAttempt.id),
+        )
+        .join(LicenceApplication, LicenceApplication.id == TestAttempt.application_id)
+        .where(
+            TestAttempt.number == 1,
+            TestAttempt.outcome.in_(("passed", "failed")),
+            TestAttempt.starts_at >= start_at,
+            TestAttempt.starts_at < end_at,
+        )
+        .group_by(first_attempt_year, first_attempt_month)
+    )
+    for row in first_attempt_rows:
+        key = _month_key(row[:2])
+        if key in monthly:
+            monthly[key]["first_attempt_passes"] = int(row[2] or 0)
+            monthly[key]["first_attempt_outcomes"] = int(row[3] or 0)
+
     month_rows = list(monthly.values())
     totals = {
         field: sum(row[field] for row in month_rows)
         for field in (
             "enrollments", "attendance", "completions", "cancellations",
             "trial_conversions", "test_attempts", "test_passes", "test_outcomes",
+            "first_attempt_passes", "first_attempt_outcomes",
         )
     }
     totals["test_pass_rate"] = (
         round(totals["test_passes"] * 100 / totals["test_outcomes"], 2)
         if totals["test_outcomes"] else None
     )
+    totals["first_attempt_pass_rate"] = (
+        round(totals["first_attempt_passes"] * 100 / totals["first_attempt_outcomes"], 2)
+        if totals["first_attempt_outcomes"] else None
+    )
     for row in month_rows:
         row["test_pass_rate"] = (
             round(row["test_passes"] * 100 / row["test_outcomes"], 2)
             if row["test_outcomes"] else None
+        )
+        row["first_attempt_pass_rate"] = (
+            round(row["first_attempt_passes"] * 100 / row["first_attempt_outcomes"], 2)
+            if row["first_attempt_outcomes"] else None
         )
 
     billing = billing_service.summary(db, start_at, end_at)
@@ -266,21 +562,88 @@ def summary(db: Session, start_at: datetime, end_at: datetime) -> dict:
             Expense.incurred_at < end_at,
         )
     ) or Decimal("0.00")
+    payroll = payroll_accrual_summary(db, start_at, end_at)
     revenue = Decimal(billing["revenue"]).quantize(CENT)
     expenses = Decimal(expenses).quantize(CENT)
+    payroll_due = Decimal(payroll["payroll_due"]).quantize(CENT)
+    payroll_paid = Decimal(payroll["payroll_paid"]).quantize(CENT)
+    revenue_by_course = [
+        {"course_name": row[0], "source": row[1], "collections": Decimal(row[2] or 0).quantize(CENT)}
+        for row in db.execute(
+            select(
+                Invoice.course_name,
+                Invoice.source,
+                func.sum(case((Payment.kind == "refund", -Payment.amount), else_=Payment.amount)),
+            )
+            .join(Payment, Payment.invoice_id == Invoice.id)
+            .where(Payment.paid_at >= start_at, Payment.paid_at < end_at)
+            .group_by(Invoice.course_name, Invoice.source)
+            .order_by(Invoice.course_name, Invoice.source)
+        )
+    ]
     financials = {
         "revenue": revenue,
         "outstanding": Decimal(billing["outstanding"]).quantize(CENT),
         "expenses": expenses,
-        # Cash-basis profitability: paid revenue less incurred expenses.
-        "profitability": (revenue - expenses).quantize(CENT),
+        "payroll_due": payroll_due,
+        "payroll_paid": payroll_paid,
+        # Cash basis: collected revenue less recorded operating expenses and actual payroll payouts.
+        "profitability": (revenue - expenses - payroll_paid).quantize(CENT),
     }
+
+    vehicle_cost_rows = db.execute(
+        select(
+            Vehicle.id, Vehicle.plate, Vehicle.category, Expense.category,
+            func.sum(Expense.amount), func.count(Expense.id),
+        )
+        .join(VehicleCost, VehicleCost.vehicle_id == Vehicle.id)
+        .join(Expense, Expense.id == VehicleCost.expense_id)
+        .where(Expense.incurred_at >= start_at, Expense.incurred_at < end_at)
+        .group_by(Vehicle.id, Vehicle.plate, Vehicle.category, Expense.category)
+        .order_by(Vehicle.plate, Expense.category)
+    )
+    vehicle_costs = [{
+        "vehicle_id": row[0], "plate": row[1], "category": row[2],
+        "expense_category": row[3], "amount": Decimal(row[4] or 0).quantize(CENT),
+        "count": int(row[5] or 0),
+    } for row in vehicle_cost_rows]
+    reliability = {}
+    incidents = db.execute(
+        select(Incident, Vehicle.plate)
+        .join(Vehicle, Vehicle.id == Incident.vehicle_id)
+        .where(Incident.created_at < end_at, (Incident.resolved_at.is_(None) | (Incident.resolved_at > start_at)))
+        .order_by(Incident.created_at)
+    )
+    for incident, plate in incidents:
+        item = reliability.setdefault(incident.vehicle_id, {
+            "vehicle_id": incident.vehicle_id, "plate": plate, "breakdowns": 0,
+            "downtime_hours": 0.0,
+        })
+        if incident.created_at >= start_at:
+            item["breakdowns"] += 1
+        downtime_start = max(_utc(incident.created_at), _utc(start_at))
+        downtime_end = min(_utc(incident.resolved_at) if incident.resolved_at else _utc(end_at), _utc(end_at))
+        if downtime_end > downtime_start:
+            item["downtime_hours"] += (downtime_end - downtime_start).total_seconds() / 3600
+    reliability_rows = [{**item, "downtime_hours": round(item["downtime_hours"], 2)} for item in reliability.values()]
 
     return {
         "start_at": start_at,
         "end_at": end_at,
         "totals": totals,
         "financials": financials,
+        "revenue_by_course": revenue_by_course,
+        "vehicle_costs": vehicle_costs,
+        "vehicle_reliability": reliability_rows,
+        "financial_basis": {
+            "revenue": "Cash collections less refunds, by payment date",
+            "outstanding": "Invoice amounts less gross allocated payments and adjustments, by invoice issue date",
+            "expenses": "Recorded expenses, by incurred date",
+            "payroll_due": "Actual attended/completed lesson minutes at the effective historical instructor rate",
+            "payroll_paid": "Recorded payroll payouts, by payout date",
+            "profitability": "Cash-basis revenue less recorded expenses and payroll payouts",
+        },
+        "data_quality": {"payroll_missing_rate_count": payroll["payroll_missing_rate_count"]},
         "monthly": month_rows,
         "instructor_performance": _instructor_performance(db, start_at, end_at),
         "utilization": {
