@@ -122,7 +122,7 @@ def test_extra_practice_after_exhaustion_without_mastery(learner, clients, monke
     slot = {
         "category": CATEGORY, "kind": "practical", "instructor_id": instructor_id,
         "vehicle_id": vehicle["id"], "route_id": route["id"], "pickup": "School", "dropoff": "Town",
-        "start_at": start.isoformat(), "end_at": (start + timedelta(hours=1)).isoformat(),
+        "start_at": start.isoformat(), "end_at": (start + timedelta(minutes=45)).isoformat(),
     }
     lesson = checked(s.student.post(BOOKINGS, json=slot), 201)
     assert balance(s) == (0, 1, 0)
@@ -134,7 +134,7 @@ def test_extra_practice_after_exhaustion_without_mastery(learner, clients, monke
 
     with monkeypatch.context() as patch:
         patch.setattr(scheduling, "datetime", Clock)
-        for status, current in (("attended", start), ("completed", start + timedelta(hours=1))):
+        for status, current in (("attended", start), ("completed", start + timedelta(minutes=45))):
             checked(coach.patch(f"{BOOKINGS}/{lesson['id']}/status", json={"status": status}))
     assert balance(s) == (0, 0, 1)
     rubrics = checked(coach.get(f"{API}/assessments/rubrics", params={"vehicle_category": CATEGORY}))
@@ -149,7 +149,7 @@ def test_extra_practice_after_exhaustion_without_mastery(learner, clients, monke
     assert result["assessed_lessons_count"] == 1 and result["overall_mastery_pct"] == 20
     assert not result["is_recommended_for_driving_test"]
     slot.update(start_at=(start + timedelta(days=1)).isoformat(),
-                end_at=(start + timedelta(days=1, hours=1)).isoformat())
+                end_at=(start + timedelta(days=1, minutes=45)).isoformat())
     assert "credits" in checked(s.student.post(BOOKINGS, json=slot), 409)["error"]["message"]
     extra = course(s.manager, "Extra practice", 200, additional=True, pricing_unit="per_lesson", lesson_count=2)
     _, invoice = purchase(s, extra)

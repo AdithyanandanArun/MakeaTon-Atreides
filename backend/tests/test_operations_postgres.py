@@ -53,6 +53,7 @@ start = (datetime.now(UTC) + timedelta(days=3)).replace(
     hour=6, minute=0, second=0, microsecond=0
 )
 hour = timedelta(hours=1)
+scooter_lesson = timedelta(minutes=30)
 
 
 def race(fn):
@@ -121,7 +122,7 @@ def test_last_credit_and_rollback(sessions, monkeypatch):
                 dropoffs=["B"],
                 checkpoints=[],
                 distance_km=5,
-                duration_minutes=60,
+                duration_minutes=30,
                 difficulty="beginner",
                 active=True,
             )
@@ -154,7 +155,7 @@ def test_last_credit_and_rollback(sessions, monkeypatch):
                         pickup="A",
                         dropoff="B",
                         start_at=start + i * hour,
-                        end_at=start + (i + 1) * hour,
+                        end_at=start + i * hour + scooter_lesson,
                     ),
                 )
             return True
@@ -267,7 +268,7 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
                 pickups=["North"],
                 dropoffs=["South"],
                 distance_km=6,
-                duration_minutes=60,
+                duration_minutes=30,
                 difficulty="beginner",
             ),
         )
@@ -287,7 +288,7 @@ def test_manager_to_student_handoff(sessions, monkeypatch):
             pickup="North",
             dropoff="South",
             start_at=start.isoformat(),
-            end_at=(start + hour).isoformat(),
+            end_at=(start + scooter_lesson).isoformat(),
         )
         assert client.post("/api/v1/scheduling/bookings", json=lesson).status_code == 403
         from app.modules.licensing import service as licensing
@@ -452,7 +453,7 @@ def test_exact_cancellation_policy(sessions, monkeypatch, minutes, school, consu
         lot = CreditLot(account_id=account.id, student_id=student.id, category=category,
                         original_credits=1, available_credits=1)
         booking = Booking(student_id=student.id, vehicle_id=vehicle.id, category=category,
-                          kind="practical", start_at=start, end_at=start + hour)
+                          kind="practical", start_at=start, end_at=start + scooter_lesson)
         db.add_all([lot, booking])
         db.flush()
         reserve_credit(db, booking)

@@ -106,7 +106,7 @@ def test_cutoff_and_retry(school, monkeypatch, seconds, school_cancel, event, av
             return (s.start - timedelta(seconds=seconds)).astimezone(tz)
     monkeypatch.setattr(service, "datetime", Clock)
     lot = _credit_lot(s.db, s.ids[0], "two_wheeler", 1)
-    lesson = Booking(**s.request.model_dump(exclude={"kind"}), kind="practical", status="confirmed")
+    lesson = Booking(**s.request.model_dump(exclude={"kind", "refresher"}), kind="practical", status="confirmed")
     s.db.add(lesson)
     s.db.flush()
     reserve_credit(s.db, lesson)

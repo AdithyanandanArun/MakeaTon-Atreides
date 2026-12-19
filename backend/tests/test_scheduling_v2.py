@@ -34,6 +34,18 @@ class FakeSession:
         self.flushes += 1
 
 
+@pytest.mark.parametrize(("kind", "category", "refresher", "minutes"), [
+    ("practical", "two_wheeler", False, 30),
+    ("practical", "four_wheeler", False, 45),
+    ("practical", "four_wheeler", True, 60),
+    ("trial", "two_wheeler", False, 60),
+    ("test", "four_wheeler", False, 60),
+])
+def test_default_booking_durations(monkeypatch, kind, category, refresher, minutes):
+    monkeypatch.setattr(service, "settings_for", lambda db: service.DEFAULT_SETTINGS)
+    assert service.duration_for(None, kind, category, refresher) == minutes
+
+
 def test_journey_lifecycle_records_actual_teaching_times_and_events(monkeypatch):
     db = FakeSession()
     actor = SimpleNamespace(id=8, role="instructor")
@@ -115,6 +127,8 @@ def test_teaching_records_use_actual_minutes_and_idempotency_reference():
         id=22,
         kind="practical",
         instructor_id=7,
+        start_at=start,
+        end_at=start + timedelta(minutes=45),
         actual_teaching_started_at=start,
         actual_teaching_ended_at=start + timedelta(minutes=37, seconds=40),
     )

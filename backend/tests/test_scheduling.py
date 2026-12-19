@@ -205,7 +205,7 @@ def _seed_scheduling_data(db: Session, *, extra_resources: int = 1):
         dropoffs=["Campus"],
         checkpoints=[],
         distance_km=1.0,
-        duration_minutes=60,
+        duration_minutes=30,
         difficulty="beginner",
         active=True,
     )
@@ -224,22 +224,22 @@ def test_postgres_adjacent_reservations_succeed_and_rollback_releases_slot(isola
                 Booking(
                     student_id=students[0], instructor_id=instructors[0], vehicle_id=vehicle.id,
                     route_id=route.id, category="two_wheeler", start_at=start,
-                    end_at=start + timedelta(hours=1), status="confirmed", kind="practical",
+                    end_at=start + timedelta(minutes=30), status="confirmed", kind="practical",
                 ),
                 Booking(
                     student_id=students[0], instructor_id=instructors[0], vehicle_id=vehicle.id,
-                    route_id=route.id, category="two_wheeler", start_at=start + timedelta(hours=1),
-                    end_at=start + timedelta(hours=2), status="confirmed", kind="practical",
+                    route_id=route.id, category="two_wheeler", start_at=start + timedelta(minutes=30),
+                    end_at=start + timedelta(hours=1), status="confirmed", kind="practical",
                 ),
             ]
         )
         db.commit()
-        first_start = start + timedelta(hours=2)
+        first_start = start + timedelta(hours=1)
         db.add(
             Booking(
                 student_id=students[0], instructor_id=instructors[0], vehicle_id=vehicle.id,
                 route_id=route.id, category="two_wheeler", start_at=first_start,
-                end_at=first_start + timedelta(hours=1), status="confirmed", kind="practical",
+                end_at=first_start + timedelta(minutes=30), status="confirmed", kind="practical",
             )
         )
         db.flush()
@@ -296,7 +296,7 @@ def test_postgres_simultaneous_bookings_for_same_vehicle_have_one_winner(
                 category="two_wheeler",
                 kind="practical",
                 start_at=start,
-                end_at=start + timedelta(hours=1),
+                end_at=start + timedelta(minutes=30),
                 pickup="School",
                 dropoff="Campus",
             )
