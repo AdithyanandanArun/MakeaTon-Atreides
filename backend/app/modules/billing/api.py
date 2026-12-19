@@ -144,11 +144,14 @@ def billing_settings(db: DatabaseSession, user: OperationsUser) -> dict:
     if settings is None:
         return {
             "supplier_name": "FirstGear Driving School", "supplier_gstin": None,
-            "state_code": None, "address": None,
+            "state_code": None, "address": None, "extra_lesson_price": "450.00",
+            "instalments_enabled": False, "instalment_credit_release": "proportional",
         }
     return {
         "supplier_name": settings.supplier_name, "supplier_gstin": settings.supplier_gstin,
         "state_code": settings.state_code, "address": settings.address,
+        "extra_lesson_price": str(settings.extra_lesson_price),
+        "instalments_enabled": settings.instalments_enabled, "instalment_credit_release": settings.instalment_credit_release,
     }
 
 
@@ -164,6 +167,12 @@ def update_billing_settings(payload: BillingSettingsWrite, db: DatabaseSession, 
     settings.supplier_gstin = payload.supplier_gstin
     settings.state_code = payload.state_code
     settings.address = payload.address
+    if payload.extra_lesson_price is not None:
+        settings.extra_lesson_price = payload.extra_lesson_price
+    if payload.instalments_enabled is not None:
+        settings.instalments_enabled = payload.instalments_enabled
+    if payload.instalment_credit_release is not None:
+        settings.instalment_credit_release = payload.instalment_credit_release
     settings.updated_by_id = user.id
     db.commit()
     return billing_settings(db, user)
@@ -260,7 +269,8 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: Operations
         raise HTTPException(status_code=422, detail="Course must have a valid category, positive price and at least one lesson.")
     if payload.credit_expires_at is not None and payload.credit_expires_at <= datetime.now(timezone.utc):
         raise HTTPException(status_code=422, detail="Credit expiry must be in the future.")
-    lesson_price = (course_price / max(lesson_count, 1)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    settings = db.get(BillingSettings, 1)
+    lesson_price = Decimal(settings.extra_lesson_price) if settings else Decimal("450.00")
     school_tax_treatment = payload.school_tax_treatment or (
         "taxable" if payload.school_tax_rate > 0 else "non_gst"
     )
@@ -312,7 +322,15 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: Operations
     if max(subtotal, total) >= 10 ** 10:
         raise HTTPException(422, "Invoice exceeds the supported monetary range.")
     settings = db.get(BillingSettings, 1)
+    if payload.payment_plan == "instalment":
+        if user.role != "manager":
+            raise HTTPException(status_code=403, detail="Only managers can approve instalment plans.")
+        if not settings or not settings.instalments_enabled:
+            raise HTTPException(status_code=409, detail="Instalment plans are not enabled.")
     invoice = Invoice(
+        payment_plan=payload.payment_plan,
+        credit_release=settings.instalment_credit_release if payload.payment_plan == "instalment" else "proportional",
+        plan_approved_by_id=user.id if payload.payment_plan == "instalment" else None,
         invoice_number=new_reference("INV"),
         student_id=payload.student_id,
         course_id=course.id,
@@ -397,6 +415,8 @@ def adjust_invoice(invoice_id: int, payload: InvoiceAdjustmentCreate, db: Databa
         if existing.invoice_id != invoice_id or existing.amount_delta != payload.amount_delta or existing.reason != payload.reason:
             raise HTTPException(status_code=409, detail="Idempotency key was already used for another adjustment.")
         return {"id": existing.id, "invoice_id": existing.invoice_id, "amount_delta": str(existing.amount_delta)}
+    if invoice.payment_plan == "instalment" and invoice.credits_issued_at is not None:
+        raise HTTPException(status_code=409, detail="Cannot adjust an instalment invoice after credits are released.")
     current_total = adjusted_total(db, invoice)
     resulting_total = current_total + payload.amount_delta
     collected = _invoice_collected(db, invoice_id)
@@ -423,14 +443,17 @@ def adjust_invoice(invoice_id: int, payload: InvoiceAdjustmentCreate, db: Databa
     # Serialize an adjustment reopening a settled invoice with credit spending.
     ensure_credit_account(db, invoice.student_id, invoice.category)
     invoice.status = "paid" if resulting_total == collected else "partially_paid" if collected else "unpaid"
-    if invoice.status == "paid":
-        issue_invoice_credits(db, invoice)
+    issue_invoice_credits(db, invoice)
     db.commit()
     return {"id": adjustment.id, "invoice_id": invoice_id, "amount_delta": str(adjustment.amount_delta)}
 
 
 @router.post("/invoices/{invoice_id}/payments", response_model=PaymentRead, status_code=201)
 def record_payment(invoice_id: int, payload: PaymentCreate, db: DatabaseSession, user: OperationsUser) -> Payment:
+    return _record_payment(invoice_id, payload, db, user, commit=True)
+
+
+def _record_payment(invoice_id, payload, db, user, *, commit):
     _staff(user)
     existing = db.scalar(select(Payment).where(Payment.idempotency_key == payload.idempotency_key))
     if existing is not None:
@@ -449,6 +472,8 @@ def record_payment(invoice_id: int, payload: PaymentCreate, db: DatabaseSession,
                 or existing.reference != payload.reference):
             raise HTTPException(status_code=409, detail="Idempotency key was already used for another transaction.")
         return existing
+    if invoice.status in {"refunded", "partially_refunded"}:
+        raise HTTPException(status_code=409, detail="Cannot collect further payments on a refunded invoice.")
     if payload.amount > _invoice_balance(db, invoice):
         raise HTTPException(status_code=409, detail="Payment exceeds the invoice balance.")
     payment = Payment(
@@ -470,7 +495,8 @@ def record_payment(invoice_id: int, payload: PaymentCreate, db: DatabaseSession,
     invoice.status = "paid" if _invoice_balance(db, invoice) == 0 else "partially_paid"
     issue_invoice_credits(db, invoice)
     db.flush()
-    db.commit()
+    if commit:
+        db.commit()
     return payment
 
 
@@ -544,6 +570,7 @@ def get_receipt(payment_id: int, db: DatabaseSession, user: OperationsUser) -> d
         "reference": payment.reference,
         "paid_at": payment.paid_at,
         "recorded_by_id": payment.recorded_by_id,
+        "invoice_lines": _invoice_dict(db, invoice)["lines"],
     }
 
 
@@ -632,6 +659,12 @@ def download_receipt(payment_id: int, db: DatabaseSession, user: OperationsUser)
         Paragraph(f"Amount: INR {payment.amount:.2f} &nbsp;&nbsp; Method: {payment.method.upper()}", styles["Normal"]),
         Paragraph(f"Recorded: {payment.paid_at:%Y-%m-%d %H:%M %Z} &nbsp;&nbsp; Reference: {escape(payment.reference or '—')}", styles["Normal"]),
     ]
+    lines = _invoice_dict(db, invoice)["lines"]
+    elements.append(Paragraph("Invoice line breakdown (not an allocation of this payment)", styles["Normal"]))
+    rows = [["Description", "Type", "Tax treatment", "Base", "GST", "Total"]]
+    for line in lines:
+        rows.append([escape(line["description"]), line["kind"].replace("_", " "), line["tax_treatment"], str(line["base_amount"]), str(line["tax_amount"]), str(line["total_amount"])])
+    elements.append(Table(rows, repeatRows=1))
     return _pdf_response(f"{payment.receipt_number}.pdf", elements)
 
 

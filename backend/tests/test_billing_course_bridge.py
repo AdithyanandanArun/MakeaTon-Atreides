@@ -274,3 +274,39 @@ def test_combined_enrolment_has_one_invoice_per_selected_category(bridge_client)
     assert client.post("/billing/invoices", json={
         **base_payload, "category": "two_wheeler",
     }).status_code == 409
+
+
+
+@pytest.fixture
+def direct_bridge(monkeypatch):
+    class DummyClient:
+        def __init__(self, app):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+    monkeypatch.setitem(bridge_client.__wrapped__.__globals__, "TestClient", DummyClient)
+    yield from bridge_client.__wrapped__()
+
+
+def test_extra_lesson_price_and_receipt_tax_breakdown(direct_bridge):
+    from app.modules.billing import api
+    from app.modules.billing.schemas import BillingSettingsWrite, InvoiceCreate, PaymentCreate
+
+    _, db, learner_id, _ = direct_bridge
+    manager = db.get(OperationsAccount, 1)
+    assert Decimal(api.billing_settings(db, manager)["extra_lesson_price"]) == 450
+    api.update_billing_settings(BillingSettingsWrite(supplier_name="School", extra_lesson_price="525.00"), db, manager)
+    invoice = api.create_invoice(InvoiceCreate.model_validate({
+        "student_id": learner_id, "course_id": 1, "enrolment_id": 1,
+        "additional_lessons": 2, "school_tax_treatment": "taxable", "school_tax_rate": 18,
+        "additional_lines": [{"kind": "government_fee", "description": "RTO fee", "amount": "200", "tax_treatment": "non_gst"}],
+    }), db, manager)
+    lines = invoice["lines"]
+    assert Decimal(lines[1]["base_amount"]) == 1050
+    assert Decimal(lines[1]["tax_amount"]) == 189
+    assert lines[2]["kind"] == "government_fee" and Decimal(lines[2]["tax_amount"]) == 0
+    payment = api.record_payment(invoice["id"], PaymentCreate(amount="100", method="cash", idempotency_key="catalogue-receipt-test"), db, manager)
+    assert api.get_receipt(payment.id, db, manager)["invoice_lines"] == lines
+    assert api.download_receipt(payment.id, db, manager).status_code == 200

@@ -2,7 +2,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, UniqueConstraint, func, text, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -94,6 +94,9 @@ class Invoice(Base):
     credit_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notes: Mapped[str | None] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="unpaid")
+    payment_plan: Mapped[str] = mapped_column(String(24), nullable=False, default="full", server_default="full")
+    credit_release: Mapped[str] = mapped_column(String(24), nullable=False, default="proportional", server_default="proportional")
+    plan_approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("operations_accounts.id", ondelete="SET NULL"))
     credits_issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -186,6 +189,9 @@ class BillingSettings(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     supplier_name: Mapped[str] = mapped_column(String(160), nullable=False, default="FirstGear Driving School")
     supplier_gstin: Mapped[str | None] = mapped_column(String(15))
+    instalments_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    instalment_credit_release: Mapped[str] = mapped_column(String(24), nullable=False, default="proportional", server_default="proportional")
+    extra_lesson_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("450.00"), server_default="450.00")
     state_code: Mapped[str | None] = mapped_column(String(2))
     address: Mapped[str | None] = mapped_column(String(500))
     updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("operations_accounts.id", ondelete="SET NULL"))
@@ -255,6 +261,9 @@ class TeachingRecord(Base):
         CheckConstraint("actual_minutes > 0", name="teaching_record_positive_minutes"),
         UniqueConstraint("booking_id", name="uq_payroll_teaching_booking"),
         Index("ix_payroll_teaching_record_instructor", "instructor_id", "taught_at"),
+        # A shared session (same coach and slot) is paid once, on its first payable record.
+        Index("uq_payroll_teaching_session_payable", "session_key", unique=True,
+              sqlite_where=text("payable"), postgresql_where=text("payable")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -264,6 +273,10 @@ class TeachingRecord(Base):
     taught_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     recorded_by_id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id", ondelete="RESTRICT"), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    session_key: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
+    payable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("operations_accounts.id", ondelete="RESTRICT"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 

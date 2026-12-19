@@ -12,6 +12,7 @@ InvoiceLineKind = Literal["school_fee", "government_fee", "other"]
 
 
 class InvoiceCreate(BaseModel):
+    payment_plan: Literal["full", "instalment"] = "full"
     category: Category | None = None
     student_id: int = Field(gt=0)
     course_id: int = Field(gt=0)
@@ -91,6 +92,9 @@ class InvoiceRead(BaseModel):
 
     id: int
     invoice_number: str
+    payment_plan: str = "full"
+    credit_release: str = "proportional"
+    plan_approved_by_id: int | None = None
     student_id: int
     course_id: int
     enrolment_id: int | None = None
@@ -169,6 +173,9 @@ class InvoiceLineRead(BaseModel):
 
 
 class BillingSettingsWrite(BaseModel):
+    instalments_enabled: bool | None = None
+    instalment_credit_release: Literal["proportional", "full"] | None = None
+    extra_lesson_price: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
     supplier_name: str = Field(min_length=2, max_length=160)
     supplier_gstin: str | None = Field(default=None, pattern=r"^\d{2}[A-Z0-9]{13}$")
     state_code: str | None = Field(default=None, pattern=r"^\d{2}$")

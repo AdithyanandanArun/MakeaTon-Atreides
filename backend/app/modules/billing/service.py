@@ -4,7 +4,7 @@ Every function leaves transaction ownership to its caller: it may flush to
 obtain IDs and surface constraints, but never commits.
 """
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_FLOOR
+from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from secrets import token_hex
 
 from fastapi import HTTPException
@@ -13,6 +13,8 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from app.modules.instructors.models import Instructor
 
 from app.modules.billing.models import (
     CreditAccount,
@@ -74,6 +76,7 @@ def spendable_lot():
     return ~select(Invoice.id).where(
         Invoice.id == CreditLot.invoice_id,
         Invoice.status.in_(("unpaid", "partially_paid")),
+        Invoice.payment_plan != "instalment",
     ).exists()
 
 
@@ -88,6 +91,8 @@ def reserve_credit(db: Session, booking) -> CreditLedger | None:
         return None
     if getattr(booking, "kind", None) not in {"practical", "test"}:
         return None
+    if booking.kind == "test":
+        require_test_payment(db, booking.student_id, booking.category)
     existing = db.scalar(select(CreditLedger).where(
         CreditLedger.booking_id == booking.id, CreditLedger.event_type == "reserve"
     ))
@@ -242,6 +247,18 @@ def has_available_lesson_credit(
     ) is not None
 
 
+def teaching_session(db: Session, booking, *, exclude_record_id: int | None = None) -> tuple[str, bool]:
+    """Serialize payroll eligibility for bookings sharing an instructor and slot."""
+    db.scalar(select(Instructor.id).where(Instructor.id == booking.instructor_id).with_for_update())
+    def utc(value):
+        return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)).isoformat()
+    key = f"{booking.instructor_id}:{utc(booking.start_at)}:{utc(booking.end_at)}"
+    query = select(TeachingRecord.id).where(TeachingRecord.session_key == key, TeachingRecord.payable.is_(True))
+    if exclude_record_id is not None:
+        query = query.where(TeachingRecord.id != exclude_record_id)
+    return key, db.scalar(query) is None
+
+
 def record_teaching_duration(
     db: Session, booking, *, actor_id: int, replace: bool = False
 ) -> TeachingRecord | None:
@@ -269,7 +286,9 @@ def record_teaching_duration(
         .with_for_update()
     )
     if record is None:
+        session_key, payable = teaching_session(db, booking)
         record = TeachingRecord(
+            session_key=session_key, payable=payable,
             booking_id=booking.id,
             instructor_id=booking.instructor_id,
             actual_minutes=actual_minutes,
@@ -289,6 +308,7 @@ def record_teaching_duration(
                 status_code=409,
                 detail="This lesson is already included in payroll; use a payroll adjustment instead.",
             )
+        record.session_key, record.payable = teaching_session(db, booking, exclude_record_id=record.id)
         record.instructor_id = booking.instructor_id
         record.actual_minutes = actual_minutes
         record.taught_at = booking.actual_teaching_started_at
@@ -310,46 +330,67 @@ def adjusted_total(db: Session, invoice: Invoice) -> Decimal:
     return invoice.total_amount + adjustments
 
 
-def issue_invoice_credits(db: Session, invoice: Invoice) -> CreditLedger | None:
-    """Issue one lot when the invoice is fully settled, exactly once."""
-    invoice = db.scalar(select(Invoice).where(Invoice.id == invoice.id).with_for_update())
-    if invoice is None or invoice.credits_issued_at is not None:
-        return None
-    paid = db.scalar(select(func.coalesce(func.sum(
+def _net_paid(db: Session, invoice_id: int) -> Decimal:
+    amount = db.scalar(select(func.coalesce(func.sum(
         case((Payment.kind == "refund", -Payment.amount), else_=Payment.amount)
-    ), 0)).where(Payment.invoice_id == invoice.id)) or Decimal("0.00")
+    ), 0)).where(Payment.invoice_id == invoice_id)) or 0
+    return Decimal(amount).quantize(CENT)
+
+
+def _eligible_credits(invoice: Invoice, total: Decimal, paid: Decimal) -> int:
+    if total <= 0 or paid >= total:
+        return invoice.total_lessons
+    if invoice.payment_plan != "instalment" or paid < (total / 2).quantize(CENT, rounding=ROUND_CEILING):
+        return 0
+    if invoice.credit_release == "full":
+        return invoice.total_lessons
+    return int((Decimal(invoice.total_lessons) * paid / total).to_integral_value(rounding=ROUND_FLOOR))
+
+
+def require_test_payment(db: Session, student_id: int, category: str) -> None:
+    """Require approved instalment balances to be settled before a test.
+
+    Locks matching invoices for the scheduling transaction.
+    """
+    invoices = db.scalars(select(Invoice).where(
+        Invoice.student_id == student_id, Invoice.category == category,
+        Invoice.payment_plan == "instalment", Invoice.plan_approved_by_id.is_not(None),
+    ).order_by(Invoice.id).with_for_update()).all()
+    if any(_net_paid(db, item.id) < adjusted_total(db, item) for item in invoices):
+        raise HTTPException(status_code=409, detail="Full payment is required before scheduling a driving test.")
+
+
+def issue_invoice_credits(db: Session, invoice: Invoice) -> CreditLedger | None:
+    """Release only newly earned credits under the immutable invoice policy."""
+    invoice = db.scalar(select(Invoice).where(Invoice.id == invoice.id).with_for_update())
+    if invoice is None:
+        return None
     total = adjusted_total(db, invoice)
-    if Decimal(paid) < total:
+    target = _eligible_credits(invoice, total, _net_paid(db, invoice.id))
+    issued = int(db.scalar(select(func.coalesce(func.sum(CreditLedger.available_delta), 0)).where(
+        CreditLedger.invoice_id == invoice.id, CreditLedger.event_type == "purchase"
+    )) or 0)
+    # Historic invoices may predate the purchase ledger.
+    if invoice.credits_issued_at is not None and issued == 0:
+        return None
+    count = target - issued
+    if count <= 0:
         return None
     account = ensure_credit_account(db, invoice.student_id, invoice.category)
-    lot = CreditLot(
-        account_id=account.id,
-        student_id=invoice.student_id,
-        category=invoice.category,
-        invoice_id=invoice.id,
-        original_credits=invoice.total_lessons,
-        available_credits=invoice.total_lessons,
-        expires_at=invoice.credit_expires_at,
-    )
+    lot = CreditLot(account_id=account.id, student_id=invoice.student_id,
+        category=invoice.category, invoice_id=invoice.id, original_credits=count,
+        available_credits=count, expires_at=invoice.credit_expires_at)
     db.add(lot)
     db.flush()
-    ledger = CreditLedger(
-        student_id=invoice.student_id,
-        category=invoice.category,
-        event_type="purchase",
-        credit_lot_id=lot.id,
-        invoice_id=invoice.id,
-        available_delta=invoice.total_lessons,
-        amount_delta=total,
-        idempotency_key=f"invoice:{invoice.id}:credits",
-        note=f"{invoice.total_lessons} credits issued for {invoice.invoice_number}",
-        created_by_id=invoice.created_by_id,
-    )
-    invoice.credits_issued_at = _now()
+    ledger = CreditLedger(student_id=invoice.student_id, category=invoice.category,
+        event_type="purchase", credit_lot_id=lot.id, invoice_id=invoice.id,
+        available_delta=count, amount_delta=total if invoice.payment_plan == "full" else Decimal("0.00"),
+        idempotency_key=f"invoice:{invoice.id}:credits:{target}",
+        note=f"{count} credits issued for {invoice.invoice_number}", created_by_id=invoice.created_by_id)
+    invoice.credits_issued_at = invoice.credits_issued_at or _now()
     db.add(ledger)
     db.flush()
     from app.modules.courses.bridge import sync_enrolment_credits
-
     sync_enrolment_credits(db, invoice)
     return ledger
 
@@ -471,6 +512,12 @@ def reverse_refunded_credits(db: Session, invoice: Invoice, refund_amount: Decim
         CreditLedger.invoice_id == invoice.id, CreditLedger.event_type == "refund_reversal"
     )) or 0
     needed = target - int(already_revoked)
+    if invoice.payment_plan == "instalment":
+        issued = int(db.scalar(select(func.coalesce(func.sum(CreditLedger.available_delta), 0)).where(
+            CreditLedger.invoice_id == invoice.id, CreditLedger.event_type == "purchase"
+        )) or 0)
+        remaining_eligible = _eligible_credits(invoice, total, _net_paid(db, invoice.id) - refund_amount)
+        needed = issued - int(already_revoked) - remaining_eligible
     if needed <= 0:
         return
     account = _credit_account(db, invoice.student_id, invoice.category)
