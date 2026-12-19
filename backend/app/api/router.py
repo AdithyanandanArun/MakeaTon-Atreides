@@ -14,6 +14,7 @@ api_router = APIRouter(
 )
 from app.modules.billing import api as billing
 from app.modules.enquiries import api as enquiries
+from app.modules.scheduling import api as scheduling
 
 for module in (
     identity,
@@ -22,5 +23,6 @@ for module in (
     instructors,
     billing,
     enquiries,
+    scheduling,
 ):
     api_router.include_router(module.router)

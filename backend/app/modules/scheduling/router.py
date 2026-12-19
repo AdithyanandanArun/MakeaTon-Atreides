@@ -1,1 +1,4 @@
-"""Expose instructor availability, booking creation and changes, and instructor timetables."""
+"""Backward-compatible router export; new registrations import from api.py."""
+from app.modules.scheduling.api import router
+
+__all__ = ["router"]
