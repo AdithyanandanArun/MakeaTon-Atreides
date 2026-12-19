@@ -1,3 +1,4 @@
+import { ReconnectForm } from './ReconnectForm';
 /* Record 2W/4W practical skill ratings, cross-instructor handover feedback and separate driving readiness. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -53,13 +54,13 @@ function DraftFields({ user, student, item, kind, onSubmit }) {
     try { const result = await onSubmit(values, item); if (result === true) { removeDraft(key); if (kind === 'handoff') setValues(defaults); } else if (result === 'uncertain') { writeDraft(key + ':pending', true); setUncertain(true); } }
     finally { lock.current = false; setBusy(false); }
   }
-  return <form className="auth-form mt-3" onSubmit={submit}>
+  return <ReconnectForm owner={user.userId} scope={key} className="auth-form mt-3" onSubmit={submit}>
     {kind === 'feedback' ? <><label>Feedback<textarea name="feedback" value={values.feedback} onChange={change} required minLength={3} maxLength={4000} rows={3} /></label><label>Next lesson focus<input name="next_lesson_focus" value={values.next_lesson_focus} onChange={change} maxLength={2000} /></label></> : <label>Private handoff for the next instructor<textarea name="note" value={values.note} onChange={change} required minLength={3} maxLength={2000} /></label>}
-    <p>{storageError ? 'Draft could not be stored in this tab.' : 'Draft stays in this tab for up to 24 hours; submit when connected.'}</p>
+    <p>{storageError ? 'Draft could not be stored in this tab.' : 'Draft stays in this tab for up to 24 hours; save offline to send on reconnect.'}</p>
     {uncertain && <p role="alert">The last save may have succeeded. Check the latest record before trying again. <button type="button" onClick={() => { removeDraft(key + ':pending'); setUncertain(false); }}>I checked the latest record</button></p>}
     <button type="button" onClick={() => { removeDraft(key); setValues(defaults); }}>Discard draft</button>
     <button disabled={busy || uncertain}>{busy ? 'Saving…' : kind === 'feedback' ? 'Save feedback' : 'Save private handoff'}</button>
-  </form>;
+  </ReconnectForm>;
 }
 
 const ASSESSOR_ROLES = new Set(['instructor', 'manager', 'admin']);
@@ -90,6 +91,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
 
   const [rubrics, setRubrics] = useState([]);
   const [mastery, setMastery] = useState(null);
+  const [coaching, setCoaching] = useState(null);
   const [readiness, setReadiness] = useState(null);
   const [history, setHistory] = useState([]);
   const [handoffs, setHandoffs] = useState([]);
@@ -175,7 +177,8 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
       });
 
       if (activeStudentId) {
-        const [masteryData, readinessData, lessonsPage] = await Promise.all([
+        const [coachingData, masteryData, readinessData, lessonsPage] = await Promise.all([
+          apiRequest(`/api/v1/assessments/students/${encodeURIComponent(activeStudentId)}/coaching-progress?vehicle_category=${vehicleCategory}`),
           getStudentPracticalMastery(activeStudentId, vehicleCategory),
           getStudentDrivingReadiness(activeStudentId, vehicleCategory),
           listStudentLessonAssessments(activeStudentId, {
@@ -183,6 +186,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
             page_size: 20,
           }),
         ]);
+        setCoaching(coachingData);
         setMastery(masteryData);
         setReadiness(readinessData);
         setHistory(lessonsPage.items);
@@ -224,6 +228,8 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
         feedback: lessonForm.feedback,
         next_lesson_focus: lessonForm.next_lesson_focus,
         test_recommendation: lessonForm.test_recommendation,
+        suggested_objective: coaching?.objective || null,
+        override_reason: lessonForm.override_reason || null,
         skill_ratings,
       });
       if (currentDraftKey) removeDraft(currentDraftKey);
@@ -367,6 +373,14 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
             {handoffs.length === 0 && <p>No handoff notes yet.</p>}
             {handoffs.map(note => <p key={note.id} className="desk-item">{new Date(note.created_at).toLocaleString()} · {note.note}</p>)}
           </section>}
+          {coaching?.timeline?.length > 0 && <section className="rounded-xl border border-slate-200 bg-white p-4">
+            <h2>Practical progress by lesson</h2>
+            <p>Average of skills rated in each lesson (out of 5).</p>
+            {coaching.timeline.map(point => <div key={point.lesson_id} className="mt-2">
+              <span>{new Date(point.lesson_date).toLocaleDateString()} · lesson {point.lesson_id} · {point.average_score}/5</span>
+              <progress className="ml-2" value={point.average_score} max="5" aria-label={`Lesson ${point.lesson_id} average score`} />
+            </div>)}
+          </section>}
           <div className="grid gap-6 lg:grid-cols-2">
             {mastery && (
               <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
@@ -492,8 +506,8 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
           </div>
 
           {isAssessor && (
-            <form onSubmit={handleSaveAssessment} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
-              <h2 className="text-xl font-semibold">Record Completed Lesson Assessment</h2><p>{draftError ? "Draft could not be stored in this tab." : "Select a lesson to save a draft in this tab for up to 24 hours. Submit when connected."}</p>
+            <ReconnectForm owner={user.userId} scope={currentDraftKey && currentDraftKey + vehicleCategory} onSubmit={handleSaveAssessment} className="space-y-4 rounded-xl border border-slate-200 bg-white p-6">
+              <h2 className="text-xl font-semibold">Record Completed Lesson Assessment</h2><p>{draftError ? "Draft could not be stored in this tab." : "Select a lesson to save a draft in this tab for up to 24 hours. Save offline to send on reconnect."}</p>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm font-medium text-slate-700">
                   Completed lesson
@@ -540,6 +554,15 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                 ))}
               </div>
 
+              {coaching?.latest_theory && <p>Latest theory: {coaching.latest_theory.score_pct}% · {coaching.latest_theory.passed ? 'passed' : 'needs review'} · {new Date(coaching.latest_theory.submitted_at).toLocaleDateString()}</p>}
+              {coaching?.objective && <div className="rounded bg-blue-50 p-3">
+                <p>Suggested objective{coaching.course_name ? ` · ${coaching.course_name}` : ''}: {coaching.objective}</p>
+                <p>Based on {coaching.basis}.</p>
+                <button type="button" onClick={() => updateLesson({ ...lessonForm, objectives: coaching.objective, suggested_objective: coaching.objective, override_reason: '' })}>Use suggested objective</button>
+              </div>}
+              {coaching?.objective && lessonForm.objectives.trim() !== coaching.objective.trim() && <label>Reason for changing the suggested objective
+                <textarea required minLength={3} maxLength={2000} value={lessonForm.override_reason || ''} onChange={e => updateLesson({ ...lessonForm, override_reason: e.target.value })} />
+              </label>}
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm font-medium text-slate-700">
                   Lesson Objectives
@@ -596,7 +619,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
               >
                 {saving ? 'Saving…' : 'Save Lesson Assessment'}
               </button>
-            </form>
+            </ReconnectForm>
           )}
 
           <div className="rounded-xl border border-slate-200 bg-white p-6">
@@ -619,6 +642,7 @@ export function LessonAssessmentPage({ studentId, onSaved } = {}) {
                     <p className="mt-2 text-sm text-slate-700">
                       <strong>Objectives:</strong> {item.objectives}
                     </p>
+                    {item.override_reason && <p><strong>Objective change reason:</strong> {item.override_reason}</p>}
                     <p className="mt-1 text-sm text-slate-700">
                       <strong>Feedback:</strong> {item.feedback}
                     </p>

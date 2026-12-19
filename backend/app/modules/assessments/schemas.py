@@ -74,6 +74,8 @@ class LessonAssessmentCreate(BaseModel):
     vehicle_category: PracticalVehicleCategory
     lesson_date: datetime | None = None
     objectives: str = Field(min_length=3, max_length=2000)
+    suggested_objective: str | None = Field(default=None, max_length=2000)
+    override_reason: str | None = Field(default=None, max_length=2000)
     weaknesses: list[str] = Field(default_factory=list, max_length=20)
     feedback: str = Field(min_length=3, max_length=4000)
     next_lesson_focus: str = Field(default="", max_length=2000)
@@ -84,6 +86,8 @@ class LessonAssessmentCreate(BaseModel):
     def validate_unique_rubrics_and_completed(self) -> "LessonAssessmentCreate":
         if self.lesson_status.strip().lower() != "completed":
             raise ValueError("Assessments can only be recorded against completed lessons.")
+        if self.suggested_objective and self.objectives.strip() != self.suggested_objective.strip() and len((self.override_reason or "").strip()) < 3:
+            raise ValueError("Explain why the suggested objective was changed.")
         ids = [r.rubric_item_id for r in self.skill_ratings]
         if len(set(ids)) != len(ids):
             raise ValueError("Duplicate rubric_item_id entries are not allowed in one assessment.")
@@ -105,6 +109,8 @@ class LessonAssessmentRead(BaseModel):
     vehicle_category: PracticalVehicleCategory
     lesson_date: datetime
     objectives: str
+    suggested_objective: str | None = None
+    override_reason: str | None = None
     weaknesses: list[str]
     feedback: str
     next_lesson_focus: str

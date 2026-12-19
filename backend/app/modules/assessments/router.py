@@ -89,6 +89,13 @@ def create_lesson_assessment(
                 or (actor.role == UserRole.INSTRUCTOR and str(booking.instructor_id) != actor.user_id)):
             raise HTTPException(409, "Choose a completed practical booking for this student and instructor.")
         payload.lesson_date = booking.start_at
+        suggested = service.coaching_progress(db, payload.student_id, payload.vehicle_category)["objective"]
+        submitted = (payload.suggested_objective or "").strip()
+        if payload.suggested_objective is not None and submitted != suggested:
+            raise HTTPException(409, "The suggested objective has changed. Reload the coaching progress and review your draft.")
+        if suggested and payload.objectives.strip() != suggested and len((payload.override_reason or "").strip()) < 3:
+            raise HTTPException(422, "Explain why the suggested objective was changed.")
+        payload.suggested_objective = suggested or None
     return service.create_lesson_assessment(db, payload, actor)
 
 
@@ -137,6 +144,13 @@ def get_student_practical_mastery(
     """Compute weighted practical skill mastery and recurring weaknesses separately from readiness."""
     assert_student_self_or_staff(actor, student_id)
     return service.get_student_mastery(db, student_id, vehicle_category)
+
+
+@router.get("/students/{student_id}/coaching-progress")
+def get_coaching_progress(student_id: str, db: DatabaseSession, actor: CurrentUser,
+                          vehicle_category: PracticalVehicleCategory = Query(default=PracticalVehicleCategory.FOUR_WHEELER)):
+    assert_student_self_or_staff(actor, student_id)
+    return service.coaching_progress(db, student_id, vehicle_category)
 
 
 @router.post(
@@ -203,4 +217,5 @@ def parent_progress(student_id: int, db: DatabaseSession, actor: CurrentUser,
             "overall_mastery_pct": mastery.overall_mastery_pct,
             "skills": [{"name": s.rubric_name, "latest_score": s.latest_score, "trend": s.trend}
                        for s in mastery.skills],
-            "readiness_status": readiness.readiness_status}
+            "readiness_status": readiness.readiness_status,
+            "timeline": service.coaching_progress(db, str(student_id), vehicle_category)["timeline"]}

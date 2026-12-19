@@ -70,6 +70,8 @@ class LessonAssessment(Base):
     lesson_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
     objectives: Mapped[str] = mapped_column(Text, nullable=False)
+    suggested_objective: Mapped[str | None] = mapped_column(Text, nullable=True)
+    override_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     weaknesses: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     feedback: Mapped[str] = mapped_column(Text, nullable=False)
     next_lesson_focus: Mapped[str] = mapped_column(Text, nullable=False, default="")

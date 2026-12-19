@@ -58,7 +58,8 @@ def test_guardian_progress_requires_active_link(db):
     db.commit()
     category = PracticalVehicleCategory.FOUR_WHEELER
     result = parent_progress(1, db, actor("20", UserRole.PARENT), category)
-    assert set(result) == {"vehicle_category", "assessed_lessons_count", "overall_mastery_pct", "skills", "readiness_status"}
+    assert set(result) == {"vehicle_category", "assessed_lessons_count", "overall_mastery_pct", "skills", "readiness_status", "timeline"}
+    assert result["timeline"] == []
     with pytest.raises(HTTPException):
         parent_progress(1, db, actor("21", UserRole.PARENT), category)
     link.status = "revoked"

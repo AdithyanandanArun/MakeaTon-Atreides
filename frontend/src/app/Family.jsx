@@ -255,6 +255,13 @@ function PracticalProgress({ id }) {
     {status}
     {progress && <><p>{progress.assessed_lessons_count} assessed lessons · {progress.overall_mastery_pct}% mastery</p>
       <p>Test readiness: {title(progress.readiness_status)}</p>
+      {progress.timeline?.length > 0 && <div><h3>Progress by lesson</h3>
+        <p>Average of skills rated in each lesson (out of 5).</p>
+        {progress.timeline.map(point => <div key={point.lesson_id} className="desk-item">
+          {new Date(point.lesson_date).toLocaleDateString()} · lesson {point.lesson_id} · {point.average_score}/5
+          <progress value={point.average_score} max="5" aria-label={`Lesson ${point.lesson_id} average score`} />
+        </div>)}
+      </div>}
       {progress.skills.map(skill => <p className="desk-item" key={skill.name}>{skill.name} · {skill.latest_score == null ? "Unrated" : `${skill.latest_score}/5 · ${skill.trend}`}</p>)}
     </>}
   </article>;

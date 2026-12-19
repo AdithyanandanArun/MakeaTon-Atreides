@@ -210,6 +210,8 @@ def read_assessment(assessment: LessonAssessment) -> LessonAssessmentRead:
         vehicle_category=PracticalVehicleCategory(assessment.vehicle_category),
         lesson_date=_ensure_utc(assessment.lesson_date),
         objectives=assessment.objectives,
+        suggested_objective=assessment.suggested_objective,
+        override_reason=assessment.override_reason,
         weaknesses=list(assessment.weaknesses or []),
         feedback=assessment.feedback,
         next_lesson_focus=assessment.next_lesson_focus,
@@ -256,6 +258,8 @@ def create_lesson_assessment(
         vehicle_category=payload.vehicle_category.value,
         lesson_date=_ensure_utc(payload.lesson_date) if payload.lesson_date else _utcnow(),
         objectives=payload.objectives.strip(),
+        suggested_objective=(payload.suggested_objective or "").strip() or None,
+        override_reason=(payload.override_reason or "").strip() or None,
         weaknesses=cleaned_weaknesses,
         feedback=payload.feedback.strip(),
         next_lesson_focus=payload.next_lesson_focus.strip(),
@@ -502,3 +506,57 @@ def get_student_readiness(
         latest_decision=latest_decision,
         history=history,
     )
+
+
+def coaching_progress(db: Session, student_id: str, category: PracticalVehicleCategory) -> dict:
+    """Suggest a course objective from weak skills and return assessment score history."""
+    from app.modules.courses.models import CourseEnrolment
+    from app.modules.learning.models import LearningExam, LearningExamAttempt
+
+    mastery = get_student_mastery(db, student_id, category)
+    assessments = db.scalars(
+        select(LessonAssessment).options(selectinload(LessonAssessment.skill_ratings))
+        .where(LessonAssessment.student_id == student_id, LessonAssessment.vehicle_category == category.value)
+        .order_by(LessonAssessment.lesson_date.asc(), LessonAssessment.created_at.asc(), LessonAssessment.id.asc())
+    ).all()
+    timeline = [{"lesson_date": _ensure_utc(a.lesson_date), "lesson_id": a.lesson_id,
+                 "average_score": round(sum(r.score for r in a.skill_ratings) / len(a.skill_ratings), 2)}
+                for a in assessments if a.skill_ratings]
+    courses = []
+    if student_id.isdecimal():
+        courses = db.scalars(select(CourseEnrolment).where(
+            CourseEnrolment.student_id == int(student_id), CourseEnrolment.status == "active"
+        ).order_by(CourseEnrolment.purchased_at.desc(), CourseEnrolment.id.desc())).all()
+    course = next((c for c in courses if category.value in c.vehicle_categories), None)
+    items = (course.purchased_terms or {}).get("curriculum_items", []) if course else []
+    weak = sorted(mastery.weak_skills, key=lambda skill: (skill.latest_score or 0, skill.average_score or 0))
+    selected = None
+    for skill in weak:
+        selected = next((item for item in items if isinstance(item, dict) and
+                         (str(item.get("skill", "")).lower() in skill.rubric_name.lower() or
+                          skill.rubric_name.lower() in str(item.get("skill", "")).lower()) and
+                         str(item.get("skill", "")).strip() and item.get("objective")), None)
+        if selected:
+            break
+    completed_objectives = {a.objectives.strip().casefold() for a in assessments}
+    next_item = next((item for item in items if isinstance(item, dict) and
+                      str(item.get("objective") or "").strip() and
+                      str(item["objective"]).strip().casefold() not in completed_objectives), None)
+    objective = str(selected["objective"]).strip() if selected else (f"Practise {weak[0].rubric_name}." if weak else
+                str(next_item["objective"]).strip() if next_item else "")
+    basis = "weak skill and course curriculum" if selected else "weak skill" if weak else "course curriculum" if objective else "no outstanding course objectives"
+    attempt = db.scalar(select(LearningExamAttempt).join(LearningExam).where(
+        LearningExamAttempt.student_id == student_id,
+        LearningExamAttempt.status == "submitted",
+        LearningExamAttempt.submitted_at.is_not(None),
+        LearningExam.vehicle_category.in_([category.value, "both"]),
+    ).order_by(LearningExamAttempt.submitted_at.desc(), LearningExamAttempt.id.desc()).limit(1))
+    theory = None
+    if attempt:
+        theory = {"score_pct": attempt.score_pct, "passed": attempt.passed,
+                  "submitted_at": _ensure_utc(attempt.submitted_at)}
+        if not attempt.passed:
+            objective = "Review road rules from the latest theory result." + (" " + objective if objective else "")
+            basis = "latest theory result" + (" and " + basis if basis != "no outstanding course objectives" else "")
+    return {"objective": objective, "course_name": (course.purchased_terms or {}).get("course_name") if course else None,
+            "basis": basis, "latest_theory": theory, "timeline": timeline}
