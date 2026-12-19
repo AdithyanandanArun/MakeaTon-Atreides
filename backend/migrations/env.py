@@ -8,6 +8,17 @@ from sqlalchemy import create_engine, pool
 
 from app.core.config import get_settings
 from app.db.base import Base
+from app.modules.identity import models as identity
+from app.modules.students import models as students
+from app.modules.instructors import models as instructors
+from app.modules.courses import models as courses
+from app.modules.routes import models as routes
+from app.modules.billing import models as billing
+from app.modules.enquiries import models as enquiries
+from app.modules.scheduling import models as scheduling
+from app.modules.fleet import models as fleet
+from app.modules.fleet import logbook
+from app.modules.reports import models as reports
 
 config = context.config
 target_metadata = Base.metadata

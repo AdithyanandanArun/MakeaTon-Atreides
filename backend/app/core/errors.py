@@ -34,3 +34,10 @@ def install_error_handlers(app: FastAPI) -> None:
         logger.exception("Unhandled API failure", exc_info=exc)
         return JSONResponse(status_code=500, content={"error": {
             "code": "internal_error", "message": "An unexpected error occurred."}})
+
+    from sqlalchemy.exc import IntegrityError
+
+    @app.exception_handler(IntegrityError)
+    async def conflict(request: Request, exc: IntegrityError):
+        return JSONResponse(status_code=409, content={"error": {
+            "code": "conflict", "message": "A record already exists or conflicts with this change."}})

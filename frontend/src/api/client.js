@@ -2,7 +2,7 @@
  * API paths include /api/v1 explicitly; health endpoints stay at the origin root.
  * Callers supply tokens when authentication is implemented; storage policy is pending.
  */
-const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
+const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
 export class ApiError extends Error {
   constructor(message, status, details, code) {
