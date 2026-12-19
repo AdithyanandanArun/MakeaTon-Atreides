@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -65,6 +66,9 @@ class Account(Base):
     ))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Set while the password is a manager-issued temporary one; cleared by the owner's password change.
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    temporary_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LoginSession(Base):

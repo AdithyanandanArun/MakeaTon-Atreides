@@ -63,7 +63,7 @@ def authenticate(db: Session, email: str, password: str) -> Account:
     account = db.scalar(select(Account).where(Account.email == email.casefold()).with_for_update())
     stored_hash = account.password_hash if account else DUMMY_PASSWORD_HASH
     verified, upgraded_hash = password_hash.verify_and_update(password, stored_hash)
-    if not account or not verified or not account.active:
+    if not account or not verified or not account.active or temporary_expired(account):
         raise unauthenticated("Invalid email or password.")
     if upgraded_hash:
         account.password_hash = upgraded_hash
@@ -74,9 +74,21 @@ def unauthenticated(message: str = "Sign in to continue.") -> HTTPException:
     return HTTPException(401, message, headers={"WWW-Authenticate": "Session"})
 
 
+def temporary_expired(account: Account) -> bool:
+    return bool(account.must_change_password and account.temporary_expires_at
+                and as_utc(account.temporary_expires_at) <= datetime.now(UTC))
+
+
+def as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)  # SQLite drops tzinfo
+
+
 def start_session(db: Session, account: Account) -> tuple[str, int]:
     token = new_session_token()
     lifetime = timedelta(minutes=get_settings().session_expire_minutes)
+    if account.must_change_password and account.temporary_expires_at:
+        # A temporary session can never outlive the temporary password.
+        lifetime = min(lifetime, as_utc(account.temporary_expires_at) - datetime.now(UTC))
     db.add(LoginSession(
         token_digest=session_digest(token),
         account_id=account.id,
@@ -105,7 +117,7 @@ def session_account(db: Session, token: str | None) -> Account:
             Account.active.is_(True),
         )
     )
-    if account is None:
+    if account is None or temporary_expired(account):
         raise unauthenticated()
     return account
 
@@ -116,7 +128,11 @@ def change_password(db: Session, account: Account, current_password: str, new_pa
         raise unauthenticated()
     if not password_hash.verify(current_password, locked.password_hash):
         raise HTTPException(400, "The current password is incorrect.")
+    if new_password == current_password:
+        raise HTTPException(400, "Choose a password different from the current one.")
     locked.password_hash = password_hash.hash(new_password)
+    locked.must_change_password = False
+    locked.temporary_expires_at = None
     revoke_account_sessions(db, locked.id)
     db.commit()
 

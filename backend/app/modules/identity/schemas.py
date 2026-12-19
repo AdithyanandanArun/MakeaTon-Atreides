@@ -58,6 +58,7 @@ class AccountView(BaseModel):
     display_name: str
     role: Role
     active: bool
+    must_change_password: bool = False
 
 
 ClockTime = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
@@ -127,3 +128,20 @@ class DirectoryAccessUpdate(BaseModel):
     """Learners and guardians can be suspended without deleting their history."""
 
     active: bool
+
+
+class TemporaryPasswordInput(BaseModel):
+    """Email is needed only when the walk-in profile has none yet."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email | None = None
+
+
+class TemporaryPasswordIssued(BaseModel):
+    """Returned once to the issuing manager; only a hash is stored."""
+
+    account_id: UUID
+    email: str
+    password: str
+    expires_at: datetime

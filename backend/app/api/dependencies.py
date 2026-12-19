@@ -22,9 +22,20 @@ session_cookie = APIKeyCookie(name=SESSION_COOKIE, auto_error=False)
 SessionToken = Annotated[str | None, Security(session_cookie)]
 
 
-def current_user(db: DatabaseSession, token: SessionToken) -> Account:
+def pending_password_user(db: DatabaseSession, token: SessionToken) -> Account:
+    """Resolve the session without the temporary-password gate; only /me and the password change use it."""
     account = session_account(db, token)
     db.info["actor_id"] = account.id
+    return account
+
+
+PasswordChangeUser = Annotated[Account, Depends(pending_password_user)]
+
+
+def current_user(account: PasswordChangeUser) -> Account:
+    if account.must_change_password:
+        raise HTTPException(403, "Change your temporary password to continue.",
+                            headers={"X-Password-Change-Required": "true"})
     return account
 
 

@@ -11,6 +11,7 @@ from app.api.dependencies import (
     CurrentUser,
     DatabaseSession,
     OperationsUser,
+    PasswordChangeUser,
     SessionToken,
     require_roles,
 )
@@ -79,12 +80,12 @@ def logout(db: DatabaseSession, token: SessionToken, response: Response):
 
 
 @router.get("/me", response_model=AccountView)
-def me(account: CurrentUser):
+def me(account: PasswordChangeUser):
     return account
 
 
 @router.put("/password", status_code=204)
-def change_password(data: PasswordChange, account: CurrentUser, db: DatabaseSession, response: Response):
+def change_password(data: PasswordChange, account: PasswordChangeUser, db: DatabaseSession, response: Response):
     service.change_password(
         db, account, data.current_password.get_secret_value(), data.new_password.get_secret_value(),
     )
