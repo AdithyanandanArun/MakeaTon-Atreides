@@ -113,3 +113,40 @@ def test_administrator_manages_staff_and_revokes_access(sample_accounts):
         assert login(staff, sample_accounts["staff"]).status_code == 401
         assert admin.put(f"{PREFIX}/accounts/{staff_id}", json={"role": "manager", "active": True}).status_code == 200
         assert login(staff, sample_accounts["staff"]).json()["role"] == "manager"
+
+
+def test_env_bootstrap_resets_only_named_administrator(sample_accounts, monkeypatch):
+    import sys
+    from app.core.security import password_hash
+    from app.modules.identity import bootstrap
+
+    admin = sample_accounts["admin"]
+    new_password = "recovered hosted passphrase"
+    monkeypatch.setattr(sys, "argv", ["bootstrap", "--from-env"])
+    monkeypatch.setenv("FIRSTGEAR_ADMIN_EMAIL", admin["email"])
+    monkeypatch.setenv("FIRSTGEAR_ADMIN_PASSWORD", new_password)
+
+    def stored_hash():
+        with SessionLocal() as db:
+            return db.scalar(select(Account.password_hash).where(Account.email == admin["email"]))
+
+    monkeypatch.delenv("FIRSTGEAR_ADMIN_RESET", raising=False)
+    bootstrap.main()  # an administrator exists, so plain bootstrap is a no-op
+    assert password_hash.verify(PASSWORD, stored_hash())
+
+    with TestClient(app) as client:
+        assert login(client, admin).status_code == 200
+        monkeypatch.setenv("FIRSTGEAR_ADMIN_RESET", "1")
+        bootstrap.main()
+        assert client.get(f"{PREFIX}/me").status_code == 401  # old session revoked
+        assert login(client, admin).status_code == 401
+        assert login(client, admin, new_password).status_code == 200
+
+    student = sample_accounts["student"]
+    with SessionLocal() as db:
+        create_account(db, Signup(**student), Role.STUDENT)
+    monkeypatch.setenv("FIRSTGEAR_ADMIN_EMAIL", student["email"])
+    with pytest.raises(SystemExit):
+        bootstrap.main()
+    with SessionLocal() as db:
+        assert db.scalar(select(Account.role).where(Account.email == student["email"])) == Role.STUDENT
