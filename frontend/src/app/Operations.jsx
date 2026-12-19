@@ -1,7 +1,13 @@
+import Checkout from "./Checkout";
+import SchoolPolicy from "./SchoolPolicy";
+import Recovery from "./Recovery";
+import Today from "./Today";
+import Automation from "./Automation";
+import Matching from "./Matching";
 import Reports from "../features/reports/ReportsPage";
 import Scheduling from "../features/scheduling/SchedulingPage";
 import Logbook from "../features/fleet/Logbook";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { apiRequest } from "../api/client";
 import Dashboard from "./Dashboard";
@@ -15,7 +21,13 @@ import { TechnicalStaffPage } from "../features/auth/TechnicalStaffPage.jsx";
 
 const pages = {
   dashboard: Dashboard,
+  checkout: Checkout,
+  school_policy: SchoolPolicy,
+  recovery: Recovery,
+  today: Today,
   scheduling: Scheduling,
+  matching: Matching,
+  automation: Automation,
   enquiries: Enquiries,
   courses: Catalog,
   instructors: Catalog,
@@ -29,7 +41,11 @@ const roles = {
   manager: Object.keys(pages),
   staff: [
     "dashboard",
+    "today",
+    "recovery",
     "scheduling",
+    "matching",
+    "automation",
     "enquiries",
     "courses",
     "instructors",
@@ -38,8 +54,8 @@ const roles = {
     "billing",
     "reports",
   ],
-  student: ["scheduling", "courses", "routes", "instructors", "billing"],
-  instructor: ["scheduling", "routes", "fleet", "courses"],
+  student: ["scheduling", "checkout", "matching", "automation", "courses", "routes", "instructors", "billing"],
+  instructor: ["scheduling", "recovery", "routes", "fleet", "courses"],
 };
 export default function Operations() {
   const { user: account } = useAuth();
@@ -48,17 +64,30 @@ export default function Operations() {
   const [params] = useSearchParams();
   const requested = params.get("page");
   const page = roles[role].includes(requested) ? requested : roles[role][0];
+  const pendingBookings = useRef(new Map());
   const request = useCallback(async (path, options = {}) => {
+    // Retain a key across an ambiguous disconnect without persisting pickup information.
+    const booking = options.method === "POST" &&
+      /^\/scheduling\/(bookings|sessions\/\d+\/join)$/.test(path);
+    const fingerprint = booking && JSON.stringify([account.userId, path, options.body]);
+    if (booking) {
+      const key = pendingBookings.current.get(fingerprint) || crypto.randomUUID();
+      pendingBookings.current.set(fingerprint, key);
+      options = { ...options, headers: { ...options.headers, "Idempotency-Key": key } };
+    }
     try {
-      return await apiRequest("/api/v1" + path, options);
+      const result = await apiRequest("/api/v1" + path, options);
+      if (booking) pendingBookings.current.delete(fingerprint);
+      return result;
     } catch (error) {
+      if (booking && error.status >= 400 && error.status < 500) pendingBookings.current.delete(fingerprint);
       if (error.status === 401) window.location.assign("/sign-in");
       if (error.details?.length) {
         error.message = error.details.map(detail => detail.field + " " + detail.message).join(", ");
       }
       throw error;
     }
-  }, []);
+  }, [account.userId]);
   const Page = pages[page];
   return (
     <section>
@@ -70,7 +99,7 @@ export default function Operations() {
           </Link>
         ))}
       </nav>
-      <div className={["courses", "instructors", "routes"].includes(page) ? "workspace" : undefined}>
+      <div className={["courses", "instructors", "routes", "matching", "automation", "today", "recovery", "school_policy", "checkout"].includes(page) ? "workspace" : undefined}>
         <Page key={page} {...{ page, user, request }} />
         {page === "fleet" && <div className="workspace"><Logbook request={request} /></div>}
       </div>
