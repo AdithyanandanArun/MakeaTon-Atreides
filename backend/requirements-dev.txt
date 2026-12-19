@@ -1,4 +1,0 @@
-# Install from the backend directory, after creating a Python 3.12 environment.
--r requirements.txt
-pytest>=8,<10
-httpx>=0.28,<1
