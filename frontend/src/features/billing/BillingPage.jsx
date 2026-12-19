@@ -36,6 +36,7 @@ export default function BillingPage({ user, request }) {
   const [status, setStatus] = useState("Loading billing records…");
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState(null);
+  const [billingSettings, setBillingSettings] = useState(null);
   const query = new URLSearchParams(location.search);
   const saving = useRef(false);
   const retries = useRef(new Map());
@@ -88,6 +89,7 @@ export default function BillingPage({ user, request }) {
         const [totals, reconciliation] = await Promise.all([
           request('/billing/summary?' + query), request('/billing/reconciliation?' + query),
         ]);
+        setBillingSettings(await request("/billing/settings"));
         setSummary(totals);
         setAudit(reconciliation);
       }
@@ -125,6 +127,7 @@ export default function BillingPage({ user, request }) {
       await request("/billing/invoices", {
         method: "POST",
         body: {
+          payment_plan: invoiceForm.payment_plan || "full",
           student_id: Number(invoiceForm.student_id),
           course_id: Number(invoiceForm.course_id),
           enrolment_id: Number(invoiceForm.enrolment_id) || null,
@@ -277,6 +280,21 @@ export default function BillingPage({ user, request }) {
         {status}
       </p>
 
+      {isManager && billingSettings && (
+        <form className="rounded-xl border p-4 space-y-2" onSubmit={(event) => {
+          event.preventDefault();
+          submit(async () => {
+            const saved = await request("/billing/settings", { method: "PUT", body: billingSettings });
+            setBillingSettings(saved);
+          }, "Extra lesson price saved.");
+        }}>
+          <label htmlFor="extra-price" className="block font-semibold">Standard extra lesson price (₹)</label>
+          <input id="extra-price" type="number" min="0.01" step="0.01" required className="rounded border p-2" value={billingSettings.extra_lesson_price} onChange={(event) => setBillingSettings({ ...billingSettings, extra_lesson_price: event.target.value })} />
+          <label className="block"><input type="checkbox" checked={billingSettings.instalments_enabled || false} onChange={(event) => setBillingSettings({ ...billingSettings, instalments_enabled: event.target.checked })} /> Enable manager-approved instalments</label>
+          <label className="block">Credit release at joining <select value={billingSettings.instalment_credit_release || "proportional"} onChange={(event) => setBillingSettings({ ...billingSettings, instalment_credit_release: event.target.value })}><option value="proportional">Proportional to payment</option><option value="full">All credits at half payment</option></select></label>
+          <button type="submit" className="ml-3 rounded border px-3 py-2">Save billing settings</button>
+        </form>
+      )}
       {isStaff && (
         <section aria-labelledby="totals-title" className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -378,6 +396,7 @@ export default function BillingPage({ user, request }) {
             className="space-y-4 rounded-xl border border-slate-200 bg-white p-5"
           >
             <h2 className="text-xl font-semibold">Create invoice</h2>
+            {isManager && billingSettings?.instalments_enabled && <label className="grid gap-1 text-sm">Payment plan <select value={invoiceForm.payment_plan || "full"} onChange={(event) => setInvoiceForm({ ...invoiceForm, payment_plan: event.target.value })}><option value="full">Full payment</option><option value="instalment">Approve instalment: half on joining, balance before test</option></select></label>}
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="grid gap-1 text-sm">
                 Student ID
@@ -882,7 +901,9 @@ export default function BillingPage({ user, request }) {
                       </a>
                     </td>
                     {isStaff && <td className="p-3">{invoice.student_id}</td>}
-                    <td className="p-3">{invoice.course_name}</td>
+                    <td className="p-3">{invoice.course_name}
+                      <ul>{invoice.lines?.map((line) => <li key={line.id}>{line.description} · {line.kind.replaceAll("_", " ")} · {line.tax_treatment.replaceAll("_", " ")} · Base {money(line.base_amount)} · GST {money(line.tax_amount)} · Total {money(line.total_amount)}</li>)}</ul>
+                    </td>
                     <td className="p-3">{money(invoice.total_amount)}</td>
                     <td className="p-3">
                       {money(invoice.paid_amount)} ·{" "}
@@ -894,7 +915,7 @@ export default function BillingPage({ user, request }) {
                         : "—"}
                     </td>
                     <td className="p-3 capitalize">
-                      {invoice.status.replaceAll("_", " ")}
+                      {invoice.status.replaceAll("_", " ")} · {invoice.payment_plan === "instalment" ? `Approved instalment (${invoice.credit_release} credits)` : "Full payment"}
                     </td>
                   </tr>
                 ))}
@@ -1054,6 +1075,11 @@ export default function BillingPage({ user, request }) {
               <dd>{new Date(receipt.paid_at).toLocaleString()}</dd>
             </div>
           </dl>
+          <h3 className="mt-4 font-semibold">Invoice line breakdown</h3>
+          <p className="text-sm">These are invoice amounts, not an allocation of this payment.</p>
+          <ul>{receipt.invoice_lines?.map((line) => (
+            <li key={line.id}>{line.description} · {line.kind.replaceAll("_", " ")} · {line.tax_treatment.replaceAll("_", " ")} · Base {money(line.base_amount)} · GST {money(line.tax_amount)} · Total {money(line.total_amount)}</li>
+          ))}</ul>
         </article>
       )}
     </section>
