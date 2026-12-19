@@ -642,6 +642,9 @@ def create_booking(db: Session, user: Account, request: BookingCreate) -> Bookin
         if db.get_bind().dialect.name == "postgresql":
             key = f"firstgear:session:{request.category}:{int(request.start_at.timestamp())}"
             db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+        elif db.get_bind().dialect.name == "sqlite":
+            # Acquire the SQLite writer lock before reading even an empty pool.
+            db.execute(update(PhysicalReservation).where(False).values(active=False))
         shared = _matching_shared_session(db, user, request, student_id)
         if shared is not None:
             return shared
