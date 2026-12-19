@@ -3,6 +3,11 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from sqlalchemy import select
+from app.modules.families.service import active_link
+from app.modules.assessments.models import CoachingHandoff
+from app.modules.assessments.schemas import HandoffCreate, HandoffRead
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.modules.scheduling.models import Booking
 
@@ -160,3 +165,42 @@ def get_student_driving_readiness(
     """Expose driving-test readiness recommendation for students, licensing and operations."""
     assert_student_self_or_staff(actor, student_id)
     return service.get_student_readiness(db, student_id, vehicle_category)
+
+
+@router.post("/lessons/{assessment_id}/handoffs", response_model=HandoffRead, status_code=201)
+def add_handoff(assessment_id: str, payload: HandoffCreate, db: DatabaseSession, actor: AssessorUser):
+    assessment = db.get(LessonAssessment, assessment_id)
+    if assessment is None:
+        raise HTTPException(404, "Assessment not found.")
+    assert_student_self_or_staff(actor, assessment.student_id)
+    if actor.role == UserRole.INSTRUCTOR and assessment.instructor_id != actor.user_id:
+        raise HTTPException(403, "Only the instructor who recorded this assessment can add a handoff.")
+    handoff = CoachingHandoff(assessment_id=assessment.id, student_id=assessment.student_id,
+                               instructor_id=actor.user_id, note=payload.note)
+    db.add(handoff)
+    db.commit()
+    db.refresh(handoff)
+    return handoff
+
+
+@router.get("/students/{student_id}/handoffs", response_model=list[HandoffRead])
+def list_handoffs(student_id: str, db: DatabaseSession, actor: AssessorUser):
+    assert_student_self_or_staff(actor, student_id)
+    return db.scalars(select(CoachingHandoff).where(CoachingHandoff.student_id == student_id)
+                      .order_by(CoachingHandoff.created_at.desc(), CoachingHandoff.id.desc()).limit(100)).all()
+
+
+@router.get("/parent/children/{student_id}/progress")
+def parent_progress(student_id: int, db: DatabaseSession, actor: CurrentUser,
+                    vehicle_category: PracticalVehicleCategory = Query(default=PracticalVehicleCategory.FOUR_WHEELER)):
+    # Check authorization on every request, including after a link is revoked.
+    if (actor.role != UserRole.PARENT or not actor.user_id.isdecimal()
+            or active_link(db, int(actor.user_id), student_id) is None):
+        raise HTTPException(404, "Learner not found.")
+    mastery = service.get_student_mastery(db, str(student_id), vehicle_category)
+    readiness = service.get_student_readiness(db, str(student_id), vehicle_category)
+    return {"vehicle_category": vehicle_category, "assessed_lessons_count": mastery.assessed_lessons_count,
+            "overall_mastery_pct": mastery.overall_mastery_pct,
+            "skills": [{"name": s.rubric_name, "latest_score": s.latest_score, "trend": s.trend}
+                       for s in mastery.skills],
+            "readiness_status": readiness.readiness_status}

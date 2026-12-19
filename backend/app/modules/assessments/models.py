@@ -161,3 +161,15 @@ class DrivingReadinessRecord(Base):
         ),
         Index("ix_driving_readiness_student_cat_created", "student_id", "vehicle_category", "created_at"),
     )
+
+
+class CoachingHandoff(Base):
+    """Append-only private observations for the next assigned instructor."""
+
+    __tablename__ = "coaching_handoffs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    assessment_id: Mapped[str] = mapped_column(String(36), ForeignKey("lesson_assessments.id", ondelete="CASCADE"), nullable=False)
+    student_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    instructor_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)

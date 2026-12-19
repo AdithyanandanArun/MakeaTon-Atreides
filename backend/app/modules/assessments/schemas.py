@@ -181,3 +181,23 @@ class DrivingReadinessSummary(BaseModel):
     last_assessed_at: datetime | None = None
     latest_decision: ReadinessDecisionRead | None = None
     history: list[ReadinessDecisionRead]
+
+
+class HandoffCreate(BaseModel):
+    note: str = Field(min_length=3, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_note(self):
+        self.note = self.note.strip()
+        if len(self.note) < 3:
+            raise ValueError("Enter at least three characters.")
+        return self
+
+
+class HandoffRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    assessment_id: str
+    instructor_id: str
+    note: str
+    created_at: datetime
