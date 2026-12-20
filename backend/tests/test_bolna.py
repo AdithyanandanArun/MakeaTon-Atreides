@@ -5,7 +5,7 @@ from unittest.mock import Mock
 from urllib.error import URLError
 
 import pytest
-from app.modules.automation import bolna, service
+from app.modules.automation import bolna, provider, service
 from app.modules.automation.models import AutoCall
 from app.modules.notifications.models import Call
 from app.modules.students.models import Student
@@ -21,6 +21,7 @@ RECIPIENT = "+919876543210"
 
 @pytest.fixture
 def api(db, world, monkeypatch):
+    monkeypatch.setattr(provider, "_provider", None)
     for key, value in {
         "AUTOMATION_CALLS_ENABLED": "true", "AUTOMATION_CALL_PROVIDER": "bolna",
         "BOLNA_API_KEY": "fake-key", "BOLNA_AGENT_ID": AGENT,
