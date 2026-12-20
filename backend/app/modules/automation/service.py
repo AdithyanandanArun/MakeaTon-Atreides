@@ -9,12 +9,19 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.modules.automation.bolna import DISPATCHING, REFERENCE_PREFIX, BolnaProvider
 from app.modules.automation.models import AutoBooking, AutoCall, AutoSetting
-from app.modules.automation.provider import CallRequest, ProviderDisabled, ProviderError, get_provider
+from app.modules.automation.provider import (
+    CallRequest,
+    HTTPSProvider,
+    ProviderDisabled,
+    ProviderError,
+    get_provider,
+)
 from app.modules.identity.models import OperationsAccount as Account
 from app.modules.notifications.schemas import NotificationCreate
 from app.modules.notifications.service import stage_notification
@@ -29,6 +36,8 @@ CONFIRMATION_CUTOFF = timedelta(hours=3)
 MAX_ATTEMPTS = 3
 RETRY_BASE = timedelta(minutes=15)  # attempt n retries after n * 15 minutes
 SEARCH_DAYS = 30
+BOLNA_POLL_INTERVAL = timedelta(seconds=30)
+BOLNA_DISPATCH_GRACE = timedelta(minutes=2)
 
 
 def _utc(value: datetime) -> datetime:
@@ -263,6 +272,50 @@ def _expire(db: Session, ab: AutoBooking, now: datetime) -> None:
             f"auto-expired-{ab.id}")
 
 
+def _place_bolna(db: Session, call: AutoCall, ab: AutoBooking, now: datetime,
+                 provider: BolnaProvider, request: CallRequest) -> None:
+    provider.validate_recipient(request.phone)
+    call.attempts += 1
+    call.status, call.provider_ref = "placed", DISPATCHING
+    call.next_attempt_at = now + BOLNA_DISPATCH_GRACE
+    # Bolna doesn't promise deduplication for call creation. Reserve the attempt before sending it.
+    booking_id, call_id = ab.id, call.id
+    db.commit()
+    ab = db.get(AutoBooking, booking_id, with_for_update=True, populate_existing=True)
+    call = db.get(AutoCall, call_id, with_for_update=True, populate_existing=True)
+    if ab.status != "provisional" or call.status != "placed" or call.provider_ref != DISPATCHING:
+        return
+    setting = db.get(AutoSetting, ab.student_id, populate_existing=True)
+    if not (setting and setting.opted_in and setting.call_consent):
+        return _fallback(db, call, ab, "No consent for confirmation calls.", human=False)
+    try:
+        call.provider_ref = provider.place(request)
+    except ProviderError:
+        return _fallback(db, call, ab, "Bolna could not verify that the call was queued.", human=True)
+    call.next_attempt_at, call.last_error = now + BOLNA_POLL_INTERVAL, None
+
+
+def _poll_bolna(db: Session, call: AutoCall, ab: AutoBooking, now: datetime) -> None:
+    setting = db.get(AutoSetting, ab.student_id, populate_existing=True)
+    if not (setting and setting.opted_in and setting.call_consent):
+        return _fallback(db, call, ab, "No consent for confirmation calls.", human=False)
+    if call.provider_ref == DISPATCHING:
+        return _fallback(db, call, ab, "Bolna call dispatch was interrupted.", human=True)
+    try:
+        provider = get_provider()
+        if not isinstance(provider, BolnaProvider):
+            raise ProviderDisabled("Bolna is no longer configured.")
+        outcome = provider.outcome(call.provider_ref)
+    except ProviderDisabled:
+        return _fallback(db, call, ab, "Bolna is no longer configured.", human=True)
+    except ProviderError:
+        outcome = None
+    if outcome is None:
+        call.next_attempt_at = now + BOLNA_POLL_INTERVAL
+    else:
+        record_outcome(db, call, outcome, now)
+
+
 def _place(db: Session, call: AutoCall, ab: AutoBooking, now: datetime) -> None:
     setting = db.get(AutoSetting, ab.student_id)
     if not (setting and setting.opted_in and setting.call_consent):
@@ -272,11 +325,14 @@ def _place(db: Session, call: AutoCall, ab: AutoBooking, now: datetime) -> None:
     booking = db.get(Booking, ab.booking_id)
     try:
         provider = get_provider()
-        # Only the live adapter needs personal details and a fresh availability snapshot.
-        from app.modules.automation.provider import HTTPSProvider
-        from zoneinfo import ZoneInfo
         phone, pickup, slots = "", None, ()
         start = _utc(booking.start_at).astimezone(ZoneInfo("Asia/Kolkata")).isoformat()
+        if isinstance(provider, BolnaProvider):
+            student = db.get(Student, ab.student_id)
+            phone = provider.recipient_number(student.phone if student else None)
+            request = CallRequest(f"firstgear-auto-call-{call.id}", ab.student_id, booking.id, start,
+                                  phone=phone, pickup=booking.pickup, call_id=call.id)
+            return _place_bolna(db, call, ab, now, provider, request)
         if isinstance(provider, HTTPSProvider):
             student = db.get(Student, ab.student_id)
             phone, pickup = (student.phone or "") if student else "", booking.pickup
@@ -324,18 +380,22 @@ def tick(db: Session, now: datetime | None = None) -> dict:
             db.rollback()
             log.exception("auto-expire failed booking=%s", ab_id)
     for call_id in db.scalars(select(AutoCall.id).where(
-            AutoCall.status == "pending", AutoCall.next_attempt_at <= now)).all():
+            AutoCall.next_attempt_at <= now,
+            or_(AutoCall.status == "pending", and_(
+                AutoCall.status == "placed", AutoCall.provider_ref.startswith(REFERENCE_PREFIX))))).all():
         try:
             call = db.get(AutoCall, call_id)
             if call is None:
                 continue
             ab = db.get(AutoBooking, call.auto_booking_id, with_for_update=True, populate_existing=True)
             call = db.get(AutoCall, call_id, with_for_update=True, populate_existing=True)
-            if (ab and call and call.status == "pending"
-                    and _utc(call.next_attempt_at) <= now and ab.status == "provisional"
+            if (ab and call and _utc(call.next_attempt_at) <= now and ab.status == "provisional"
                     and now < _utc(ab.expires_at)):
-                _place(db, call, ab, now)
-                done["calls"] += 1
+                if call.status == "pending":
+                    _place(db, call, ab, now)
+                    done["calls"] += 1
+                elif call.status == "placed" and (call.provider_ref or "").startswith(REFERENCE_PREFIX):
+                    _poll_bolna(db, call, ab, now)
             db.commit()
         except Exception:
             db.rollback()

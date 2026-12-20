@@ -3,10 +3,10 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from typing import Protocol
 
 
 class ProviderError(Exception):
@@ -98,6 +98,10 @@ def get_provider() -> CallProvider:
         return _provider
     if os.environ.get("AUTOMATION_CALLS_ENABLED") != "true":
         raise ProviderDisabled("AI calling is disabled.")
+    if os.environ.get("AUTOMATION_CALL_PROVIDER") == "bolna":
+        from app.modules.automation.bolna import BolnaProvider
+
+        return BolnaProvider.from_env()
     url = os.environ.get("AUTOMATION_CALL_PROVIDER_URL", "")
     token = os.environ.get("AUTOMATION_CALL_PROVIDER_TOKEN", "")
     try:
