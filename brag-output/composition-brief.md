@@ -1,0 +1,3 @@
+# Composition brief
+
+Create a 180-second 1920 × 1080 video at 30 frames per second. Use the real FirstGear browser recordings with fictional seeded data, plus opening and closing stills captured from the same pages. Present the UI inside a clean screen surround with a navy background, cream typography and electric blue accent. Use left-side chapter titles and a discreet progress bar. Keep the actual app text unobstructed. Each 18-second chapter begins on a settled frame, cuts to a real click or scroll, and holds the last view for reading. Kokoro af_nova provides English narration, with music beneath it. Do not simulate a live WhatsApp message or a completed automated phone call.
