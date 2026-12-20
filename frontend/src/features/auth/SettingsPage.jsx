@@ -109,7 +109,7 @@ export function BookingSetupPage() {
   return <section className="max-w-2xl">
     <h1>Set up your student profile</h1>
     <p className="subtitle">Tell us how you want to learn. You can update these choices in Settings.</p>
-    <BookingPreferencesForm firstLogin onSave={data => navigate(data.has_learner_licence ? '/documents?kind=learner_licence' : '/enrolment', { replace: true })} />
+    <BookingPreferencesForm firstLogin onSave={() => navigate('/choose-course', { replace: true })} />
   </section>;
 }
 

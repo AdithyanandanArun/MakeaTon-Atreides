@@ -14,6 +14,16 @@ curl -fsS http://127.0.0.1:8186/health/db
 
 Create the administrator once using the interactive prompt and a unique password of at least 15 characters. Open [FirstGear](http://localhost:8186) on this machine. The local ports `V2_WEB_PORT` and `V2_DB_PORT` default to 8186 and 55438 and bind only to loopback. The development database password is public in Compose. For any shared environment set `V2_DB_PASSWORD` to a unique URL-safe random value **before** the first PostgreSQL start. Changing the environment later does not rotate a persisted database password.
 
+## Browser setup for a new school
+
+On a fresh deployment, set `FIRSTGEAR_OWNER_SETUP_CODE` to a private random value of 24 to 128 characters and share it with the school owner. For Compose, set it before starting the containers and skip the interactive bootstrap command. For a hosted deployment, set it in the API service environment. The owner opens **Sign in → Set up a new school** and uses the code to create the first Owner login. Registration closes as soon as an Owner exists. Remove the setup code from the deployment environment after onboarding.
+
+The Owner adds managers, technical staff and instructors under **Manage accounts → Add an employee**. Save an hourly rate and share the temporary password displayed after creation. Employees choose a new password on first sign-in. If the password expires or is lost, an Owner can issue another one from the employee’s account.
+
+## Password reset email
+
+Configure `PUBLIC_APP_URL` with the school’s HTTPS origin and set `SMTP_HOST`, `SMTP_PORT`, and `SMTP_SENDER` in the backend environment. Set `SMTP_SECURITY=starttls` or `tls` to match the mail server, and provide `SMTP_USER` and `SMTP_PASSWORD` together if the server requires authentication. Reset emails contain a single-use link that expires after 30 minutes. Redeeming a link signs out all prior sessions. Local development can use `SMTP_SECURITY=local` with a mail catcher on loopback.
+
 The API builds the React bundle and serves it on the same origin as FastAPI. Its entrypoint applies Alembic migrations before serving traffic. Run a single migration owner during updates. PostgreSQL stores registrations and private document bytes in `postgres_data`. Learning PDFs live under `/app/uploads` in `private_uploads`. The application runs as UID 10001. Both volumes survive container replacement and ordinary `docker compose down`. Avoid `down -v` on any project with real data.
 
 If a rootless Docker builder cannot resolve package registry hosts while the host can, use `docker build --network host -t firstgearv2-app:local .` on a trusted Linux builder and then `docker compose up -d --no-build --wait`. Match the image prefix to your Compose project name.

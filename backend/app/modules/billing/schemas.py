@@ -17,6 +17,7 @@ class InvoiceCreate(BaseModel):
     student_id: int = Field(gt=0)
     course_id: int = Field(gt=0)
     enrolment_id: int | None = Field(default=None, gt=0)
+    registration_id: int | None = Field(default=None, gt=0)
     discount_amount: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=12, decimal_places=2)
     additional_lessons: int = Field(default=0, ge=0, le=100)
     due_at: datetime | None = None

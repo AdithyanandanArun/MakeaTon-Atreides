@@ -50,6 +50,12 @@ export function StudentRecordsPage() {
                 <Link className="mb-4 ml-4 inline-block underline" to={`/students/${item.id}/licensing`}>Licence applications</Link>
                 <SetupSummary id={item.id} />
                 <RegistrationSummary record={item} />
+                {item.registrations.filter(row => row.status === 'approved' && row.course_id === row.requested_course_id)
+                  .map(row => <Link key={row.id} className="my-3 block font-semibold text-blue-700 underline"
+                    to={'/operations?' + new URLSearchParams({ page: 'billing', student: item.id,
+                      course: row.course_id, category: row.category, registration: row.id, extra: row.requested_extra_lessons })}>
+                    Prepare invoice for {row.requested_course_name}
+                  </Link>)}
                 {item.registrations.filter(row => ['submitted', 'trial_requested'].includes(row.status))
                   .map(row => <ReviewForm key={row.id} studentName={item.display_name} studentId={item.id} row={row} onSave={saveRecord} />)}
               </section>}
@@ -90,9 +96,12 @@ function ReviewForm({ studentName, studentId, row, onSave }) {
     }
     const controller = new AbortController();
     apiRequest(`/api/v1/students/course-options?category=${row.category}`, { signal: controller.signal })
-      .then(setCourses).catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
+      .then(rows => setCourses(row.requested_course_id && row.requested_course_name
+        && !rows.some(course => course.id === row.requested_course_id)
+        ? [...rows, { id: row.requested_course_id, name: row.requested_course_name }] : rows))
+      .catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
-  }, [isTrial, row.category, row.id, studentId, revision]);
+  }, [isTrial, row.category, row.id, row.requested_course_id, row.requested_course_name, studentId, revision]);
 
   async function submit(event) {
     event.preventDefault();
@@ -130,7 +139,9 @@ function ReviewForm({ studentName, studentId, row, onSave }) {
             </Link>}
       </>}
     </> : <>
-      <label>Course<select name="course"><option value="">Select a course</option>
+      <label>Course<select name="course" key={courses.length}
+        defaultValue={courses.some(course => course.id === row.requested_course_id) ? row.requested_course_id : ''}>
+        <option value="">Select a course</option>
         {courses.map(course => <option key={course.id} value={course.id}>{course.name}</option>)}
       </select></label>
       <label>Rejection reason<input name="reason" maxLength={500} /></label>

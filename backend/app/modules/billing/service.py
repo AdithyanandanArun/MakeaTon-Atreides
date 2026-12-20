@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.modules.instructors.models import Instructor
 
 from app.modules.billing.models import (
+    BillingSettings,
     CreditAccount,
     CreditLedger,
     CreditLot,
@@ -29,6 +30,11 @@ from app.modules.billing.models import (
 
 CENT = Decimal("0.01")
 NON_BILLABLE_KINDS = {"trial", "maintenance"}
+
+
+def extra_lesson_price(db: Session) -> Decimal:
+    settings = db.get(BillingSettings, 1)
+    return settings.extra_lesson_price if settings else Decimal("450.00")
 
 
 def _now() -> datetime:

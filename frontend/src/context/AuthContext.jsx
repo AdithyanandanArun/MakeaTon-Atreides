@@ -10,7 +10,8 @@ export function AuthProvider({ children }) {
   const { pathname, search } = useLocation();
   const [account, setAccount] = useState(null);
   const [error, setError] = useState('');
-  const isPublic = ['/activate', '/change-password', '/project', '/sign-in', '/sign-up'].includes(pathname);
+  const isPublic = ['/activate', '/change-password', '/forgot-password', '/project', '/reset-password',
+    '/setup-owner', '/sign-in', '/sign-up'].includes(pathname);
 
   useEffect(() => {
     if (!isPublic) return observeSessionChange(() => window.location.replace('/home'));

@@ -40,6 +40,8 @@ try {
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   }
   await button('Finish setup');
+  await p.waitForURL('**/choose-course');
+  await p.getByRole('link', { name: 'Continue to documents' }).click();
   await p.waitForURL('**/documents?kind=learner_licence');
   assert.equal(await p.locator('[name=kind]').inputValue(), 'learner_licence');
   await p.goto('/enrolment');

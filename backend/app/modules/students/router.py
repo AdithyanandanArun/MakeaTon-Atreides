@@ -16,6 +16,7 @@ from app.modules.identity import invitations
 from app.modules.identity.models import Account, OperationsAccount, Role
 from app.modules.identity.schemas import InvitationIssued
 from app.modules.students import admission, service, signatures
+from app.modules.students.course_selection import router as course_selection_router
 from app.modules.students.setup import router as setup_router
 from app.modules.students.models import Category, Registration, RegistrationEvent, Student
 from app.modules.students.schemas import (
@@ -34,6 +35,7 @@ from app.modules.students.schemas import (
 
 router = APIRouter(prefix="/students", tags=["students"])
 router.include_router(setup_router)
+router.include_router(course_selection_router)
 StudentActor = Annotated[Account, Depends(require_roles(Role.STUDENT))]
 RegistrationStaff = Annotated[Account, Depends(require_roles(*service.REGISTRATION_STAFF))]
 Paged = Annotated[Pagination, Depends()]

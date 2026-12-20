@@ -62,6 +62,9 @@ class RegistrationView(BaseModel):
     category: Category
     status: str
     course_id: int | None
+    requested_course_id: int | None = None
+    requested_course_name: str | None = None
+    requested_extra_lessons: int = 0
     trial_booking_id: int | None
     pending_requirements: list[str]
     history: list[EventView]

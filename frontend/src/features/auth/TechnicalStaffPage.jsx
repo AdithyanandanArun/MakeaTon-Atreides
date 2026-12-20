@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext.jsx';
 
 export function TechnicalStaffPage({ request }) {
+  const { user } = useAuth();
   const [result, setResult] = useState(null);
   const [page, setPage] = useState(1);
   const [pending, setPending] = useState(false);
@@ -49,12 +52,13 @@ export function TechnicalStaffPage({ request }) {
   return <section className="space-y-5">
     <h2 className="text-xl font-semibold">Technical staff</h2>
     {error && <p role="alert">{error}</p>}
-    <form className="auth-form form-columns" onSubmit={submit}>
+    {user.role === 'admin' ? <Link className="inline-flex min-h-11 items-center text-blue-700 underline" to="/accounts">Add an employee</Link>
+    : <form className="auth-form form-columns" onSubmit={submit}>
       <label>Name<input name="display_name" required maxLength={120} /></label>
       <label>Email<input name="email" required type="email" /></label>
       <label>Initial password<input name="password" required type="password" autoComplete="new-password" minLength={15} maxLength={128} /></label>
       <button disabled={pending}>Add technical staff</button>
-    </form>
+    </form>}
     {result?.items.length === 0 && <p className="empty-state">No office staff accounts yet.</p>}
     {result?.items.map(account => <div key={account.id} className="panel flex flex-wrap items-center justify-between gap-3 p-4">
       <div>

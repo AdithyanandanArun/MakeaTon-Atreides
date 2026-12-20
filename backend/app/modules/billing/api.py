@@ -29,6 +29,7 @@ from app.modules.billing.service import (
     spendable_lot,
     apply_credit_adjustment,
     ensure_credit_account,
+    extra_lesson_price,
     issue_invoice_credits,
     new_reference,
     reverse_refunded_credits,
@@ -237,6 +238,18 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: Operations
     student = db.get(Account, payload.student_id)
     if student is None or student.role != "student":
         raise HTTPException(status_code=404, detail="Student account not found.")
+    registration = None
+    if payload.registration_id is not None:
+        from app.modules.students.models import Registration
+
+        if payload.enrolment_id is not None:
+            raise HTTPException(422, "Use either a registration or a purchased enrolment for this invoice.")
+        registration = db.get(Registration, payload.registration_id, with_for_update=True)
+        if (registration is None or registration.student_id != payload.student_id
+                or registration.status != "approved" or registration.course_id != course.id):
+            raise HTTPException(409, "Select the approved course and student from this registration.")
+        if db.scalar(select(Invoice.id).where(Invoice.registration_id == registration.id)) is not None:
+            raise HTTPException(409, "This registration already has an invoice. Open it in Billing.")
     if payload.payer_id is not None and db.get(Account, payload.payer_id) is None:
         raise HTTPException(status_code=404, detail="Payer account not found.")
     enrolment = None
@@ -261,16 +274,19 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: Operations
         course_price = enrolment.price
         lesson_count = enrolment.lesson_count
     else:
-        category = payload.category if course.category == "combined" else course.category
+        from app.modules.courses.service import current_version, published_lesson_price
+
+        category = registration.category if registration else (
+            payload.category if course.category == "combined" else course.category
+        )
         course_name = course.name
-        course_price = Decimal(course.price)
+        course_price = Decimal(published_lesson_price(course, current_version(db, course.id))) if registration else Decimal(course.price)
         lesson_count = course.lesson_count
     if category not in {"two_wheeler", "four_wheeler"} or lesson_count <= 0 or course_price <= 0:
         raise HTTPException(status_code=422, detail="Course must have a valid category, positive price and at least one lesson.")
     if payload.credit_expires_at is not None and payload.credit_expires_at <= datetime.now(timezone.utc):
         raise HTTPException(status_code=422, detail="Credit expiry must be in the future.")
-    settings = db.get(BillingSettings, 1)
-    lesson_price = Decimal(settings.extra_lesson_price) if settings else Decimal("450.00")
+    lesson_price = extra_lesson_price(db)
     school_tax_treatment = payload.school_tax_treatment or (
         "taxable" if payload.school_tax_rate > 0 else "non_gst"
     )
@@ -335,6 +351,7 @@ def create_invoice(payload: InvoiceCreate, db: DatabaseSession, user: Operations
         student_id=payload.student_id,
         course_id=course.id,
         enrolment_id=payload.enrolment_id,
+        registration_id=payload.registration_id,
         course_name=course_name,
         category=category,
         subtotal=subtotal,

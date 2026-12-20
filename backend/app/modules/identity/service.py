@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from app.modules.identity.models import (
     Account,
     LoginSession,
     OperationsAccount,
+    PasswordReset,
     Role,
     operations_role,
 )
@@ -24,12 +25,32 @@ from app.modules.students.models import Student
 DUMMY_PASSWORD_HASH = password_hash.hash(new_session_token())
 
 
-def create_account(db: Session, data: Signup, role: Role, actor_id: UUID | None = None) -> Account:
+def owner_exists(db: Session) -> bool:
+    return db.scalar(select(Account.id).where(Account.role == Role.ADMINISTRATOR).limit(1)) is not None
+
+
+def lock_initial_owner_setup(db: Session) -> None:
+    """Serialize first-Owner creation across web requests and startup bootstrap."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(1347953851, 1)"))
+
+
+def create_account(
+    db: Session,
+    data: Signup,
+    role: Role,
+    actor_id: UUID | None = None,
+    *,
+    commit: bool = True,
+    temporary_expires_at: datetime | None = None,
+) -> Account:
     account = Account(
         email=data.email.casefold(),
         display_name=data.display_name,
         password_hash=password_hash.hash(data.password.get_secret_value()),
         role=role,
+        must_change_password=temporary_expires_at is not None,
+        temporary_expires_at=temporary_expires_at,
     )
     student_id = getattr(data, "student_id", None)
     try:
@@ -50,10 +71,12 @@ def create_account(db: Session, data: Signup, role: Role, actor_id: UUID | None 
         if student_id is not None:
             student.account_id = account.id
         record_change(db, actor_id, "account.created", "account", account.id)
-        db.commit()
+        if commit:
+            db.commit()
     except IntegrityError as exc:
         db.rollback()
-        if getattr(exc.orig, "sqlstate", None) != "23505":
+        if (getattr(exc.orig, "sqlstate", None) != "23505"
+                and getattr(exc.orig, "sqlite_errorname", None) != "SQLITE_CONSTRAINT_UNIQUE"):
             raise
         raise HTTPException(409, "An account already uses that email address.") from exc
     return account
@@ -157,6 +180,7 @@ def update_account(db: Session, account_id: UUID, actor: Account, data: AccountU
 
 def revoke_account_sessions(db: Session, account_id: UUID) -> None:
     db.execute(delete(LoginSession).where(LoginSession.account_id == account_id))
+    db.execute(delete(PasswordReset).where(PasswordReset.account_id == account_id))
 
 
 LEARNER_OR_GUARDIAN_ROLES = (Role.STUDENT, Role.PARENT)

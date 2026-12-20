@@ -69,6 +69,7 @@ class Account(Base):
     # Set while the password is a manager-issued temporary one; cleared by the owner's password change.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     temporary_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    employee_phone: Mapped[str | None] = mapped_column(String(24))
 
 
 class LoginSession(Base):
@@ -79,6 +80,15 @@ class LoginSession(Base):
         ForeignKey("accounts.id", ondelete="CASCADE"), index=True,
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    token_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ParentLink(Base):

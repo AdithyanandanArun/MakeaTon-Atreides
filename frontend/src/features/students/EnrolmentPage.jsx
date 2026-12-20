@@ -40,6 +40,7 @@ export function EnrolmentPage() {
   return <section className="max-w-xl">
     <h1>Training registration</h1>
     <p className="subtitle">Update your contact details and choose your training categories.</p>
+    <Link to="/choose-course" className="mb-4 inline-block font-semibold text-blue-700 underline">Compare course packages</Link>
     {error && <p role="alert" className="mb-4">{error} <Link to="/account" className="underline">Account</Link></p>}
     {!ready && <p role="status">Loading registration…</p>}
     {ready && <form className="auth-form search-students" key={record?.phone} onSubmit={event => save(
@@ -72,6 +73,8 @@ export function RegistrationSummary({ record }) {
       <p className="font-semibold capitalize">{row.category.replaceAll('_', ' ')} <span className="state" data-state={row.status}>{row.status.replaceAll('_', ' ')}</span></p>
       {row.pending_requirements.map(item => <p key={item}>{item}</p>)}
       {row.course_id && <p>Assigned course #{row.course_id}</p>}
+      {row.requested_course_name && <p>Requested {row.requested_course_name}
+        {row.requested_extra_lessons > 0 && ` · ${row.requested_extra_lessons} extra sessions`}</p>}
       <ul className="mt-3 text-sm text-slate-600">
         {row.history.map((entry, index) => <li key={index}>
           {new Date(entry.occurred_at).toLocaleString()} · {entry.status.replaceAll('_', ' ')} {entry.reason && `· ${entry.reason}`}

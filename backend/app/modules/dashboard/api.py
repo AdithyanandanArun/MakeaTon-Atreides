@@ -1,21 +1,66 @@
 from datetime import datetime, timedelta, UTC
 from collections import Counter
-from sqlalchemy import select, func
-from fastapi import APIRouter
+from sqlalchemy import select, func, exists
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from app.modules.documents.models import Document
 from app.modules.licensing.models import Application
-from app.api.dependencies import DatabaseSession, OperationsUser, staff
+from app.api.dependencies import DatabaseSession, OperationsUser, require_roles, staff
+from app.modules.billing.models import BillingSettings, Invoice
 from app.modules.billing.service import summary
+from app.modules.courses.models import Course
 from app.modules.enquiries.models import Enquiry
 from app.modules.fleet.models import Vehicle
 from app.modules.fleet.service import eligible_vehicle
+from app.modules.instructors.models import Instructor
 from app.modules.instructors.service import SCHOOL, InstructorCalendar
+from app.modules.routes.models import Route
 from app.modules.scheduling.models import Booking
+from app.modules.scheduling.policy import SchoolPolicy
 from app.modules.scheduling.service import booking_views
 from app.modules.students.models import Student
+from app.modules.identity.models import Account as LoginAccount, Role
 from app.modules.identity.models import OperationsAccount as Account
 
 router = APIRouter()
+
+
+class SchoolSetupStatus(BaseModel):
+    school_policy: bool
+    billing_settings: bool
+    course: bool
+    instructor_account: bool
+    instructor_profile: bool
+    vehicle: bool
+    route: bool
+    has_school_activity: bool
+
+
+@router.get(
+    "/dashboard/school-setup",
+    response_model=SchoolSetupStatus,
+    dependencies=[Depends(require_roles(Role.ADMINISTRATOR))],
+)
+def school_setup_status(db: DatabaseSession) -> SchoolSetupStatus:
+    """Read saved setup directly, including progress made before onboarding existed."""
+    active_instructors = (
+        select(LoginAccount.operations_id)
+        .join(Account, Account.id == LoginAccount.operations_id)
+        .where(LoginAccount.active, LoginAccount.role == Role.INSTRUCTOR,
+               Account.active, Account.role == Role.INSTRUCTOR.value)
+    )
+    status = db.execute(select(
+        exists().where(SchoolPolicy.id == 1).label("school_policy"),
+        exists().where(BillingSettings.id == 1).label("billing_settings"),
+        exists().where(Course.active).label("course"),
+        active_instructors.exists().label("instructor_account"),
+        exists().where(Instructor.active, Instructor.id.in_(active_instructors)).label("instructor_profile"),
+        exists().where(Vehicle.active).label("vehicle"),
+        exists().where(Route.active).label("route"),
+        (exists().where(Booking.student_id.is_not(None)) | exists().where(Invoice.id.is_not(None)))
+        .label("has_school_activity"),
+    )).mappings().one()
+    return SchoolSetupStatus.model_validate(status)
 
 
 @router.get("/dashboard")

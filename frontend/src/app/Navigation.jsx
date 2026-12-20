@@ -53,6 +53,7 @@ export function shortcuts(role) {
   if (role === 'student') return [
     ['calendar', '/operations?page=recovery', 'Lesson changes', 'Review proposed timetable changes'],
     ['registration', '/enrolment', 'Training registration', 'Manage your profile and enrolment'],
+    ['book', '/choose-course', 'Choose a course', 'Compare packages for your vehicle category'],
     ['docs', '/documents', 'Your documents', 'Upload files and check verification'],
     ['licence', '/licensing', 'Licence applications', 'Track applications and test dates'],
   ];
@@ -61,7 +62,10 @@ export function shortcuts(role) {
     ['skills', '/progress-report', 'Progress reports', 'Review individual student progress'],
   ];
   const links = [['users', '/students', 'Student records', 'Review enrolments, documents and licences']];
-  if (role === 'admin') links.push(['user', '/accounts', 'Manage accounts', 'Create accounts and manage access']);
+  if (role === 'admin') links.push(
+    ['settings', '/school-setup', 'Set up your school', 'Review your first-time setup'],
+    ['user', '/accounts', 'Manage accounts', 'Create accounts and manage access'],
+  );
   if (['admin', 'manager'].includes(role)) links.push(['history', '/audit', 'Audit history', 'Review activity across the school']);
   return links;
 }
@@ -126,7 +130,7 @@ function Sidebar({ user, close }) {
 
 export function Layout() {
   const { user } = useAuth();
-  const { pathname } = useLocation();
+  const { pathname, state } = useLocation();
   const drawer = useRef(null);
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -136,7 +140,7 @@ export function Layout() {
 
   if (!user) return <div className="public-shell">
     <header><Brand to="/" />
-      {pathname === '/sign-in' ? <Link to="/sign-up">Student registration</Link> : <Link to="/sign-in">Sign in</Link>}
+      {pathname !== '/sign-in' && <Link to="/sign-in">Sign in</Link>}
     </header>
     <main><Outlet /></main>
   </div>;
@@ -155,7 +159,13 @@ export function Layout() {
       onClick={event => { if (event.target === drawer.current) drawer.current.close(); }}>
       {open && <Sidebar user={user} close={() => drawer.current.close()} />}
     </dialog>
-    <main className="content"><Outlet /></main>
+    <main className="content">
+      {user.role === 'admin' && state?.fromSchoolSetup &&
+        <Link className="mb-3 inline-flex min-h-11 items-center font-semibold text-blue-700 underline" to="/school-setup">
+          Back to school setup
+        </Link>}
+      <Outlet />
+    </main>
     <nav className="mobile-footer" aria-label="Quick navigation">
       {[
         ['dashboard', home, 'Home'],

@@ -54,8 +54,8 @@ def proof(student, admin, path, kind):
 
 def test_registration_to_driving_licence():
     with TestClient(app) as student, TestClient(app) as admin, TestClient(app) as instructor, TestClient(app) as other:
-        sign_in(student, Role.STUDENT)
         sign_in(admin, Role.ADMINISTRATOR)
+        sign_in(student, Role.STUDENT)
         instructor_id = sign_in(instructor, Role.INSTRUCTOR)
         sign_in(other, Role.STUDENT)
         root = "/api/v1/students"

@@ -1,9 +1,11 @@
 """Expose account, authentication and session management endpoints."""
 
+from secrets import compare_digest
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import func, select
 
 from app.api.contracts import Page
@@ -18,7 +20,7 @@ from app.api.dependencies import (
 from app.core.config import get_settings
 from app.core.pagination import Pagination
 from app.core.security import SESSION_COOKIE
-from app.modules.identity import invitations, service
+from app.modules.identity import employees, invitations, recovery, service
 from app.modules.identity.models import REGISTRATION_ROLES, Account, Role
 from app.modules.identity.schemas import (
     AccountCreate,
@@ -31,9 +33,12 @@ from app.modules.identity.schemas import (
     InvitationActivate,
     InvitationPreview,
     Login,
+    Email,
+    NewPassword,
     PasswordChange,
     Signup,
     TechnicalStaffUpdate,
+    TemporaryPasswordIssued,
 )
 
 
@@ -49,8 +54,65 @@ Administrator = Annotated[Account, Depends(administrator)]
 RegistrationStaffAccount = Annotated[Account, Depends(require_roles(*REGISTRATION_ROLES))]
 
 
+class OwnerSetupStatus(BaseModel):
+    owner_exists: bool
+    setup_enabled: bool
+
+
+class OwnerRegistration(Signup):
+    setup_code: SecretStr = Field(min_length=1, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: Email
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
+    password: NewPassword
+
+
+@router.post("/forgot-password", status_code=202)
+def forgot_password(data: ForgotPasswordRequest, db: DatabaseSession, background_tasks: BackgroundTasks):
+    settings = get_settings()
+    if not recovery.delivery_enabled(settings):
+        raise HTTPException(503, "Password reset email is unavailable.")
+    delivery = recovery.request_reset(db, data.email)
+    if delivery:
+        background_tasks.add_task(recovery.send_reset_link, settings, *delivery)
+    return {"message": "If an active account uses that email, a reset link will be sent."}
+
+
+@router.post("/reset-password", status_code=204)
+def reset_password(data: ResetPasswordRequest, db: DatabaseSession, response: Response):
+    recovery.complete_reset(db, data.token, data.password.get_secret_value())
+    clear_session(response)
+
+
+@router.get("/owner-setup", response_model=OwnerSetupStatus)
+def owner_setup_status(db: DatabaseSession):
+    exists = service.owner_exists(db)
+    return OwnerSetupStatus(
+        owner_exists=exists,
+        setup_enabled=not exists and get_settings().firstgear_owner_setup_code is not None,
+    )
+
+
+@router.post("/owner-setup", status_code=201, response_model=AccountView)
+def register_first_owner(data: OwnerRegistration, db: DatabaseSession):
+    code = get_settings().firstgear_owner_setup_code
+    if code is None or not compare_digest(code.get_secret_value().encode(), data.setup_code.get_secret_value().encode()):
+        raise HTTPException(403, "First-time setup requires a valid setup code.")
+    service.lock_initial_owner_setup(db)
+    if service.owner_exists(db):
+        raise HTTPException(409, "The school already has an Owner account. Sign in to continue.")
+    return service.create_account(db, data, Role.ADMINISTRATOR)
+
+
 @router.post("/signup", status_code=201, response_model=AccountView)
 def signup(data: Signup, db: DatabaseSession):
+    if not service.owner_exists(db):
+        raise HTTPException(409, "The school’s Owner must set up the first account before student registration.")
     return service.create_account(db, data, Role.STUDENT)
 
 
@@ -113,6 +175,16 @@ def create_account(data: AccountCreate, db: DatabaseSession, actor: Administrato
 @router.put("/accounts/{account_id}", response_model=AccountView)
 def update_account(account_id: UUID, data: AccountUpdate, db: DatabaseSession, actor: Administrator):
     return service.update_account(db, account_id, actor, data)
+
+
+@router.post("/employees", status_code=201, response_model=TemporaryPasswordIssued)
+def create_employee(data: employees.EmployeeCreate, db: DatabaseSession, actor: Administrator):
+    return employees.provision(db, actor, data)
+
+
+@router.post("/employees/{account_id}/temporary-password", response_model=TemporaryPasswordIssued)
+def reset_employee_password(account_id: UUID, db: DatabaseSession, actor: Administrator):
+    return employees.reset_password(db, actor, account_id)
 
 
 PeopleManager = Annotated[Account, Depends(require_roles(Role.MANAGER, Role.ADMINISTRATOR))]

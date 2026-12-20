@@ -28,7 +28,7 @@ PREFIX = "/api/v1/auth"
 NEW = "a brand new passphrase!"
 TABLES = [Base.metadata.tables[n] for n in (
     "operations_accounts", "accounts", "login_sessions", "students",
-    "audit_events", "account_invitations", "auth_budgets", "scheduling_settings")]
+    "audit_events", "account_invitations", "auth_budgets", "scheduling_settings", "password_resets")]
 
 
 @pytest.fixture

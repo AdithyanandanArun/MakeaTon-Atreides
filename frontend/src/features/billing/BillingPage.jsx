@@ -43,8 +43,10 @@ export default function BillingPage({ user, request }) {
     student_id: query.get("student") || "",
     course_id: query.get("course") || "",
     enrolment_id: query.get("enrolment") || "",
+    registration_id: query.get("registration") || "",
+    category: query.get("category") || "",
     discount_amount: "0",
-    additional_lessons: "0",
+    additional_lessons: query.get("extra") || "0",
     due_at: "",
   });
   const [paymentForm, setPaymentForm] = useState({
@@ -125,6 +127,7 @@ export default function BillingPage({ user, request }) {
           student_id: Number(invoiceForm.student_id),
           course_id: Number(invoiceForm.course_id),
           enrolment_id: Number(invoiceForm.enrolment_id) || null,
+          registration_id: Number(invoiceForm.registration_id) || null,
           payer_id: Number(invoiceForm.payer_id) || null,
           payer_name: invoiceForm.payer_name || null,
           payer_gstin: invoiceForm.payer_gstin || null,

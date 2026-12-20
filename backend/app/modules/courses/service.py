@@ -59,6 +59,13 @@ def course_view(course: Course, version: CourseVersion | None) -> dict:
     }
 
 
+def published_lesson_price(course: Course, version: CourseVersion | None):
+    """Return the school fee for the advertised number of practical lessons."""
+    if version and version.pricing_unit == "per_lesson":
+        return course.price * course.lesson_count
+    return course.price
+
+
 def _definition_categories(data: CourseDefinition) -> list[str]:
     return list(data.vehicle_categories or DEFAULT_CATEGORIES[data.category])
 

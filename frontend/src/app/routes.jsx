@@ -4,12 +4,15 @@ import { apiRequest } from '../api/client.js';
 import { SignInPage } from '../features/auth/SignInPage.jsx';
 import { ChangeTemporaryPasswordPage } from '../features/auth/ChangeTemporaryPasswordPage.jsx';
 import { StudentSignupPage } from '../features/auth/StudentSignupPage.jsx';
+import { OwnerRegistrationPage } from '../features/auth/OwnerRegistrationPage.jsx';
+import { ForgotPasswordPage, ResetPasswordPage } from '../features/auth/PasswordRecoveryPage.jsx';
 import { AccountPage } from '../features/auth/AccountPage.jsx';
 import { AccountAdministrationPage } from '../features/auth/AccountAdministrationPage.jsx';
 import { homeFor } from "./home";
 import { Navigate, Route, Routes } from 'react-router-dom';
 
 import { EnrolmentPage } from '../features/students/EnrolmentPage.jsx';
+import { CourseChoicesPage } from '../features/students/CourseChoicesPage.jsx';
 import { StudentRecordsPage } from '../features/students/StudentRecordsPage.jsx';
 
 import { StudentDocumentsPage } from '../features/documents/StudentDocumentsPage.jsx';
@@ -38,6 +41,7 @@ import {Rto} from './Training';
 import Calls from './Calls';
 import Garage from './Garage';
 import Finance from './Finance';
+import { SchoolSetup } from './SchoolSetup';
 const Operations = lazy(() => import('./Operations.jsx'));
 
 function ProjectStatus() {
@@ -73,14 +77,19 @@ export function AppRoutes() {
     <Route path="family" element={role!=='instructor'?<Family/>:denied}/>
     <Route path="garage" element={office || role==='instructor'?<Garage/>:denied}/>
     <Route path="finance" element={['manager','admin'].includes(role)?<Finance/>:denied}/>
+    <Route path="school-setup" element={role === 'admin' ? <SchoolSetup /> : denied} />
     <Route path="rto" element={office?<Rto/>:denied}/>
     <Route path="calls" element={role!=='parent'?<Calls/>:denied}/>
     <Route path="sign-in" element={<SignInPage />} />
     <Route path="change-password" element={<ChangeTemporaryPasswordPage />} />
     <Route path="sign-up" element={<StudentSignupPage />} />
+    <Route path="setup-owner" element={<OwnerRegistrationPage />} />
+    <Route path="forgot-password" element={<ForgotPasswordPage />} />
+    <Route path="reset-password" element={<ResetPasswordPage />} />
     <Route path="account" element={<AccountPage />} />
-    <Route path="accounts" element={<AccountAdministrationPage />} />
+    <Route path="accounts" element={role === 'admin' ? <AccountAdministrationPage /> : denied} />
     <Route path="enrolment" element={<EnrolmentPage />} />
+    <Route path="choose-course" element={role === 'student' ? <CourseChoicesPage /> : denied} />
     <Route path="students" element={<StudentRecordsPage />} />
     <Route path="documents" element={<StudentDocumentsPage />} />
     <Route path="students/:studentId/documents" element={<DocumentReviewPage />} />

@@ -74,6 +74,7 @@ class Invoice(Base):
     enrolment_id: Mapped[int | None] = mapped_column(
         ForeignKey("course_enrolments.id", ondelete="SET NULL")
     )
+    registration_id: Mapped[int | None] = mapped_column(ForeignKey("registrations.id"), unique=True)
     course_name: Mapped[str] = mapped_column(String(160), nullable=False)
     category: Mapped[str] = mapped_column(String(24), nullable=False)
     subtotal: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)

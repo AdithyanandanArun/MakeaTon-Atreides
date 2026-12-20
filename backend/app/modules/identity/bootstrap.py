@@ -20,7 +20,7 @@ from app.core.security import password_hash
 from app.db.session import SessionLocal
 from app.modules.identity.models import Account, Role
 from app.modules.identity.schemas import Signup
-from app.modules.identity.service import create_account, revoke_account_sessions
+from app.modules.identity.service import create_account, lock_initial_owner_setup, owner_exists, revoke_account_sessions
 
 
 def reset_requested() -> bool:
@@ -43,6 +43,9 @@ def main() -> None:
             password=os.environ.get("FIRSTGEAR_ADMIN_PASSWORD", "") if from_env else getpass("Initial password: "),
         )
         with SessionLocal() as db:
+            lock_initial_owner_setup(db)
+            if from_env and not reset and owner_exists(db):
+                return
             if reset:
                 existing = db.scalar(
                     select(Account).where(func.lower(Account.email) == data.email.lower()).with_for_update()

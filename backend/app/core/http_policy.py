@@ -28,6 +28,9 @@ if not logger.hasHandlers():
 AUTH_BUDGETS = {
     "login": 30,
     "signup": 12,
+    "register_first_owner": 8,
+    "forgot_password": 8,
+    "reset_password": 12,
     "preview_invitation": 30,
     "activate_invitation": 12,
     "change_password": 12,

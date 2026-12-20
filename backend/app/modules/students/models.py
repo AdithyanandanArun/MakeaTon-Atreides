@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, LargeBinary, String, UniqueConstraint, func
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, LargeBinary, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
 from app.db.base import Base
@@ -38,6 +38,7 @@ class Registration(Base):
             "status IN ('trial_requested', 'submitted', 'approved', 'rejected')",
             name="status",
         ),
+        CheckConstraint("requested_extra_lessons BETWEEN 0 AND 100", name="requested_extra_lessons"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -45,6 +46,8 @@ class Registration(Base):
     category: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20))
     course_id: Mapped[int | None]
+    requested_course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"))
+    requested_extra_lessons: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     enquiry_id: Mapped[int | None] = mapped_column(ForeignKey("enquiries.id"))
     trial_booking_id: Mapped[int | None]
 

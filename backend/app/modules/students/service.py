@@ -123,6 +123,18 @@ def decide(db: Session, record: Registration, actor: Account, data: ReviewInput)
     if data.status == "approved":
         courses = operations.matching_courses(db, record.category)
         course = db.execute(courses.where(operations.courses.c.id == data.course_id)).first()
+        if data.course_id == record.requested_course_id:
+            from app.modules.courses.models import Course
+            from app.modules.courses.service import evaluate_eligibility
+
+            selected = db.get(Course, data.course_id, with_for_update={"read": True})
+            if selected is None or not selected.active:
+                raise HTTPException(409, "The requested course is no longer available.")
+            if not evaluate_eligibility(
+                db, student_id=record.student_id, course_id=selected.id, vehicle_categories=[record.category],
+            ).eligible:
+                raise HTTPException(409, "The requested course prerequisites are no longer met.")
+            course = selected
         if course is None:
             raise HTTPException(409, "Select an active course for this category.")
         record.course_id = data.course_id
@@ -146,10 +158,16 @@ def decide(db: Session, record: Registration, actor: Account, data: ReviewInput)
 
 
 def read_record(db: Session, student: Student) -> StudentRecord:
+    from app.modules.courses.models import Course
+
     account = db.get(OperationsAccount, student.id)
     registrations = db.scalars(select(Registration).filter_by(student_id=student.id)
                                .order_by(Registration.id)).all()
     history: dict[int, list[EventView]] = {record.id: [] for record in registrations}
+    requested_course_ids = {record.requested_course_id for record in registrations if record.requested_course_id}
+    requested_names = dict(db.execute(select(Course.id, Course.name).where(
+        Course.id.in_(requested_course_ids)
+    )).all()) if requested_course_ids else {}
     if history:
         events = db.scalars(select(RegistrationEvent)
                             .where(RegistrationEvent.registration_id.in_(history))
@@ -162,6 +180,9 @@ def read_record(db: Session, student: Student) -> StudentRecord:
         registrations=[
             RegistrationView(
                 id=record.id, category=record.category, status=record.status, course_id=record.course_id,
+                requested_course_id=record.requested_course_id,
+                requested_course_name=requested_names.get(record.requested_course_id),
+                requested_extra_lessons=record.requested_extra_lessons,
                 trial_booking_id=record.trial_booking_id, pending_requirements=PENDING[record.status],
                 history=history[record.id],
             )

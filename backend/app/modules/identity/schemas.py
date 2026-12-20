@@ -59,6 +59,7 @@ class AccountView(BaseModel):
     role: Role
     active: bool
     must_change_password: bool = False
+    employee_phone: str | None = None
 
 
 ClockTime = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]

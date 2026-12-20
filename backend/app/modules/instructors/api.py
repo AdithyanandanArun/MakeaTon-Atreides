@@ -19,8 +19,7 @@ router = APIRouter(prefix="/instructors")
 Clock = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 
 
-class Profile(BaseModel):
-    id: int
+class InstructorDetails(BaseModel):
     qualifications: str = Field(min_length=1)
     categories: list[Category] = Field(min_length=1)
     weekdays: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1)
@@ -28,6 +27,10 @@ class Profile(BaseModel):
     closes: Clock
     leave: list[date] = []
     active: bool = True
+
+
+class Profile(InstructorDetails):
+    id: int
 
 
 class ShiftCreate(BaseModel):
