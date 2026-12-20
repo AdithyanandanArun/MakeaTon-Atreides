@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
@@ -27,6 +29,12 @@ OfficeUser = Annotated[AuthenticatedUser, Depends(require_roles(
     UserRole.MANAGER, UserRole.TECHNICAL_STAFF, UserRole.ADMIN))]
 OPT_OUT_WORDS = {"STOP", "UNSUBSCRIBE", "STOP ALL", "OPT OUT"}
 MAX_WEBHOOK_BYTES = 1_000_000
+WELCOME_REPLY = (
+    "Thanks for contacting FirstGear! We help learners book driving lessons and manage their training. "
+    "Visit https://firstgear-a3cz.onrender.com to sign up and see the available courses. "
+    "Reply here if you have a question."
+)
+logger = logging.getLogger(__name__)
 
 
 # ---- status -----------------------------------------------------------------------------------
@@ -76,10 +84,31 @@ async def receive_webhook(request: Request, db: DatabaseSession):
     except ValueError:
         raise HTTPException(400, "Invalid webhook payload.") from None
     leads, receipts, opt_outs = parse_event(event)
-    result = import_leads(db, "whatsapp", leads, None) if leads else {"created": 0, "duplicates": 0}
+    result = import_leads(db, "whatsapp", leads, None) if leads else {"created": 0, "duplicates": 0, "rows": []}
     updated = apply_receipts(db, receipts)
     stopped = apply_opt_outs(db, opt_outs)
     db.commit()
+    client = wa.configured_client() if result["created"] else None
+    if client is not None:
+        for row in result["rows"]:
+            lead = leads[row["index"]]
+            if (row["status"] != "created" or lead["wa_id"] in opt_outs
+                    or lead["phone_number_id"] != client.config.phone_number_id):
+                continue
+            to = wa.normalize_number(lead["wa_id"], client.config.default_country_code)
+            if to is None:
+                continue
+            # Commit the enquiry before contacting Meta so a replay cannot send a second welcome.
+            try:
+                ref = await run_in_threadpool(client.send_text, to, WELCOME_REPLY)
+            except wa.WhatsAppError:
+                logger.warning("WhatsApp welcome reply failed for enquiry %s", row["enquiry_id"])
+                continue
+            db.add(EnquiryEvent(
+                enquiry_id=row["enquiry_id"], kind="contact", channel="whatsapp", direction="outbound",
+                provider=wa.PROVIDER, external_id=ref[:160], summary=WELCOME_REPLY,
+            ))
+            db.commit()
     return {"received": len(leads), "created": result["created"], "duplicates": result["duplicates"],
             "receipts": updated, "opted_out": stopped}
 
@@ -108,7 +137,7 @@ def parse_event(event: dict) -> tuple[list[dict], list[dict], list[str]]:
                 continue
             names = {c.get("wa_id"): (c.get("profile") or {}).get("name")
                      for c in value.get("contacts") or [] if isinstance(c, dict)}
-            business = (value.get("metadata") or {}).get("display_phone_number")
+            metadata = value.get("metadata") or {}
             for message in value.get("messages") or []:
                 if not isinstance(message, dict) or not message.get("id") or not message.get("from"):
                     continue
@@ -121,7 +150,8 @@ def parse_event(event: dict) -> tuple[list[dict], list[dict], list[str]]:
                 leads.append({
                     "message_id": message["id"], "wa_id": message["from"],
                     "profile_name": names.get(message["from"]), "text": text,
-                    "business_number": business, "timestamp": received,
+                    "business_number": metadata.get("display_phone_number"), "timestamp": received,
+                    "phone_number_id": metadata.get("phone_number_id"),
                 })
             for receipt in value.get("statuses") or []:
                 if isinstance(receipt, dict) and receipt.get("id") and receipt.get("status"):

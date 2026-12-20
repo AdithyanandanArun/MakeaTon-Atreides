@@ -232,22 +232,57 @@ def test_subscription_handshake(world, monkeypatch):
         "hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "1"}).status_code == 403
 
 
-def test_signed_message_creates_one_enquiry_and_replays_are_harmless(world, monkeypatch):
+def test_signed_message_creates_one_enquiry_and_sends_one_welcome(world, monkeypatch):
     client, factory, *_ = world
-    raw, headers = signed(inbound())
+    event = inbound()
+    event["entry"][0]["changes"][0]["value"]["metadata"]["phone_number_id"] = "1234567890"
+    raw, headers = signed(event)
     assert client.post("/integrations/whatsapp/webhook", content=raw, headers=headers).status_code == 503
     configure(monkeypatch)
+    opener = FakeOpener()
+    sender = wa.configured_client(opener)
+    monkeypatch.setattr(wa, "configured_client", lambda: sender)
     assert client.post("/integrations/whatsapp/webhook", content=raw,
                        headers={**headers, "X-Hub-Signature-256": "sha256=" + "0" * 64}).status_code == 401
     first = client.post("/integrations/whatsapp/webhook", content=raw, headers=headers)
     assert first.status_code == 200 and first.json()["created"] == 1
     assert client.post("/integrations/whatsapp/webhook", content=raw, headers=headers).json()["created"] == 0
-    raw2, headers2 = signed(inbound(message_id="wamid.IN2", text="Also scooter?"))
+    message = event["entry"][0]["changes"][0]["value"]["messages"][0]
+    message.update(id="wamid.IN2", text={"body": "Also scooter?"})
+    raw2, headers2 = signed(event)
     assert client.post("/integrations/whatsapp/webhook", content=raw2, headers=headers2).json()["duplicates"] == 1
     with factory() as db:
         enquiry = db.scalars(select(Enquiry)).one()
         assert (enquiry.source, enquiry.name, enquiry.notes) == ("whatsapp", "Asha", "Hi, I want driving lessons")
-        assert len(db.scalars(select(EnquiryEvent).where(EnquiryEvent.enquiry_id == enquiry.id)).all()) == 2
+        events = db.scalars(select(EnquiryEvent).where(EnquiryEvent.enquiry_id == enquiry.id)).all()
+        assert len(events) == 3
+        reply = next(row for row in events if row.direction == "outbound")
+        assert reply.actor_id is None
+    assert len(opener.sent) == 1
+    payload = opener.sent[0][2]
+    assert payload["to"] == "919988776655"
+    assert "https://firstgear-a3cz.onrender.com" in payload["text"]["body"]
+
+
+@pytest.mark.parametrize(("phone_number_id", "text", "attempts"), [
+    ("1234567890", "Hi", 1),
+    ("16505551111", "Sample from Meta", 0),
+    ("1234567890", " STOP ", 0),
+])
+def test_welcome_keeps_enquiry_when_unsent(world, monkeypatch, phone_number_id, text, attempts):
+    client, factory, *_ = world
+    configure(monkeypatch)
+    opener = FakeOpener(error=HTTPError("https://graph.facebook.com", 400, "Rejected", {}, None))
+    sender = wa.configured_client(opener)
+    monkeypatch.setattr(wa, "configured_client", lambda: sender)
+    event = inbound(text=text)
+    event["entry"][0]["changes"][0]["value"]["metadata"]["phone_number_id"] = phone_number_id
+    raw, headers = signed(event)
+    assert client.post("/integrations/whatsapp/webhook", content=raw, headers=headers).json()["created"] == 1
+    assert client.post("/integrations/whatsapp/webhook", content=raw, headers=headers).json()["created"] == 0
+    assert len(opener.sent) == attempts
+    with factory() as db:
+        assert db.scalars(select(EnquiryEvent.direction)).all() == ["inbound"]
 
 
 def test_receipts_and_stop_opt_out(world, monkeypatch):
