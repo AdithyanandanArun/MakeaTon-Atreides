@@ -24,6 +24,7 @@ const paths = {
   menu: 'M3 6h18M3 12h18M3 18h18',
   close: 'M6 6l12 12M6 18 18 6',
   mail: 'M3 5h18v14H3z M3 6l9 7 9-7',
+  card: 'M3 6h18v12H3z M3 10h18 M7 15h4',
 };
 
 export function Icon({ name, size = 20 }) {
@@ -54,6 +55,7 @@ export function shortcuts(role) {
     ['calendar', '/operations?page=recovery', 'Lesson changes', 'Review proposed timetable changes'],
     ['registration', '/enrolment', 'Training registration', 'Manage your profile and enrolment'],
     ['book', '/choose-course', 'Choose a course', 'Compare packages for your vehicle category'],
+    ['card', '/operations?page=checkout', 'Pay fees', 'Pay an invoice or instalment online'],
     ['docs', '/documents', 'Your documents', 'Upload files and check verification'],
     ['licence', '/licensing', 'Licence applications', 'Track applications and test dates'],
   ];
