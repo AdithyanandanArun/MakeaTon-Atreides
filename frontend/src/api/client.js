@@ -37,10 +37,18 @@ export async function apiRequest(path, { body, headers, timeout = 15000, ...opti
       try { data = isJson ? await response.json() : await response.text(); }
       catch { throw new ApiError('The server returned an invalid response.', response.status); }
       if (!response.ok) {
-        // Server messages may contain internal details; expose only a generic message.
+        // Only trust client-facing errors from the app's structured envelope.
+        const error = data?.error;
+        const expected = response.status < 500 &&
+          [`http_${response.status}`, 'validation_error'].includes(error?.code);
+        const message = expected && typeof error.message === 'string' && error.message.trim()
+          ? error.message
+          : [502, 503, 504].includes(response.status)
+            ? 'FirstGear is temporarily unavailable. Wait a moment and try again.'
+            : 'The request could not be completed. Please try again.';
         const reference = response.status >= 500 && response.headers.get('X-Request-ID');
         const suffix = reference ? ' Support reference ' + reference : '';
-        throw new ApiError('The request could not be completed. Please try again.' + suffix, response.status, undefined, data?.error?.code);
+        throw new ApiError(message + suffix, response.status, undefined, error?.code);
       }
       return data;
     } catch (error) {

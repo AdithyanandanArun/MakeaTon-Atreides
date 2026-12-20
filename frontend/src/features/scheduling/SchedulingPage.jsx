@@ -164,7 +164,7 @@ export default function SchedulingPage({ user, request }) {
       if (!isInstructor) base.push(request('/scheduling/waitlist'));
       if (isStaff) base.push(request('/scheduling/recurring-schedules'));
       const loadDefaults = isStudent && !initialized.current;
-      if (loadDefaults) base.push(request('/students/me/setup'));
+      if (loadDefaults) base.push(request('/students/me/setup').catch(() => null));
       const results = await Promise.all(base);
       let index = 0;
       const bookingRows = results[index++];
@@ -179,9 +179,9 @@ export default function SchedulingPage({ user, request }) {
       const available = Array.isArray(routeRows) ? routeRows : routeRows?.items || [];
       setRoutes(available);
       if (loadDefaults && !initialized.current) {
-        initialized.current = true;
         const pref = results.at(-1);
-        if (pref.configured) {
+        initialized.current = pref !== null;
+        if (pref?.configured) {
           const route = available.find(r => r.active && r.id === pref.route_id &&
             r.categories.includes(pref.category) && r.pickups.includes(pref.pickup) && r.dropoffs.includes(pref.dropoff));
           const stops = route ? { pickup: pref.pickup, dropoff: pref.dropoff } : {};

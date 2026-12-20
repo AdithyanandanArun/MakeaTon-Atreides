@@ -36,8 +36,8 @@ export function SignInPage() {
         return;
       }
       if (account.role === 'student') {
-        const preferences = await apiRequest('/api/v1/students/me/setup');
-        if (!preferences.configured) {
+        const preferences = await apiRequest('/api/v1/students/me/setup').catch(() => null);
+        if (preferences && !preferences.configured) {
           navigate('/settings/booking-setup', { replace: true });
           return;
         }
