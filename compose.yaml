@@ -6,6 +6,10 @@ x-runtime: &runtime
   environment: &settings
     APP_ENV: production
     FIRSTGEAR_OWNER_SETUP_CODE: ${FIRSTGEAR_OWNER_SETUP_CODE:-}
+    CHECKOUT_PROVIDER: ${CHECKOUT_PROVIDER:-manual}
+    RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+    RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+    RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
     DATABASE_URL: postgresql+psycopg://firstgear:${V2_DB_PASSWORD:-firstgear_local}@postgres:5432/firstgear
     UPLOAD_DIR: /app/uploads
     CORS_ORIGINS: '["http://localhost:${V2_WEB_PORT:-8186}","http://127.0.0.1:${V2_WEB_PORT:-8186}"]'

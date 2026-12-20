@@ -14,6 +14,7 @@ from app.api.dependencies import operations_user as current_user
 from app.db.base import Base
 from app.db.session import get_db
 from app.modules.billing.api import router as billing_router
+from app.modules.billing.models import CheckoutOrder
 from app.modules.billing.models import (
     BillingSettings,
     CreditAccount,
@@ -56,7 +57,7 @@ def bridge_client():
         InvoiceLine.__table__,
         Payment.__table__,
         PaymentAllocation.__table__,
-        InvoiceAdjustment.__table__,
+        InvoiceAdjustment.__table__, CheckoutOrder.__table__,
         BillingSettings.__table__,
         CreditAccount.__table__,
         CreditLot.__table__,

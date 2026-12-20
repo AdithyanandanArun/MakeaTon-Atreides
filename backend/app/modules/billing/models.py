@@ -359,3 +359,16 @@ class PayrollPayment(Base):
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
     paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     recorded_by_id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id", ondelete="RESTRICT"), nullable=False)
+
+
+class CheckoutOrder(Base):
+    __tablename__ = "billing_checkout_orders"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("billing_invoices.id"), nullable=False, index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id"), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    provider_order_id: Mapped[str | None] = mapped_column(String(100), unique=True)
+    provider_payment_id: Mapped[str | None] = mapped_column(String(100), unique=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="creating")
+    payment_id: Mapped[int | None] = mapped_column(ForeignKey("billing_payments.id"))

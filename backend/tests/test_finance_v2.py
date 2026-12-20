@@ -14,6 +14,7 @@ from app.api.dependencies import operations_user as current_user
 from app.db.base import Base
 from app.db.session import get_db
 from app.modules.billing.api import router as billing_router
+from app.modules.billing.models import CheckoutOrder
 from app.modules.billing.models import (
     BillingSettings, CreditAccount, CreditLedger, CreditLot, Invoice,
     InvoiceAdjustment, InvoiceLine, Payment, PaymentAllocation,
@@ -42,7 +43,7 @@ def finance_client():
         Account.__table__, Course.__table__, Student.__table__, Instructor.__table__,
         Route.__table__, Vehicle.__table__, Booking.__table__, Invoice.__table__,
         InvoiceLine.__table__, Payment.__table__, PaymentAllocation.__table__,
-        InvoiceAdjustment.__table__, BillingSettings.__table__, CreditAccount.__table__,
+        InvoiceAdjustment.__table__, CheckoutOrder.__table__, BillingSettings.__table__, CreditAccount.__table__,
         CreditLot.__table__, CreditLedger.__table__, Expense.__table__, StaffRate.__table__, StaffPayout.__table__, StaffTimeEntry.__table__, AttendanceBreak.__table__, AttendanceSchedule.__table__,
         InstructorRate.__table__, TeachingRecord.__table__, PayrollRun.__table__,
         PayrollLine.__table__, PayrollAdjustment.__table__, PayrollPayment.__table__,

@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.dependencies import OperationsUser, DatabaseSession
 from app.modules.billing.models import (
-    BillingSettings, CreditAccount, CreditLedger, CreditLot, Invoice, InvoiceAdjustment,
+    BillingSettings, CheckoutOrder, CreditAccount, CreditLedger, CreditLot, Invoice, InvoiceAdjustment,
     InvoiceLine, Payment, PaymentAllocation,
 )
 from app.modules.billing.schemas import (
@@ -418,6 +418,15 @@ def invoice_detail(invoice_id: int, db: DatabaseSession, user: OperationsUser) -
     return _invoice_dict(db, invoice)
 
 
+def _require_no_pending_checkout(db, invoice_id, checkout_order_id=None):
+    pending = db.scalar(select(CheckoutOrder.id).where(
+        CheckoutOrder.invoice_id == invoice_id,
+        CheckoutOrder.status.in_(["creating", "pending"]),
+    ))
+    if pending is not None and pending != checkout_order_id:
+        raise HTTPException(409, "An online payment is open for this invoice. Reconcile it before changing the balance.")
+
+
 @router.post("/invoices/{invoice_id}/adjustments", status_code=201)
 def adjust_invoice(invoice_id: int, payload: InvoiceAdjustmentCreate, db: DatabaseSession, user: OperationsUser) -> dict:
     if user.role != "manager":
@@ -432,6 +441,7 @@ def adjust_invoice(invoice_id: int, payload: InvoiceAdjustmentCreate, db: Databa
         if existing.invoice_id != invoice_id or existing.amount_delta != payload.amount_delta or existing.reason != payload.reason:
             raise HTTPException(status_code=409, detail="Idempotency key was already used for another adjustment.")
         return {"id": existing.id, "invoice_id": existing.invoice_id, "amount_delta": str(existing.amount_delta)}
+    _require_no_pending_checkout(db, invoice_id)
     if invoice.payment_plan == "instalment" and invoice.credits_issued_at is not None:
         raise HTTPException(status_code=409, detail="Cannot adjust an instalment invoice after credits are released.")
     current_total = adjusted_total(db, invoice)
@@ -470,7 +480,7 @@ def record_payment(invoice_id: int, payload: PaymentCreate, db: DatabaseSession,
     return _record_payment(invoice_id, payload, db, user, commit=True)
 
 
-def _record_payment(invoice_id, payload, db, user, *, commit):
+def _record_payment(invoice_id, payload, db, user, *, commit, checkout_order_id=None):
     _staff(user)
     existing = db.scalar(select(Payment).where(Payment.idempotency_key == payload.idempotency_key))
     if existing is not None:
@@ -489,6 +499,7 @@ def _record_payment(invoice_id, payload, db, user, *, commit):
                 or existing.reference != payload.reference):
             raise HTTPException(status_code=409, detail="Idempotency key was already used for another transaction.")
         return existing
+    _require_no_pending_checkout(db, invoice_id, checkout_order_id)
     if invoice.status in {"refunded", "partially_refunded"}:
         raise HTTPException(status_code=409, detail="Cannot collect further payments on a refunded invoice.")
     if payload.amount > _invoice_balance(db, invoice):
@@ -538,6 +549,7 @@ def refund_payment(invoice_id: int, payload: RefundCreate, db: DatabaseSession, 
                 or existing.reference != payload.reference):
             raise HTTPException(status_code=409, detail="Idempotency key was already used for another transaction.")
         return existing
+    _require_no_pending_checkout(db, invoice_id)
     if payload.amount > _invoice_paid(db, invoice.id):
         raise HTTPException(status_code=409, detail="Refund exceeds the amount paid.")
     reverse_refunded_credits(db, invoice, payload.amount, user.id)

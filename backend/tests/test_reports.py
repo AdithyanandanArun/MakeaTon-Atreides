@@ -13,6 +13,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.dependencies import operations_user as current_user
 from app.db.base import Base
 from app.db.session import get_db
+from app.modules.billing.models import CheckoutOrder
 from app.modules.billing.models import (
     InvoiceLine,
     InstructorRate, Invoice, InvoiceAdjustment, Payment, PaymentAllocation,
@@ -53,7 +54,7 @@ def reports_client():
         Invoice.__table__, InvoiceLine.__table__,
         Payment.__table__,
         PaymentAllocation.__table__,
-        InvoiceAdjustment.__table__,
+        InvoiceAdjustment.__table__, CheckoutOrder.__table__,
         InstructorRate.__table__,
         TeachingRecord.__table__,
         PayrollRun.__table__,

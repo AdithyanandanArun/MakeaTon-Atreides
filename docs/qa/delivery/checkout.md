@@ -1,13 +1,13 @@
 # Hosted checkout delivery evidence
 
-Status: **incomplete; do not deploy or register for real payments**. The gateway refund flow is not implemented, creation with no matching provider order requires manual investigation, and provider integration and concurrent payment races have not been verified. Existing billing refunds only record ledger entries and do not initiate a gateway refund. Do not use them as proof that money was returned. No external database, provider account, demo, or live traffic was accessed.
+Status: **test-mode checkout only**. The gateway refund flow is not implemented, creation with no matching provider order requires manual investigation, and provider integration and concurrent payment races have not been verified. Existing billing refunds only record ledger entries and do not initiate a gateway refund. Do not use them as proof that money was returned. No external database, provider account, demo, or live traffic was accessed.
 
 ## Integration contract
 
 - The central API router mounts the checkout router once. Students open Checkout under Operations.
-- Apply migration `v3_checkout` after `v3_delivery`; it creates `billing_checkout_orders`. The migration environment does not import this module for autogeneration, so an owner should include it in Alembic metadata imports when coordinating that existing file.
+- Apply migration `v3_checkout` after `v3_delivery`; it creates `billing_checkout_orders`. The order model is included with the billing models for Alembic autogeneration.
 - Install the backend dependencies, including the official `razorpay` SDK. Set `CHECKOUT_PROVIDER=razorpay`, `RAZORPAY_KEY_ID=rzp_test_...`, `RAZORPAY_KEY_SECRET`, and a separate `RAZORPAY_WEBHOOK_SECRET` via secret configuration. Only test keys are accepted. `CHECKOUT_PROVIDER=sandbox` works only when `APP_ENV=development`; sandbox confirmation creates simulated accounting credit and must never be enabled in other environments. Do not expose the secret to the browser.
-- Schedule `reconcile_due(db)` with its own SQLAlchemy session. It commits checkout state, payment, allocation and credit changes atomically and returns `checked`, `paid`, and `errors`. Do not share its session with unrelated work.
+- The existing notification worker runs checkout reconciliation. It commits checkout state, payment, allocation and credit changes atomically. For Docker Compose, set the checkout variables in the root environment file. For Render, set them in the service environment and subscribe to `payment.captured` at `/api/v1/billing/checkout/webhooks/razorpay` using the same webhook secret.
 
 ## API
 
@@ -28,7 +28,7 @@ Manual integration steps, after the unfinished items are resolved: install the S
 
 1. Gateway refunds, including durable idempotent initiation, provider status reconciliation, and coordinated accounting reversal, are absent.
 2. An order creation timeout can leave a `creating` order indefinitely. The worker now looks up matching provider orders by receipt, currency and amount. There is no safe automatic resolution if the provider returns no match; never create a replacement without investigating the provider first.
-3. Existing staff payment and invoice adjustment paths do not reserve the checkout balance. A payment made elsewhere while an order is pending can cause a captured gateway payment to need manual accounting intervention.
+3. Staff payments, adjustments and refunds for an invoice are blocked while checkout is open. Reconcile the order before changing the invoice balance. The same learner can reopen a pending order by choosing the original invoice and amount.
 4. Concurrency, payment and refund races, SDK behavior, migration upgrade/downgrade, browser behavior and provider test mode need integration verification. Provider order creation, confirmation and reconciliation have not been exercised against the official SDK.
 5. Checkout loads Razorpay's hosted script; a deployment must configure its own content security policy and validate payment method availability with Razorpay. Google Pay availability depends on provider configuration and device.
 6. Scheduled reconciliation handles known provider orders. Refund UI, cancellation and final resolution of orphaned orders remain open.

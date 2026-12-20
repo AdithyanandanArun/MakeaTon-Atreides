@@ -13,30 +13,15 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import ForeignKey, Integer, Numeric, String, select
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import select
 
 from app.api.dependencies import DatabaseSession, OperationsUser
 from app.core.config import get_settings
-from app.db.base import Base
 from app.modules.billing.api import _invoice_balance, _record_payment
-from app.modules.billing.models import Invoice, Payment
+from app.modules.billing.models import CheckoutOrder, Invoice
 from app.modules.billing.schemas import PaymentCreate
 
 router = APIRouter(prefix="/billing/checkout", tags=["checkout"])
-
-
-class CheckoutOrder(Base):
-    __tablename__ = "billing_checkout_orders"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    invoice_id: Mapped[int] = mapped_column(ForeignKey("billing_invoices.id"), nullable=False, index=True)
-    actor_id: Mapped[int] = mapped_column(ForeignKey("operations_accounts.id"), nullable=False)
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
-    provider: Mapped[str] = mapped_column(String(20), nullable=False)
-    provider_order_id: Mapped[str | None] = mapped_column(String(100), unique=True)
-    provider_payment_id: Mapped[str | None] = mapped_column(String(100), unique=True)
-    status: Mapped[str] = mapped_column(String(24), nullable=False, default="creating")
-    payment_id: Mapped[int | None] = mapped_column(ForeignKey("billing_payments.id"))
 
 
 class CreateOrder(BaseModel):
@@ -65,12 +50,14 @@ class RazorpayAdapter:
         self.client = razorpay.Client(auth=(key, secret))
 
     def create(self, order):
-        return self.client.order.create({"amount": int(order.amount * 100), "currency": "INR", "receipt": order.id})["id"]
+        return self.client.order.create(
+            {"amount": int(order.amount * 100), "currency": "INR", "receipt": order.id}, timeout=10,
+        )["id"]
 
     def find_order(self, order):
         matches = []
         for skip in range(0, 10000, 100):
-            page = self.client.order.all({"count": 100, "skip": skip})
+            page = self.client.order.all({"receipt": order.id, "count": 100, "skip": skip}, timeout=10)
             items = page.get("items")
             if not isinstance(items, list):
                 raise ValueError("Invalid provider order list")
@@ -104,10 +91,10 @@ class RazorpayAdapter:
             raise HTTPException(400, "Invalid webhook signature.") from exc
 
     def fetch(self, payment_id):
-        return self.client.payment.fetch(payment_id)
+        return self.client.payment.fetch(payment_id, timeout=10)
 
     def payments(self, order):
-        return self.client.order.payments(order.provider_order_id).get("items", [])
+        return self.client.order.payments(order.provider_order_id, timeout=10).get("items", [])
 
 
 class SandboxAdapter:
@@ -216,9 +203,12 @@ def create_order(payload: CreateOrder, db: DatabaseSession, user: OperationsUser
         return view(existing, adapter)
     if invoice.status in {"refunded", "partially_refunded"} or payload.amount > _invoice_balance(db, invoice):
         raise HTTPException(409, "Amount exceeds the payable invoice balance.")
-    if db.scalar(select(CheckoutOrder.id).where(CheckoutOrder.invoice_id == invoice.id,
-                   CheckoutOrder.status.in_(["creating", "pending"]))):
-        raise HTTPException(409, "An order is already pending for this invoice.")
+    active = db.scalar(select(CheckoutOrder).where(
+        CheckoutOrder.invoice_id == invoice.id, CheckoutOrder.status.in_(["creating", "pending"])))
+    if active is not None:
+        if active.status == "pending" and active.actor_id == user.id and active.amount == payload.amount:
+            return view(active, get_adapter(active.provider))
+        raise HTTPException(409, "An online payment is already open for this invoice. Retry the original amount or contact the school.")
     adapter = get_adapter()
     order = CheckoutOrder(id=order_id, invoice_id=invoice.id, actor_id=user.id,
                           amount=payload.amount, provider=adapter.name, status="creating")
@@ -237,7 +227,10 @@ def create_order(payload: CreateOrder, db: DatabaseSession, user: OperationsUser
 def settle(db, order, payment):
     if payment.get("status") != "captured":
         return
-    order = db.scalar(select(CheckoutOrder).where(CheckoutOrder.id == order.id).with_for_update())
+    # Keep the same invoice-first lock order as order creation and staff billing writes.
+    db.scalar(select(Invoice.id).where(Invoice.id == order.invoice_id).with_for_update())
+    order = db.scalar(select(CheckoutOrder).where(CheckoutOrder.id == order.id)
+                      .with_for_update().execution_options(populate_existing=True))
     if (payment.get("order_id") != order.provider_order_id or payment.get("currency") != "INR"
             or payment.get("amount") != int(order.amount * 100) or payment.get("method") not in {"upi", "card"}
             or not isinstance(payment.get("id"), str) or not payment["id"]):
@@ -253,7 +246,7 @@ def settle(db, order, payment):
         raise HTTPException(409, "Payment already belongs to another order.")
     result = _record_payment(order.invoice_id, PaymentCreate(amount=order.amount, method=payment["method"],
         idempotency_key="checkout:" + order.id, reference=pid), db,
-        SimpleNamespace(id=order.actor_id, role="staff"), commit=False)
+        SimpleNamespace(id=order.actor_id, role="staff"), commit=False, checkout_order_id=order.id)
     order.provider_payment_id, order.payment_id, order.status = pid, result.id, "paid"
     db.commit()
 
@@ -309,6 +302,8 @@ def confirm(order_id: str, payload: ConfirmOrder, db: DatabaseSession, user: Ope
         if order.provider == "sandbox":
             payment = {"id": payload.payment_id, "order_id": order.provider_order_id,
                        "amount": int(order.amount * 100), "currency": "INR", "status": "captured", "method": "upi"}
+        if payment.get("id") != payload.payment_id:
+            raise HTTPException(409, "Provider payment does not match the confirmation.")
         settle(db, order, payment)
     except HTTPException:
         raise

@@ -21,6 +21,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.dependencies import operations_user
 from app.db.base import Base
 from app.db.session import get_db
+from app.modules.billing.models import CheckoutOrder
 from app.modules.billing.models import Invoice, InvoiceAdjustment, Payment
 from app.modules.courses.models import Course, CourseEnrolment, CourseVersion
 from app.modules.fleet.models import Vehicle
@@ -100,7 +101,7 @@ def _special_tables():
         CourseEnrolment.__table__,
         Invoice.__table__,
         Payment.__table__,
-        InvoiceAdjustment.__table__,
+        InvoiceAdjustment.__table__, CheckoutOrder.__table__,
         SchedulingSettings.__table__,
         RecurringSchedule.__table__,
         Booking.__table__,

@@ -7,6 +7,7 @@ export default function Checkout({ user, request }) {
   const [amount, setAmount] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [gatewayOpen, setGatewayOpen] = useState(false);
 
   const [mode, setMode] = useState("");
   const [invoices, setInvoices] = useState([]);
@@ -30,12 +31,13 @@ export default function Checkout({ user, request }) {
 
   async function pay(event) {
     event.preventDefault();
+    if (busy || gatewayOpen) return;
     setBusy(true);
     setMessage("");
     try {
       // A reload can retry the same order without storing the invoice or amount.
       const input = new TextEncoder().encode(JSON.stringify([user.id, Number(invoice), Number(amount).toFixed(2)]));
-      if (!crypto.subtle) {
+      if (!globalThis.crypto?.subtle) {
         setMessage("Online checkout requires HTTPS. Please pay at the school desk.");
         return;
       }
@@ -61,12 +63,16 @@ export default function Checkout({ user, request }) {
           const script = document.createElement("script");
           script.src = "https://checkout.razorpay.com/v1/checkout.js";
           script.onload = resolve;
-          script.onerror = reject;
+          script.onerror = () => {
+            script.remove();
+            reject(new Error("Razorpay checkout could not load. Retry the same invoice and amount."));
+          };
           document.head.appendChild(script);
         });
       }
       const checkout = new window.Razorpay({
         key: order.key_id, order_id: order.provider_order_id,
+        amount: Math.round(Number(order.amount) * 100), currency: "INR",
         name: "FirstGear", description: `Invoice ${invoice}`,
         method: { upi: true, card: true, netbanking: false, wallet: false, emi: false, paylater: false },
         handler: async response => {
@@ -77,11 +83,17 @@ export default function Checkout({ user, request }) {
             if (result.status === "paid") { sessionStorage.removeItem(attemptKey); settled(); }
             setMessage(result.status === "paid" ? "Payment confirmed." : "Payment is pending confirmation.");
           } catch { setMessage("Payment confirmation is pending. Contact staff before paying again."); }
+          finally { setGatewayOpen(false); }
         },
-        modal: { ondismiss: () => setMessage("Checkout closed. The order remains pending.") },
+        modal: { ondismiss: () => {
+          setGatewayOpen(false);
+          setMessage("Checkout closed. To resume, choose the same invoice and amount.");
+        } },
         prefill: { name: user?.fullName || "", email: user?.email || "" },
       });
+      checkout.on("payment.failed", () => setMessage("Payment was unsuccessful. You can retry in Razorpay checkout."));
       checkout.open();
+      setGatewayOpen(true);
     } catch (error) {
       setMessage(error?.message || "Checkout is unavailable. Contact staff before retrying.");
     } finally { setBusy(false); }
@@ -94,6 +106,7 @@ export default function Checkout({ user, request }) {
     <h2 className="text-lg font-semibold">Outstanding invoices</h2>
     {mode === "manual" && <p>Pay at the school desk by cash, card or UPI. Quote the invoice number and ask for a receipt. Staff will record your payment.</p>}
     {mode === "sandbox" && <p>Development checkout records a simulated payment. No money will move.</p>}
+    {mode === "razorpay" && <p>Razorpay test checkout. Use test payment details.</p>}
     {!invoices.length ? <p className="empty-state">No outstanding invoices.</p> :
       <form className="grid gap-4" onSubmit={pay}>
         <label>Invoice
@@ -108,7 +121,7 @@ export default function Checkout({ user, request }) {
         {selected && <p>{selected.course_name} · Balance ₹{selected.outstanding_amount}</p>}
         {mode !== "manual" && <>
           <label>Payment or instalment (₹)<input className="block w-full rounded-lg border p-3" required type="number" min="0.01" max={selected?.outstanding_amount} step="0.01" value={amount} onChange={e => setAmount(e.target.value)} /></label>
-          <button className="rounded-lg bg-blue-700 p-3 text-white" type="submit" disabled={busy || !selected}>{busy ? "Preparing…" : mode === "sandbox" ? "Simulate payment" : "Continue to payment"}</button>
+          <button className="rounded-lg bg-blue-700 p-3 text-white" type="submit" disabled={busy || gatewayOpen || !selected}>{gatewayOpen ? "Checkout open" : busy ? "Preparing…" : mode === "sandbox" ? "Simulate payment" : "Continue to payment"}</button>
         </>}
       </form>}
     {message && <p role="status">{message}</p>}

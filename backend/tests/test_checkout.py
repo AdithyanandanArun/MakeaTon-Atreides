@@ -42,10 +42,18 @@ def setup(monkeypatch):
 
 
 def test_sandbox_partial_confirmation_is_idempotent(setup):
+    from app.modules.billing.api import record_payment
+    from app.modules.billing.schemas import PaymentCreate
+
     db, user, invoice = setup
     payload = CreateOrder(invoice_id=invoice.id, amount=Decimal("50"), idempotency_key=uuid4())
     order = create_order(payload, db, user)
     assert create_order(payload, db, user)["id"] == order["id"]
+    assert create_order(payload.model_copy(update={"idempotency_key": uuid4()}), db, user)["id"] == order["id"]
+    desk_payment = PaymentCreate(amount=Decimal("60"), method="cash", idempotency_key="desk-payment")
+    with pytest.raises(HTTPException, match="online payment is open"):
+        record_payment(invoice.id, desk_payment, db, SimpleNamespace(id=user.id, role="staff"))
+    db.rollback()
     confirmation = ConfirmOrder(payment_id="sandbox_" + order["id"], signature="development-only")
     assert confirm(order["id"], confirmation, db, user)["status"] == "paid"
     assert confirm(order["id"], confirmation, db, user)["status"] == "paid"
