@@ -1,8 +1,41 @@
-# FirstGear V2
+# FirstGear
+
+FirstGear is an all-in-one platform for running a driving school. It covers the whole learner journey: enquiry, admission, course choice, lesson booking, training, licence tests and fees. Owners, managers, office staff, instructors, parents and students each get their own workspace.
+
+**Live demo:** [firstgear-a3cz.onrender.com](https://firstgear-a3cz.onrender.com). It runs on Render's free tier, so the first request after a quiet period can take up to a minute.
+**Demo video:** [brag-output/firstgear-demo.mp4](brag-output/firstgear-demo.mp4)
 
 [Additional requirements, verification and rollout limits](docs/qa/delivery/README.md)
 
-FirstGear runs a driving school with React, FastAPI, PostgreSQL and a separate notification worker. Start with the [operations guide](docs/V2-operations.md) for Docker, HTTPS and backup instructions. See [HTTP security](docs/V2-http-security.md), the [product specification](SPEC.md), [verification notes](GATES.md) and the [50-case QA register](docs/qa/README.md) before deploying.
+## What it does
+
+| Area | Highlights |
+| --- | --- |
+| Enquiries and admissions | Lead register with contact history, follow-ups and conversion into student accounts. WhatsApp messages become enquiries automatically. |
+| Courses | Course catalogue with versions, packages per vehicle category and student course selection. |
+| Scheduling | Availability search across instructors, vehicles and routes, preferred instructors and times, waitlists, recurring schedules and shared lessons. Row-level locking prevents two learners taking the last seat. |
+| Auto-booking and AI calls | Opted-in learners get provisional lessons booked for them. A Bolna voice agent calls to confirm, and reschedules or callback requests go to staff. |
+| Training | Attendance, lesson completion, skill assessments, mastery tracking, learning centre and exams. |
+| Licensing | Registration, document verification, learner's and driving licence applications, RTO test slots and results. |
+| Billing | Invoices, instalments, lesson credits, adjustments, refunds and online fee checkout through Razorpay. |
+| Staff and finance | Staff accounts and roles, attendance, payroll, expenses, reports and an audit history. |
+| Notifications | In-app notifications, plus WhatsApp for learners who opted in. A background worker handles reminders and retries. |
+
+## Architecture
+
+```
+React (Vite, Tailwind)  ──►  FastAPI (/api/v1)  ──►  PostgreSQL 16
+                                │
+                                ├── notification worker (reminders, WhatsApp, AI calls, checkout reconciliation)
+                                └── integrations: Meta WhatsApp Cloud API · Bolna voice AI · Razorpay
+```
+
+- `backend/app/modules/*`: one package per domain (scheduling, billing, licensing, automation, enquiries and others), each with models, schemas, a service and an API router.
+- `backend/migrations`: Alembic migration chain with a single head.
+- `frontend/src/features` and `frontend/src/app`: React screens behind a shared, role-aware layout.
+- Errors share one envelope, `{"error": {"code", "message"}}`. The web client shows the server's message for expected 4xx errors and a generic message with a support reference for server errors.
+
+Start with the [operations guide](docs/V2-operations.md) for Docker, HTTPS and backup instructions. See [HTTP security](docs/V2-http-security.md), the [product specification](SPEC.md), [verification notes](GATES.md) and the [50-case QA register](docs/qa/README.md) before deploying.
 
 ## Local development with demo records
 
@@ -129,6 +162,67 @@ An account UUID identifies the sign-in. Its numeric `operations_id` identifies t
 
 Booking and payment changes made through the shared SQLAlchemy session create audit events with the authenticated actor. Mutations that use direct SQL or a separate session can call `record_change()` in the same transaction. Audit entries contain event metadata rather than files, credentials or payment details.
 
+## Integrations
+
+Every integration is off until you configure it. Set secrets in Render's **Environment** settings or in your local `.env` file, and never commit them.
+
+### WhatsApp (Meta Cloud API)
+
+Inbound messages become enquiries, and each new enquiry gets one welcome reply with a link to the website. Learners who opted in receive notifications on WhatsApp, and staff can reply from the enquiry's history. Replying `STOP` withdraws consent. Setup: [docs/whatsapp.md](docs/whatsapp.md).
+
+Variables: `WHATSAPP_ENABLED`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, and optionally `WHATSAPP_TEMPLATE_NAME` and `WHATSAPP_TEMPLATE_LANGUAGE`.
+
+### AI confirmation calls (Bolna)
+
+When auto-booking creates a provisional lesson for a learner who consented to calls, the worker asks Bolna to place the call. It then polls the execution result. Only a high-confidence confirmation confirms the lesson. Reschedule requests and unclear outcomes go to staff under **Needs follow-up**. Setup and behaviour: [docs/qa/delivery/calladapter.md](docs/qa/delivery/calladapter.md).
+
+Variables: `AUTOMATION_CALLS_ENABLED=true`, `AUTOMATION_CALL_PROVIDER=bolna`, `BOLNA_API_KEY`, `BOLNA_AGENT_ID`, `BOLNA_FROM_PHONE_NUMBER`. Set `BOLNA_TEST_RECIPIENT` to restrict calls to a single pilot number.
+
+### Fee checkout (Razorpay)
+
+Students open **Pay fees**, choose an invoice and pay the full balance or an instalment by UPI or card. A captured payment is recorded once, through the signed webhook, the confirmation call or the worker's reconciliation, whichever arrives first. While an online payment is open, staff can't record desk payments, adjust the invoice or refund it, which prevents double collection. Details and known limits: [docs/qa/delivery/checkout.md](docs/qa/delivery/checkout.md).
+
+| `CHECKOUT_PROVIDER` | Behaviour |
+| --- | --- |
+| `manual` (default) | Students are told to pay at the school desk. |
+| `sandbox` | Simulated payments, only when `APP_ENV=development`. |
+| `razorpay` | Hosted checkout. Requires test keys (`rzp_test_…`): `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`. Subscribe Razorpay's `payment.captured` event to `/api/v1/billing/checkout/webhooks/razorpay`. |
+
 ## Deployment
 
-The checks workflow builds and smoke-tests the image for main and test. The original Render blueprint targets main. For V2 use the [Compose deployment guide](docs/V2-operations.md) to run the worker and persist uploads alongside PostgreSQL. Enable provider integrations only after credentials and approvals are available.
+**Hosting:** Render free tier, defined in [render.yaml](render.yaml). It runs a Docker web service in Singapore with an embedded notification worker and a managed PostgreSQL 16 database.
+
+**Pipeline:** every push to `main` or `test` runs [.github/workflows/deploy.yml](.github/workflows/deploy.yml). The workflow verifies migrations, runs the backend tests, builds the Render image, smoke-tests the packaged app, and exercises all six roles against a seeded, disposable app in a browser. Render deploys **only from `main`** and only after these checks pass (`autoDeployTrigger: checksPass`). To release work from `test`, fast-forward `main` to it.
+
+For self-hosting, follow the [Compose deployment guide](docs/V2-operations.md) to run the worker and persist uploads alongside PostgreSQL. Turn on provider integrations only after you have their credentials and approvals.
+
+## Future implementation
+
+**Payments**
+- Gateway refunds through Razorpay, with idempotent initiation, status reconciliation and matching accounting reversals. Today, refunds only update the ledger.
+- Automatic resolution of checkout orders that time out at creation, plus a staff screen to review and cancel open orders.
+- Live Razorpay keys after a security review, a content security policy for the checkout script, and receipts sent by email and WhatsApp.
+- Payment links and automatic reminders for overdue instalments.
+
+**AI calls and messaging**
+- Move Bolna from the single-number pilot to all consenting learners, with call scheduling windows and per-learner language choice.
+- Let the voice agent offer and book specific alternative slots instead of handing reschedules to staff.
+- WhatsApp self-service: course and price questions answered from the live catalogue, lesson booking and rescheduling over chat, and approved message templates for every notification.
+- Missed-lesson and payment reminder calls.
+
+**Learners and instructors**
+- Native mobile apps with push notifications, building on the existing installable web app.
+- Live lesson tracking and route playback for instructors and parents.
+- Smarter instructor matching that weighs ratings, learner progress and travel time.
+- Mock test practice with progress analytics before the RTO test.
+
+**School operations**
+- Multi-branch support, with separate schedules, fleets and reports per branch.
+- Fleet maintenance prediction from mileage and incident history.
+- Integration with government licensing services where official APIs exist, replacing today's manual RTO references.
+- An owner analytics dashboard covering revenue, conversion funnels, instructor utilisation and pass rates.
+
+**Platform**
+- Paid hosting tier so the app doesn't sleep, a separate worker service and automated database backups.
+- Error monitoring and tracing, and code-splitting to shrink the main frontend bundle.
+- Frontend unit tests alongside the existing browser role checks.
